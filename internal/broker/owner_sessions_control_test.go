@@ -46,7 +46,7 @@ func TestOwnerControlRequiresItsLiveManagedLease(t *testing.T) {
 	}
 	assertDenied("changed action", fixture.server.VerifyOwnerControl(fixture.lease, fixture.identity, changedPayload, proof))
 
-	rootProof, err := fixture.server.Vault.Proof(payload)
+	rootProof, err := fixture.server.OwnerVault().Proof(payload)
 	if err != nil {
 		t.Fatal(err)
 	}

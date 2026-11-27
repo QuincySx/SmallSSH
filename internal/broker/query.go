@@ -29,20 +29,20 @@ func (s *Server) ownerQuery(q Message, channel *callerChannel) bool {
 func (s *Server) queryRequest(q Message, channel *callerChannel) (approval.Request, error) {
 	if s.ownerQuery(q, channel) {
 		if q.Action == "sessionStatus" {
-			return s.Approvals.SessionStatus(q.ID)
+			return s.auth.approvals.SessionStatus(q.ID)
 		}
-		r, err := s.Approvals.Get(q.ID)
+		r, err := s.auth.approvals.Get(q.ID)
 		if err != nil {
-			return s.Approvals.SessionStatus(q.ID)
+			return s.auth.approvals.SessionStatus(q.ID)
 		}
 		return r, nil
 	}
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
 	if !s.ownsRequest(channel, q.ID) {
 		return approval.Request{}, approval.ErrDenied
 	}
-	r, err := s.Approvals.GetForTicket(q.ID, q.Ticket)
+	r, err := s.auth.approvals.GetForTicket(q.ID, q.Ticket)
 	if err != nil || q.Action == "sessionStatus" && r.Operation.Kind != "grant" {
 		return approval.Request{}, approval.ErrDenied
 	}
@@ -60,7 +60,7 @@ func (s *Server) pendingPage(q Message, channel *callerChannel) (Message, error)
 	if limit < 1 || limit > 8 || len(q.After) > 64 {
 		return Message{}, approval.ErrDenied
 	}
-	rows := s.Approvals.List()
+	rows := s.auth.approvals.List()
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	page := Message{Requests: []approval.Request{}}
 	for _, r := range rows {

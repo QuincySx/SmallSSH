@@ -57,7 +57,7 @@ func TestManagedOwnerCannotDecideAnotherManagedOwner(t *testing.T) {
 	}
 	assertPending := func(stage string) {
 		t.Helper()
-		stored, getErr := fixture.server.Approvals.Get(request.ID)
+		stored, getErr := fixture.server.ApprovalManager().Get(request.ID)
 		if getErr != nil || stored.Status != "pending" {
 			t.Fatalf("%s: stored managed owner A request = %#v, %v", stage, stored, getErr)
 		}

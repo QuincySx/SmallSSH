@@ -97,9 +97,9 @@ func TestSharedWindowsMonitorUsesRealCountersAndCancels(t *testing.T) {
 	}
 	cancel()
 	waitMonitorCondition(t, func() bool {
-		server.monitorMu.Lock()
-		defer server.monitorMu.Unlock()
-		return len(server.monitors) == 0
+		server.telemetry.monitor.mu.Lock()
+		defer server.telemetry.monitor.mu.Unlock()
+		return len(server.telemetry.monitor.collectors) == 0
 	})
 	select {
 	case <-collector.probes.Done():
@@ -108,8 +108,9 @@ func TestSharedWindowsMonitorUsesRealCountersAndCancels(t *testing.T) {
 	}
 }
 
-func TestStandaloneWindowsMonitorSwitchesFixedProbes(t *testing.T) {
+func TestStreamedWindowsMonitorSwitchesFixedProbes(t *testing.T) {
 	fixture, _, _ := windowsTelemetryFixture(t)
+	server := newSharedMonitorTestServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	connection, err := sshconn.Dial(ctx, fixture.Profile())
@@ -121,14 +122,16 @@ func TestStandaloneWindowsMonitorSwitchesFixedProbes(t *testing.T) {
 	defer left.Close()
 	defer right.Close()
 	done := make(chan error, 1)
-	go func() { done <- streamMonitor(ctx, connection, &localipc.Wire{Conn: left}) }()
+	go func() {
+		done <- server.streamSharedMonitor(ctx, connection, fixture.Profile().ID, fixture.Profile().Fingerprint, &localipc.Wire{Conn: left})
+	}()
 	right.SetReadDeadline(time.Now().Add(5 * time.Second))
 	var message Message
 	if err := (&localipc.Wire{Conn: right}).Receive(&message); err != nil {
 		t.Fatal(err)
 	}
 	if message.Stats == nil || message.Stats.ProcessCount != 137 || len(message.Stats.Cores) != 2 || message.Stats.Cores[1].Used != 60 || message.Stats.DockerStats != nil {
-		t.Fatal("standalone stream did not switch to measured Windows stats", message)
+		t.Fatal("streamed monitor did not switch to measured Windows stats", message)
 	}
 	cancel()
 	select {
@@ -137,7 +140,7 @@ func TestStandaloneWindowsMonitorSwitchesFixedProbes(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("standalone Windows sampling ignored cancellation")
+		t.Fatal("streamed Windows sampling ignored cancellation")
 	}
 }
 

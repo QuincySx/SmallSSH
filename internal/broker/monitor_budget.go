@@ -20,12 +20,21 @@ const (
 	monitorWindowsInventoryInterval = 5 * time.Minute
 )
 
+// A budget idle this long has nothing left to space out: the longest probe gap
+// is the five-minute Windows inventory.
+const monitorBudgetIdleTTL = 10 * time.Minute
+
 // All authorized sessions to the same SSH user, peer address and host key
 // share a budget. Results and credentials are never shared or cached here.
 type monitorBudget struct {
-	slot chan struct{}
-	next time.Time // protected by slot
+	slot    chan struct{}
+	next    time.Time // protected by slot
+	retired bool      // protected by slot
 }
+
+// errMonitorBudgetRetired sends a caller that raced the sweep back to the map
+// for the budget that replaced this one.
+var errMonitorBudgetRetired = errors.New("monitor budget retired")
 
 func newMonitorBudget() *monitorBudget { return &monitorBudget{slot: make(chan struct{}, 1)} }
 
@@ -36,6 +45,9 @@ func (b *monitorBudget) run(ctx context.Context, gap time.Duration, fn func() (s
 		return sshconn.Result{}, ctx.Err()
 	}
 	defer func() { <-b.slot }()
+	if b.retired {
+		return sshconn.Result{}, errMonitorBudgetRetired
+	}
 	if delay := time.Until(b.next); delay > 0 {
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
@@ -98,44 +110,49 @@ func (s *Server) monitorExecutor(c *sshconn.Client, fingerprint string, sources 
 			return sshconn.Result{}, err
 		}
 		key := struct{ target, command string }{target, command}
-		value, found := s.monitorBudgets.Load(key)
-		if !found {
-			value, _ = s.monitorBudgets.LoadOrStore(key, newMonitorBudget())
+		for {
+			result, err := s.runMonitorProbe(ctx, s.telemetry.monitor.budget(key), gap, c, fingerprint, command, timeout, sources)
+			if err != errMonitorBudgetRetired {
+				return result, err
+			}
 		}
-		return value.(*monitorBudget).run(ctx, gap, func() (sshconn.Result, error) {
-			probe, stop := context.WithTimeout(ctx, timeout)
-			defer stop()
-			if len(sources) == 0 {
-				return c.Exec(probe, command)
-			}
-			source := sources[0]
-			executable, _ := os.Executable()
-			request := approval.Request{ID: vault.ShortID(), Peer: approval.Peer{PID: os.Getpid(), Path: executable}, Operation: approval.Operation{Kind: "system-probe", Host: source.Host, Endpoint: c.SSH.User() + "@" + c.SSH.RemoteAddr().String(), HostFingerprint: fingerprint, Command: command, Client: "SmallSSH 系统采样"}}
-			if err := s.auditRequest("system_started", &request); err != nil {
-				return sshconn.Result{}, err
-			}
-			result, runErr := c.Exec(probe, command)
-			outcome := "success"
-			var code *int
-			if runErr != nil {
-				outcome = "failed"
-				if probe.Err() != nil {
-					outcome = "cancelled"
-				}
-			} else {
-				code = &result.ExitCode
-				if result.ExitCode != 0 {
-					outcome = "failed"
-				}
-			}
-			name := ""
-			if p, e := s.Vault.Profile(source.Host); e == nil {
-				name = p.Name
-			}
-			if err := s.audit.writeOutcome("system_ended", &request, name, outcome, code); err != nil {
-				return sshconn.Result{}, s.failAudit(err)
-			}
-			return result, runErr
-		})
 	}
+}
+
+func (s *Server) runMonitorProbe(ctx context.Context, budget *monitorBudget, gap time.Duration, c *sshconn.Client, fingerprint, command string, timeout time.Duration, sources []monitorAuditSource) (sshconn.Result, error) {
+	return budget.run(ctx, gap, func() (sshconn.Result, error) {
+		probe, stop := context.WithTimeout(ctx, timeout)
+		defer stop()
+		if len(sources) == 0 {
+			return c.Exec(probe, command)
+		}
+		source := sources[0]
+		executable, _ := os.Executable()
+		request := approval.Request{ID: vault.ShortID(), Peer: approval.Peer{PID: os.Getpid(), Path: executable}, Operation: approval.Operation{Kind: "system-probe", Host: source.Host, Endpoint: c.SSH.User() + "@" + c.SSH.RemoteAddr().String(), HostFingerprint: fingerprint, Command: command, Client: "SmallSSH 系统采样"}}
+		if err := s.auditRequest("system_started", &request); err != nil {
+			return sshconn.Result{}, err
+		}
+		result, runErr := c.Exec(probe, command)
+		outcome := "success"
+		var code *int
+		if runErr != nil {
+			outcome = "failed"
+			if probe.Err() != nil {
+				outcome = "cancelled"
+			}
+		} else {
+			code = &result.ExitCode
+			if result.ExitCode != 0 {
+				outcome = "failed"
+			}
+		}
+		name := ""
+		if p, e := s.store.vault.Profile(source.Host); e == nil {
+			name = p.Name
+		}
+		if err := s.telemetry.audit.writeOutcome("system_ended", &request, name, outcome, code); err != nil {
+			return sshconn.Result{}, s.failAudit(err)
+		}
+		return result, runErr
+	})
 }

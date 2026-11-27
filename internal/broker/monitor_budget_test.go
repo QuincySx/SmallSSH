@@ -136,7 +136,7 @@ func TestMonitorExecutorRejectsNonBuiltinProbesBeforeRemoteExecution(t *testing.
 	if commands.Load() != 0 {
 		t.Fatal("an untrusted probe reached SSH", commands.Load())
 	}
-	server.monitorBudgets.Range(func(_, _ any) bool {
+	server.telemetry.monitor.budgets.Range(func(_, _ any) bool {
 		t.Error("an untrusted probe created a sampling budget")
 		return true
 	})

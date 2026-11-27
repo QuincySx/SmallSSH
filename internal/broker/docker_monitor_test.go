@@ -30,6 +30,7 @@ func TestSlowDockerSamplingDoesNotBlockHostCounters(t *testing.T) {
 		}
 		return "", "unsupported", 1
 	})
+	server := newSharedMonitorTestServer(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	c, err := sshconn.Dial(ctx, fixture.Profile())
@@ -40,7 +41,7 @@ func TestSlowDockerSamplingDoesNotBlockHostCounters(t *testing.T) {
 	left, right := net.Pipe()
 	defer left.Close()
 	defer right.Close()
-	go streamMonitor(ctx, c, &localipc.Wire{Conn: left})
+	go server.streamSharedMonitor(ctx, c, fixture.Profile().ID, fixture.Profile().Fingerprint, &localipc.Wire{Conn: left})
 	reader := &localipc.Wire{Conn: right}
 	started := time.Now()
 	right.SetReadDeadline(time.Now().Add(7 * time.Second))

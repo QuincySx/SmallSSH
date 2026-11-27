@@ -178,7 +178,7 @@ func TestProtectedReadsAndScopedRootsAreEnforcedAtExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer scoped.Close()
-	if err = owner.DecideReviewedWithOwner(ctx, r, true, false, s.Vault); err != nil {
+	if err = owner.DecideReviewedWithOwner(ctx, r, true, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	sc := client.Client{Dir: owner.Dir, Delegation: scoped}
@@ -246,7 +246,7 @@ func TestCompletionAuditFailureRevokesAuthorityBeforeSuccessAndLatches(t *testin
 	s, c, ctx := policyHarness(t, f.Profile())
 	d := policySession(t, s, c, ctx, f.Profile().ID, "read")
 	r, ticket := request(t, c, approval.Operation{Host: f.Profile().ID, Kind: "exec", Command: "synthetic fault", Client: "fault fixture"})
-	if err := c.DecideReviewedWithOwner(ctx, r, true, false, s.Vault); err != nil {
+	if err := c.DecideReviewedWithOwner(ctx, r, true, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	stream, err := c.Start(ctx, r.ID, ticket, 0, 0)
@@ -268,7 +268,7 @@ func TestCompletionAuditFailureRevokesAuthorityBeforeSuccessAndLatches(t *testin
 	if _, _, err = stream.Copy(io.Discard, io.Discard); err == nil {
 		t.Fatal("audit failure reported success")
 	}
-	if _, err = s.Approvals.Get(d.ParentID); err == nil {
+	if _, err = s.ApprovalManager().Get(d.ParentID); err == nil {
 		t.Fatal("other authority survived audit failure")
 	}
 	if err = os.Remove(log + ".1"); err != nil {

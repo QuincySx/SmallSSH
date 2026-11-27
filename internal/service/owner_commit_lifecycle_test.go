@@ -171,7 +171,7 @@ func TestOwnerControlDisconnectOnlyRevokesItsStreams(t *testing.T) {
 	if err = root.DecideReviewedWithOwner(ctx, independent, true, false, fixture.source); err != nil {
 		t.Fatalf("root approval failed: %v", err)
 	}
-	approved, err := core.Approvals.Get(independent.ID)
+	approved, err := core.ApprovalManager().Get(independent.ID)
 	if err != nil || approved.Status != "approved" {
 		t.Fatalf("independent approval status=%q err=%v", approved.Status, err)
 	}

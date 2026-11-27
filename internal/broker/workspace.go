@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 
-	"sshclient/internal/approval"
 	"sshclient/internal/localipc"
 	"sshclient/internal/protocol"
 	"sshclient/internal/snippet"
@@ -24,7 +23,7 @@ const (
 
 func (s *Server) workspaceRead(q Message, channel *callerChannel) (Message, error) {
 	if !s.ownerQuery(q, channel) {
-		return Message{}, approval.ErrDenied
+		return Message{}, s.ownerRequiredFailure(q, channel)
 	}
 	if q.Workspace == nil {
 		return Message{}, errors.New("工作区查询缺失")
@@ -40,13 +39,13 @@ func (s *Server) workspaceRead(q Message, channel *callerChannel) (Message, erro
 		if !workspaceIDValid(q.Workspace.HostID) {
 			return Message{}, errors.New("服务器 ID 无效")
 		}
-		settings, err := s.Vault.VNCSettings(q.Workspace.HostID)
+		settings, err := s.store.vault.VNCSettings(q.Workspace.HostID)
 		if err != nil {
 			return Message{}, err
 		}
 		return Message{WorkspaceResult: &protocol.WorkspaceResult{VNC: &settings}}, nil
 	case "route-list":
-		return Message{WorkspaceResult: &protocol.WorkspaceResult{Routes: s.Vault.Routes()}}, nil
+		return Message{WorkspaceResult: &protocol.WorkspaceResult{Routes: s.store.vault.Routes()}}, nil
 	case workspaceKindSnippetList:
 		return s.workspaceSnippetPage(q.Workspace)
 	case workspaceKindServerNote:
@@ -70,7 +69,7 @@ func (s *Server) workspaceSnippetPage(q *protocol.WorkspaceQuery) (Message, erro
 		return Message{}, errors.New("常用命令游标过长")
 	}
 
-	commands := s.Vault.Snippets()
+	commands := s.store.vault.Snippets()
 	for i := range commands {
 		commands[i].History = nil
 	}
@@ -114,7 +113,7 @@ func (s *Server) workspaceServerNote(q *protocol.WorkspaceQuery) (Message, error
 	if q.HostID == "" || len(q.HostID) > workspaceMaxIDBytes {
 		return Message{}, errors.New("服务器 ID 无效")
 	}
-	note, err := s.Vault.ServerNote(q.HostID)
+	note, err := s.store.vault.ServerNote(q.HostID)
 	if err != nil {
 		return Message{}, err
 	}
@@ -134,7 +133,7 @@ func (s *Server) workspaceParameterHistory(q *protocol.WorkspaceQuery) (Message,
 	if q.Parameter < 0 || q.Parameter >= snippet.MaxArgs {
 		return Message{}, fmt.Errorf("参数序号必须为 0 至 %d", snippet.MaxArgs-1)
 	}
-	history := s.Vault.ParameterHistory(q.CommandID, q.Target, q.System, q.Parameter)
+	history := s.store.vault.ParameterHistory(q.CommandID, q.Target, q.System, q.Parameter)
 	return Message{WorkspaceResult: &protocol.WorkspaceResult{History: history}}, nil
 }
 

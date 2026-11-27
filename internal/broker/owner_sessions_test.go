@@ -219,7 +219,7 @@ func TestManagedOwnerWorkspaceAndProfile(t *testing.T) {
 		t.Fatalf("stored note = %#v, %v", storedNote, err)
 	}
 
-	before, err := fixture.server.Vault.Profile(fixture.profile.ID)
+	before, err := fixture.server.OwnerVault().Profile(fixture.profile.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,13 +229,13 @@ func TestManagedOwnerWorkspaceAndProfile(t *testing.T) {
 	if err = fixture.cli.SaveConnection(ctx, vault.ProfileChange{Profile: edited, KeepCredential: true}, fixture.signer); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := fixture.server.Vault.Profile(fixture.profile.ID)
+	updated, err := fixture.server.OwnerVault().Profile(fixture.profile.ID)
 	if err != nil || updated.Name != edited.Name || updated.Password != before.Password {
 		t.Fatalf("profile metadata update did not preserve credentials: name=%q, err=%v", updated.Name, err)
 	}
 
-	root := client.Client{Dir: fixture.dir, BrokerKey: fixture.server.PublicKeyPin(), Owner: fixture.server.Vault}
-	rootCommands, err := root.ListSnippets(ctx, fixture.server.Vault)
+	root := client.Client{Dir: fixture.dir, BrokerKey: fixture.server.PublicKeyPin(), Owner: fixture.server.OwnerVault()}
+	rootCommands, err := root.ListSnippets(ctx, fixture.server.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}

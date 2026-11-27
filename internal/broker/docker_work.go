@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"sshclient/internal/approval"
 	"sshclient/internal/localipc"
@@ -22,16 +23,28 @@ func readComposePlan(ctx context.Context, c *sshconn.Client, target serverops.Co
 		return serverops.ComposePlan{}, err
 	}
 	if r.ExitCode != 0 {
-		message := strings.TrimSpace(r.Stderr)
-		if len(message) > 4096 {
-			message = message[:4096] + "…"
-		}
-		return serverops.ComposePlan{}, fmt.Errorf("无法读取 Compose 计划：%s", message)
+		return serverops.ComposePlan{}, fmt.Errorf("无法读取 Compose 计划：%s", truncateUTF8(strings.TrimSpace(r.Stderr), 4096))
 	}
 	return serverops.ParseComposePlan(target, r.Stdout)
 }
 
-func (s *Server) runDockerWork(ctx context.Context, c *sshconn.Client, w *localipc.Wire, op approval.Operation, finish func(Message) error) error {
+// truncateUTF8 cuts at a character boundary at or before limit bytes, so
+// remote output in any script cannot end in half a character.
+func truncateUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// lockWrites is the operation's per-server write lock. Compose update takes it
+// only after the image download, from the configuration re-check through the
+// rebuild, so a slow pull holds up no other work on the server.
+func (s *Server) runDockerWork(ctx context.Context, c *sshconn.Client, w *localipc.Wire, op approval.Operation, lockWrites func() error, finish func(Message) error) error {
 	if op.Kind == "docker-logs" {
 		command, err := op.Docker.Command(op.Kind)
 		if err != nil {
@@ -42,10 +55,6 @@ func (s *Server) runDockerWork(ctx context.Context, c *sshconn.Client, w *locali
 			return err
 		}
 		return finish(Message{Action: "done", ExitCode: code})
-	}
-	if op.Kind == "compose-update" {
-		s.writes.Lock()
-		defer s.writes.Unlock()
 	}
 	plan, err := readComposePlan(ctx, c, op.Compose)
 	if err != nil {
@@ -84,6 +93,9 @@ func (s *Server) runDockerWork(ctx context.Context, c *sshconn.Client, w *locali
 		return nil
 	}
 	if err = stage("pull"); err != nil {
+		return err
+	}
+	if err = lockWrites(); err != nil {
 		return err
 	}
 	// Re-read resolved service hashes after a possibly slow download. File/env

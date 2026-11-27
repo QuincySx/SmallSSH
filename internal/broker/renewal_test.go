@@ -63,7 +63,7 @@ func newRenewalHarness(t *testing.T) *renewalHarness {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	h.ctx = ctx
 	t.Cleanup(cancel)
-	h.c = client.Client{Dir: dir, Owner: h.s.Vault}
+	h.c = client.Client{Dir: dir, Owner: h.s.OwnerVault()}
 	return h
 }
 
@@ -74,11 +74,11 @@ func (h *renewalHarness) grant(t *testing.T, permission string) (approval.Reques
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
-	if err = h.c.DecideReviewedWithOwner(h.ctx, r, true, false, h.s.Vault); err != nil {
+	if err = h.c.DecideReviewedWithOwner(h.ctx, r, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.offset.Store(int64(61 * time.Second))
-	h.s.Approvals.Sweep()
+	h.s.ApprovalManager().Sweep()
 	return r, d
 }
 
@@ -89,11 +89,11 @@ func TestOwnerChosenNoIdleLifetimeRenewsAndRunsThroughTheClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if err := h.c.DecideReviewedWithLifetime(h.ctx, original, true, false, approval.MaxGrantLifetime, approval.MaxGrantLifetime, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithLifetime(h.ctx, original, true, false, approval.MaxGrantLifetime, approval.MaxGrantLifetime, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.offset.Store(int64(24*time.Hour + time.Second))
-	h.s.Approvals.Sweep()
+	h.s.ApprovalManager().Sweep()
 	notices := make(chan approval.Request, 1)
 	type result struct {
 		request approval.Request
@@ -118,7 +118,7 @@ func TestOwnerChosenNoIdleLifetimeRenewsAndRunsThroughTheClient(t *testing.T) {
 	if renewed.ID != original.ID || !renewed.Renewal || renewed.Operation.Grant.IdleSeconds != approval.MaxGrantLifetime || h.commands.Load() != 0 {
 		t.Fatal("renewal changed scope or executed before owner approval", renewed)
 	}
-	if err := h.c.DecideReviewedWithLifetime(h.ctx, renewed, true, false, 6*3600, 6*3600, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithLifetime(h.ctx, renewed, true, false, 6*3600, 6*3600, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	var got result
@@ -200,10 +200,10 @@ func TestAutomaticRenewalCoalescesParallelCallsOnOneLiveSession(t *testing.T) {
 	if err != nil || len(list.Requests) != 1 {
 		t.Fatal("more than one pending renewal", err, len(list.Requests))
 	}
-	if err = h.c.DecideReviewedWithOwner(h.ctx, original, true, false, h.s.Vault); err == nil {
+	if err = h.c.DecideReviewedWithOwner(h.ctx, original, true, false, h.s.OwnerVault()); err == nil {
 		t.Fatal("old displayed approval authorized new generation")
 	}
-	if err = h.c.DecideReviewedWithOwner(h.ctx, renewed, true, false, h.s.Vault); err != nil {
+	if err = h.c.DecideReviewedWithOwner(h.ctx, renewed, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < workers; i++ {
@@ -243,7 +243,7 @@ func TestAutomaticRenewalDenialDoesNotResubmitOrRunAnything(t *testing.T) {
 	case <-h.ctx.Done():
 		t.Fatal("no renewal request")
 	}
-	if err := h.c.DecideReviewedWithOwner(h.ctx, r, false, false, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithOwner(h.ctx, r, false, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -346,7 +346,7 @@ waiting:
 	if h.commands.Load() != 0 || parent.Peer.PID != command.Process.Pid || parent.Peer.Instance == "" {
 		t.Fatal("CLI bypassed consent or hid its process identity")
 	}
-	if err := h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	select {

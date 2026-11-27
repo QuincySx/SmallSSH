@@ -22,13 +22,13 @@ func TestOwnerSessionRouteDoesNotChangeDefaultAndNeverFallsBack(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	route := vault.SavedRoute{ID: "once", Name: "One-off jump", Relay: hop.ID}
-	if err := cli.SaveRoute(ctx, route, false, false, server.Vault); err != nil {
+	if err := cli.SaveRoute(ctx, route, false, false, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	op := approval.Operation{Host: p.ID, Kind: "list", Path: "/"}
 	run := func(ctx context.Context, succeeds bool) {
 		t.Helper()
-		stream, err := cli.StartWithOwner(ctx, op, server.Vault)
+		stream, err := cli.StartWithOwner(ctx, op, server.OwnerVault())
 		if succeeds {
 			if err != nil {
 				t.Fatal(err)
@@ -50,7 +50,7 @@ func TestOwnerSessionRouteDoesNotChangeDefaultAndNeverFallsBack(t *testing.T) {
 	if jump.Auths.Load() == 0 {
 		t.Fatal("saved route skipped the jump host")
 	}
-	stored, err := server.Vault.Profile(p.ID)
+	stored, err := server.OwnerVault().Profile(p.ID)
 	if err != nil || stored.Network != p.Network {
 		t.Fatal("temporary route overwrote default", err)
 	}
@@ -58,13 +58,13 @@ func TestOwnerSessionRouteDoesNotChangeDefaultAndNeverFallsBack(t *testing.T) {
 	run(client.WithRoute(ctx, "different-host", connectcfg.RouteSelection{Mode: "direct"}), false)
 	run(client.WithRoute(ctx, p.ID, connectcfg.RouteSelection{Mode: "saved", ID: "missing"}), false)
 	route.Relay, route.Proxy = "", connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
-	if err := cli.SaveRoute(ctx, route, false, false, server.Vault); err != nil {
+	if err := cli.SaveRoute(ctx, route, false, false, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	run(saved, false)
 	run(direct, true)
 	route.Relay, route.Proxy = p.ID, connectcfg.Proxy{}
-	if err := cli.SaveRoute(ctx, route, false, false, server.Vault); err != nil {
+	if err := cli.SaveRoute(ctx, route, false, false, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	run(saved, false)
@@ -79,7 +79,7 @@ func TestOwnerRouteIntentCannotBeSubstitutedOrRequestedAnonymously(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof, err := protocol.OwnerRequestProof(challenge.ID, op, server.Vault.Proof)
+	proof, err := protocol.OwnerRequestProof(challenge.ID, op, server.OwnerVault().Proof)
 	if err != nil {
 		t.Fatal(err)
 	}

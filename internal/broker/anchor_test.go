@@ -129,7 +129,7 @@ func TestLockCommitsTheAnchorBeforeTheVaultCloses(t *testing.T) {
 		t.Fatalf("locking could not commit the anchor: %v", err)
 	}
 	// internal/desktop/app.go closes the vault before the asynchronous cleanup.
-	srv.Vault.Close()
+	srv.OwnerVault().Close()
 	srv.Close()
 
 	reopened, err := vault.Read(broker.VaultPath(dir), pass)
@@ -156,7 +156,7 @@ func TestStaleAnchorIsAcceptedAsAPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Vault.Close() // deliberately skips SealAudit
+	srv.OwnerVault().Close() // deliberately skips SealAudit
 	srv.Close()
 
 	next, err := broker.Open(dir, pass)

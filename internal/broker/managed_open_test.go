@@ -62,7 +62,7 @@ func TestOpenManagedKeyReadsLatestVaultUnderLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(core.Close)
-	loaded, err := core.Vault.Profile(added.ID)
+	loaded, err := core.OwnerVault().Profile(added.ID)
 	if err != nil || loaded.Name != added.Name || loaded.Password != added.Password {
 		t.Fatalf("managed core did not read the latest vault: %#v, %v", loaded, err)
 	}
@@ -152,13 +152,13 @@ func TestOpenManagedKeyDoesNotReplaceRunningCore(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	pinned := client.Client{Dir: dir, BrokerKey: core.PublicKeyPin(), Owner: core.Vault}
-	if _, err = pinned.ListSnippets(ctx, core.Vault); err != nil {
+	pinned := client.Client{Dir: dir, BrokerKey: core.PublicKeyPin(), Owner: core.OwnerVault()}
+	if _, err = pinned.ListSnippets(ctx, core.OwnerVault()); err != nil {
 		t.Fatalf("original core stopped serving: %v", err)
 	}
 
 	clear(key)
-	if _, err = pinned.ListSnippets(ctx, core.Vault); err != nil {
+	if _, err = pinned.ListSnippets(ctx, core.OwnerVault()); err != nil {
 		t.Fatalf("original core depended on the caller key buffer: %v", err)
 	}
 }

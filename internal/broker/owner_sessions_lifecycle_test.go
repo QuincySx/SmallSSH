@@ -198,11 +198,11 @@ func TestManagedOwnerRevocationIsIsolated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := client.Client{Dir: fixture.dir, BrokerKey: fixture.server.PublicKeyPin(), Owner: fixture.server.Vault}
-	if err = root.DecideReviewedWithOwner(ctx, foreignRequest, true, false, fixture.server.Vault); err != nil {
+	root := client.Client{Dir: fixture.dir, BrokerKey: fixture.server.PublicKeyPin(), Owner: fixture.server.OwnerVault()}
+	if err = root.DecideReviewedWithOwner(ctx, foreignRequest, true, false, fixture.server.OwnerVault()); err != nil {
 		t.Fatalf("root proof could not approve the independent request: %v", err)
 	}
-	approved, err := fixture.server.Approvals.Get(foreignRequest.ID)
+	approved, err := fixture.server.ApprovalManager().Get(foreignRequest.ID)
 	if err != nil || approved.Status != "approved" {
 		t.Fatalf("independent request = %#v, %v", approved, err)
 	}
@@ -236,7 +236,7 @@ func TestManagedOwnerRevocationIsIsolated(t *testing.T) {
 		t.Fatalf("managed owner B stream ended with owner A: %#v", result)
 	default:
 	}
-	storedB, err := fixture.server.Approvals.Get(streamB.RequestID)
+	storedB, err := fixture.server.ApprovalManager().Get(streamB.RequestID)
 	if err != nil || storedB.Status != "running" {
 		t.Fatalf("managed owner B request = %#v, %v", storedB, err)
 	}

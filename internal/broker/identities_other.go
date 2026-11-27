@@ -1,5 +1,11 @@
-//go:build !darwin
+//go:build linux || windows
 
 package broker
 
-func (*Server) startPackagedIdentityAgent() {}
+import "sshclient/internal/identityagent"
+
+func (s *Server) startPackagedIdentityAgent() {
+	if identityagent.HasUSBIdentities(s.dir) {
+		_, _ = s.identityController()
+	}
+}

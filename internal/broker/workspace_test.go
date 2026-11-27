@@ -58,7 +58,7 @@ func newWorkspaceHarness(t *testing.T) (client.Client, *broker.Server, vault.Pro
 		t.Fatal(err)
 	}
 	t.Cleanup(server.Close)
-	return client.Client{Dir: dir, Owner: server.Vault}, server, profile
+	return client.Client{Dir: dir, Owner: server.OwnerVault()}, server, profile
 }
 
 func seedWorkspaceReads(t *testing.T, cli client.Client, server *broker.Server, profile vault.Profile) workspaceSeed {
@@ -67,14 +67,14 @@ func seedWorkspaceReads(t *testing.T, cli client.Client, server *broker.Server, 
 	second.ID = "fixture-two"
 	second.Name = "Second workspace fixture"
 	second.Host = "192.0.2.10"
-	if err := server.Vault.SaveProfile(broker.VaultPath(cli.Dir), second); err != nil {
+	if err := server.OwnerVault().SaveProfile(broker.VaultPath(cli.Dir), second); err != nil {
 		t.Fatal(err)
 	}
 	file := broker.VaultPath(cli.Dir)
-	if err := server.Vault.SaveServerNote(file, profile.ID, vault.ServerNote{Manual: "first note"}); err != nil {
+	if err := server.OwnerVault().SaveServerNote(file, profile.ID, vault.ServerNote{Manual: "first note"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Vault.SaveServerNote(file, second.ID, vault.ServerNote{Manual: "second note"}); err != nil {
+	if err := server.OwnerVault().SaveServerNote(file, second.ID, vault.ServerNote{Manual: "second note"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,21 +86,21 @@ func seedWorkspaceReads(t *testing.T, cli client.Client, server *broker.Server, 
 		Args:     []snippet.Arg{{Name: "first"}, {Name: "second"}},
 	}
 	commandB := snippet.Command{ID: "cmd-b", Name: "Second command", Body: "echo $1", Args: []snippet.Arg{{Name: "only"}}}
-	if err := server.Vault.SaveSnippet(file, commandB, false); err != nil {
+	if err := server.OwnerVault().SaveSnippet(file, commandB, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Vault.SaveSnippet(file, commandA, false); err != nil {
+	if err := server.OwnerVault().SaveSnippet(file, commandA, false); err != nil {
 		t.Fatal(err)
 	}
 	targetA := strings.Repeat("a", 64)
 	targetB := strings.Repeat("b", 64)
-	if err := server.Vault.SaveParameterHistory(file, commandA, targetA, snippet.OSDefault, []string{"alpha", "one"}, -1); err != nil {
+	if err := server.OwnerVault().SaveParameterHistory(file, commandA, targetA, snippet.OSDefault, []string{"alpha", "one"}, -1); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Vault.SaveParameterHistory(file, commandA, targetB, snippet.OSDebian, []string{"bravo", "two"}, -1); err != nil {
+	if err := server.OwnerVault().SaveParameterHistory(file, commandA, targetB, snippet.OSDebian, []string{"bravo", "two"}, -1); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Vault.SaveParameterHistory(file, commandB, targetA, snippet.OSDefault, []string{"charlie"}, -1); err != nil {
+	if err := server.OwnerVault().SaveParameterHistory(file, commandB, targetA, snippet.OSDefault, []string{"charlie"}, -1); err != nil {
 		t.Fatal(err)
 	}
 	return workspaceSeed{secondProfile: second, commandA: commandA, commandB: commandB, targetA: targetA, targetB: targetB}
@@ -268,7 +268,7 @@ func TestWorkspaceSnippetBytePagination(t *testing.T) {
 			Name: fmt.Sprintf("Bulk command %02d", i),
 			Body: fmt.Sprintf("%02d-", i) + strings.Repeat("x", 24<<10),
 		}
-		if err := server.Vault.SaveSnippet(broker.VaultPath(cli.Dir), command, false); err != nil {
+		if err := server.OwnerVault().SaveSnippet(broker.VaultPath(cli.Dir), command, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -370,13 +370,13 @@ func TestHostTrustWriteRequiresExactOwnerIntent(t *testing.T) {
 	if _, err := cli.Call(context.Background(), tampered); err == nil {
 		t.Fatal("trust proof did not bind target")
 	}
-	if got, _ := server.Vault.Profile(p.ID); got.Fingerprint != "" {
+	if got, _ := server.OwnerVault().Profile(p.ID); got.Fingerprint != "" {
 		t.Fatal("rejected intent changed trust")
 	}
 	if err := cli.SaveHostTrust(context.Background(), trust, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	got, err := server.Vault.Profile(p.ID)
+	got, err := server.OwnerVault().Profile(p.ID)
 	if err != nil || got.Fingerprint != fingerprint || got.Password != p.Password || got.Network != p.Network {
 		t.Fatal("pin did not preserve saved configuration", err)
 	}

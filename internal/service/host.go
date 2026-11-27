@@ -192,6 +192,11 @@ func (h *Host) shutdown() {
 	h.mu.Unlock()
 	if core != nil {
 		core.Close()
+		// Close seals once and keeps the result; a lost closing anchor is a
+		// service failure, not a clean exit.
+		if err := core.SealAudit(); err != nil {
+			h.recordFailure(fmt.Errorf("关闭时封存审计: %w", err))
+		}
 	}
 	h.lifecycle.Unlock()
 	h.mu.Lock()

@@ -32,11 +32,11 @@ func newSharedMonitorTestServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { log.close() })
-	server := &Server{ctx: ctx, Vault: owner, audit: log, Approvals: approval.New(nil)}
+	server := &Server{ctx: ctx, store: workspaceStore{vault: owner}, telemetry: telemetryHub{audit: log}, auth: authGate{approvals: approval.New(nil)}}
 	t.Cleanup(func() {
 		cancel()
-		server.stopMonitorCollectors()
-		server.monitorWG.Wait()
+		server.telemetry.monitor.close()
+		server.telemetry.monitor.wg.Wait()
 	})
 	return server
 }
@@ -160,9 +160,9 @@ func TestSharedMonitorFanoutCacheProviderHandoffAndCleanup(t *testing.T) {
 	}
 	cancels[2]()
 	waitMonitorCondition(t, func() bool {
-		server.monitorMu.Lock()
-		defer server.monitorMu.Unlock()
-		return len(server.monitors) == 0
+		server.telemetry.monitor.mu.Lock()
+		defer server.telemetry.monitor.mu.Unlock()
+		return len(server.telemetry.monitor.collectors) == 0
 	})
 	collector.mu.Lock()
 	retained := collector.latest != nil || collector.inventory != nil || collector.docker != nil
@@ -170,7 +170,7 @@ func TestSharedMonitorFanoutCacheProviderHandoffAndCleanup(t *testing.T) {
 	if retained || len(slow.updates) != 0 {
 		t.Fatal("last unsubscribe retained resource snapshots")
 	}
-	server.monitorWG.Wait()
+	server.telemetry.monitor.wg.Wait()
 	stopped := counters.Load()
 	time.Sleep(monitorCounterInterval + 50*time.Millisecond)
 	if counters.Load() != stopped {
@@ -231,10 +231,10 @@ func TestSharedMonitorSeparatesSavedProfilesAndSSHAuthorities(t *testing.T) {
 		}
 		sources[collector.sourceID] = true
 	}
-	server.monitorMu.Lock()
-	defer server.monitorMu.Unlock()
-	if len(server.monitors) != len(cases) {
-		t.Fatal("authority isolation lost", len(server.monitors))
+	server.telemetry.monitor.mu.Lock()
+	defer server.telemetry.monitor.mu.Unlock()
+	if len(server.telemetry.monitor.collectors) != len(cases) {
+		t.Fatal("authority isolation lost", len(server.telemetry.monitor.collectors))
 	}
 }
 
@@ -342,15 +342,15 @@ func TestSharedMonitorBlockedProbesCancelAndHandoffWithGrantLifetime(t *testing.
 	cancelThird()
 	receiveLanes(stopped)
 	drained := make(chan struct{})
-	go func() { server.monitorWG.Wait(); close(drained) }()
+	go func() { server.telemetry.monitor.wg.Wait(); close(drained) }()
 	select {
 	case <-drained:
 	case <-time.After(3 * time.Second):
 		t.Fatal("collector left blocked probe or transport goroutines after last grant")
 	}
-	server.monitorMu.Lock()
-	active := len(server.monitors)
-	server.monitorMu.Unlock()
+	server.telemetry.monitor.mu.Lock()
+	active := len(server.telemetry.monitor.collectors)
+	server.telemetry.monitor.mu.Unlock()
 	if active != 0 {
 		t.Fatal("last grant did not release the collector")
 	}
@@ -468,9 +468,9 @@ func TestSharedMonitorExpiredCollectorCannotLeakCacheWhileTransportCloseBlocks(t
 		defer old.mu.Unlock()
 		return len(old.subscribers) == 0
 	})
-	server.monitorMu.Lock()
-	current := server.monitors[next.target]
-	server.monitorMu.Unlock()
+	server.telemetry.monitor.mu.Lock()
+	current := server.telemetry.monitor.collectors[next.target]
+	server.telemetry.monitor.mu.Unlock()
 	if current != next {
 		t.Fatal("late old cleanup removed the replacement collector")
 	}
@@ -527,7 +527,7 @@ func TestSharedMonitorCancelledRoundsKeepMinimumGlobalProbeSpacing(t *testing.T)
 			t.Fatal("canceled counter probe survived its grant")
 		}
 	}
-	server.monitorWG.Wait()
+	server.telemetry.monitor.wg.Wait()
 	if commands.Load() != 3 {
 		t.Fatal("canceled rounds duplicated remote probes", commands.Load())
 	}

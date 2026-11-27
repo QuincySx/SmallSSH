@@ -27,7 +27,7 @@ func TestLiveRoutesRequireRunningOwnerSourceAndNeverFallBack(t *testing.T) {
 			if mode == "tunnel" {
 				sourceOp.Kind, sourceOp.Tunnel = "tunnel", connectcfg.Tunnel{Kind: "socks5", Listen: "127.0.0.1:0"}
 			}
-			source, err := cli.StartWithOwner(client.WithRoute(ctx, relay.ID, connectcfg.RouteSelection{Mode: "direct"}), sourceOp, server.Vault)
+			source, err := cli.StartWithOwner(client.WithRoute(ctx, relay.ID, connectcfg.RouteSelection{Mode: "direct"}), sourceOp, server.OwnerVault())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -35,7 +35,7 @@ func TestLiveRoutesRequireRunningOwnerSourceAndNeverFallBack(t *testing.T) {
 			selection := connectcfg.RouteSelection{Mode: mode, ID: source.RequestID}
 			run := func(route connectcfg.RouteSelection, succeeds bool) {
 				t.Helper()
-				stream, err := cli.StartWithOwner(client.WithRoute(ctx, p.ID, route), approval.Operation{Host: p.ID, Kind: "list", Path: "/"}, server.Vault)
+				stream, err := cli.StartWithOwner(client.WithRoute(ctx, p.ID, route), approval.Operation{Host: p.ID, Kind: "list", Path: "/"}, server.OwnerVault())
 				if !succeeds {
 					if err == nil {
 						stream.Close()
@@ -58,7 +58,7 @@ func TestLiveRoutesRequireRunningOwnerSourceAndNeverFallBack(t *testing.T) {
 				t.Fatal("live route reused direct target transport")
 			}
 			query := protocol.Message{Action: "probeHost", ID: p.ID, Target: p.Host, Port: p.Port, ConnectionRoute: &selection}
-			response, err := cli.CallWithOwner(ctx, query, server.Vault)
+			response, err := cli.CallWithOwner(ctx, query, server.OwnerVault())
 			if err != nil || response.HostIdentity == nil || response.HostIdentity.Fingerprint != p.Fingerprint {
 				t.Fatal("live route probe failed", err)
 			}
@@ -79,7 +79,7 @@ func TestLiveRoutesRequireRunningOwnerSourceAndNeverFallBack(t *testing.T) {
 			source.Close()
 			deadline := time.Now().Add(2 * time.Second)
 			for {
-				r, err := server.Approvals.Get(source.RequestID)
+				r, err := server.ApprovalManager().Get(source.RequestID)
 				if err != nil || r.Status != "running" {
 					break
 				}
@@ -90,13 +90,13 @@ func TestLiveRoutesRequireRunningOwnerSourceAndNeverFallBack(t *testing.T) {
 			}
 			before := target.Auths.Load()
 			run(selection, false)
-			if _, err := cli.CallWithOwner(ctx, query, server.Vault); err == nil {
+			if _, err := cli.CallWithOwner(ctx, query, server.OwnerVault()); err == nil {
 				t.Fatal("closed source still allowed probing")
 			}
 			if target.Auths.Load() != before {
 				t.Fatal("closed route authenticated directly")
 			}
-			saved, err := server.Vault.Profile(p.ID)
+			saved, err := server.OwnerVault().Profile(p.ID)
 			if err != nil || saved.Network != p.Network {
 				t.Fatal("runtime routing changed default", err)
 			}

@@ -85,7 +85,7 @@ func TestCoreListenerFaultEndsAuthorityAndCleansUp(t *testing.T) {
 	}
 
 	waitCoreLifetimeCondition(t, "vault cleanup", func() bool {
-		key, err := core.Vault.UnlockKey()
+		key, err := core.store.vault.UnlockKey()
 		if err != nil {
 			return true
 		}

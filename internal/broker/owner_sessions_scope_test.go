@@ -36,7 +36,7 @@ func TestManagedOwnerCannotDecideExternalOrCreateGrant(t *testing.T) {
 	}
 	assertPending := func(stage string) {
 		t.Helper()
-		stored, getErr := fixture.server.Approvals.Get(external.ID)
+		stored, getErr := fixture.server.ApprovalManager().Get(external.ID)
 		if getErr != nil || stored.Status != "pending" {
 			t.Fatalf("%s: stored external request = %#v, %v", stage, stored, getErr)
 		}
@@ -59,11 +59,11 @@ func TestManagedOwnerCannotDecideExternalOrCreateGrant(t *testing.T) {
 		assertPending("after managed " + decision.name)
 	}
 
-	root := client.Client{Dir: fixture.dir, BrokerKey: fixture.server.PublicKeyPin(), Owner: fixture.server.Vault}
-	if err = root.DecideReviewedWithOwner(ctx, external, true, false, fixture.server.Vault); err != nil {
+	root := client.Client{Dir: fixture.dir, BrokerKey: fixture.server.PublicKeyPin(), Owner: fixture.server.OwnerVault()}
+	if err = root.DecideReviewedWithOwner(ctx, external, true, false, fixture.server.OwnerVault()); err != nil {
 		t.Fatalf("root proof could not approve the foreign request: %v", err)
 	}
-	approved, err := fixture.server.Approvals.Get(external.ID)
+	approved, err := fixture.server.ApprovalManager().Get(external.ID)
 	if err != nil || approved.Status != "approved" {
 		t.Fatalf("root-approved external request = %#v, %v", approved, err)
 	}
@@ -119,7 +119,7 @@ func TestManagedOwnerSelfOperationAndExactReview(t *testing.T) {
 	}
 	assertPending := func(stage string) {
 		t.Helper()
-		stored, getErr := fixture.server.Approvals.Get(request.ID)
+		stored, getErr := fixture.server.ApprovalManager().Get(request.ID)
 		if getErr != nil || stored.Status != "pending" {
 			t.Fatalf("%s: stored managed request = %#v, %v", stage, stored, getErr)
 		}

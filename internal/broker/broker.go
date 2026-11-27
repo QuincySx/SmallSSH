@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,60 +14,100 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sshclient/internal/accesspolicy"
 	"sshclient/internal/approval"
 	"sshclient/internal/connectcfg"
-	"sshclient/internal/fileattrs"
 	"sshclient/internal/localipc"
-	"sshclient/internal/operationrisk"
 	"sshclient/internal/ownercap"
 	"sshclient/internal/protocol"
 	"sshclient/internal/sshconn"
-	"sshclient/internal/sshdata"
 	"sshclient/internal/vault"
 )
 
 // Message preserves the existing broker-facing name for the shared contract.
 type Message = protocol.Message
 
+// Server is the sole SSH authority. Its state is grouped by who owns it, each
+// group guarding itself:
+//
+//   - store (WorkspaceStore): the unlocked vault and the lock that serializes
+//     saved-configuration writes against snapshots.
+//   - auth (AuthGate): approvals, owner sessions, caller channels and the
+//     request bindings that decide who may start an operation.
+//   - engine (ExecutionEngine): the pooled connections, per-host write locks and
+//     path caches that running operations share.
+//   - telemetry (TelemetryHub): the audit log and the shared monitor collectors.
+//
+// Lock order is store.mu, then auth.mu; neither is held while waiting on the
+// network.
 type Server struct {
-	Vault           *vault.Session
-	Approvals       *approval.Manager
-	listener        net.Listener
-	ctx             context.Context
-	cancel          context.CancelFunc
-	release         func()
-	once            sync.Once
-	wg              sync.WaitGroup
-	errMu           sync.Mutex
-	err             error
-	slots           chan struct{}
-	ownerMu         sync.Mutex
+	store     workspaceStore
+	auth      authGate
+	engine    executionEngine
+	telemetry telemetryHub
+
+	listener     net.Listener
+	ctx          context.Context
+	cancel       context.CancelFunc
+	release      func()
+	once         sync.Once
+	wg           sync.WaitGroup
+	errMu        sync.Mutex
+	err          error
+	slots        chan struct{}
+	dir          string
+	tlsConfig    *tls.Config
+	publicKeyPin string
+
+	identityMu    sync.Mutex
+	identityAgent identityController
+}
+
+// workspaceStore owns the decrypted vault. mu serializes saved-config writes
+// against the snapshots that profile, policy and pool lease are read from.
+type workspaceStore struct {
+	vault *vault.Session
+	mu    sync.RWMutex
+}
+
+// authGate holds who may do what: the approval manager plus the owner-session
+// and caller-channel bookkeeping. mu is taken after workspaceStore.mu and never
+// under it.
+type authGate struct {
+	approvals       *approval.Manager
+	mu              sync.Mutex
 	challenges      map[string]time.Time
-	ownerRegistry   *ownercap.Registry
-	ownerLeases     map[string]*OwnerLease
-	dir             string
-	writes          sync.Mutex
-	monitorBudgets  sync.Map
-	monitorMu       sync.Mutex
-	monitors        map[monitorTarget]*monitorCollector
-	monitorClosed   bool
-	monitorWG       sync.WaitGroup
-	audit           *audit
-	auditFault      atomic.Bool
-	roots           protectedRootCache
-	conns           connPool
-	sealOnce        sync.Once
-	sealErr         error
+	registry        *ownercap.Registry
+	leases          map[string]*OwnerLease
 	channels        map[string]*callerChannel
 	requestChannels map[string]*callerChannel
 	requestOwners   map[string]string
-	tlsConfig       *tls.Config
-	publicKeyPin    string
-	liveForwards    sync.Map
-	identityMu      sync.Mutex
-	identityAgent   identityController
 }
+
+// executionEngine holds what concurrently running operations share.
+type executionEngine struct {
+	writes       hostWriteLocks
+	conns        connPool
+	roots        protectedRootCache
+	liveForwards sync.Map
+}
+
+// telemetryHub holds the audit log and the shared monitor collectors.
+type telemetryHub struct {
+	audit      *audit
+	auditFault atomic.Bool
+	monitor    monitorHub
+	sealOnce   sync.Once
+	sealErr    error
+}
+
+// OwnerVault is the unlocked vault session the owner frontend that opened this
+// Server uses to sign its own requests. It is not a way to reach the vault from
+// an AI or remote caller: those only ever see the protocol.
+func (s *Server) OwnerVault() *vault.Session { return s.store.vault }
+
+// ApprovalManager exposes the approval state to in-process owner frontends and
+// tests that inspect request status. Decisions still go through the protocol.
+func (s *Server) ApprovalManager() *approval.Manager { return s.auth.approvals }
 
 // Open takes exclusive ownership of the vault until Close. The caller reads the
 // password from its human-facing UI/TTY, never an AI RPC or command argument.
@@ -172,7 +211,19 @@ func openSessionWithRelease(dir string, v *vault.Session, now func() time.Time, 
 		release()
 		return nil, err
 	}
-	s := &Server{Vault: v, Approvals: approval.NewWithClock(v.Proof, now), listener: l, ctx: ctx, cancel: cancel, release: release, slots: make(chan struct{}, 64), challenges: make(map[string]time.Time), dir: dir, audit: log, channels: make(map[string]*callerChannel), requestChannels: make(map[string]*callerChannel), requestOwners: make(map[string]string), tlsConfig: tlsConfig, publicKeyPin: publicKeyPin}
+	s := &Server{
+		store:        workspaceStore{vault: v},
+		auth:         authGate{approvals: approval.NewWithClock(v.Proof, now), challenges: make(map[string]time.Time), channels: make(map[string]*callerChannel), requestChannels: make(map[string]*callerChannel), requestOwners: make(map[string]string)},
+		telemetry:    telemetryHub{audit: log},
+		listener:     l,
+		ctx:          ctx,
+		cancel:       cancel,
+		release:      release,
+		slots:        make(chan struct{}, 64),
+		dir:          dir,
+		tlsConfig:    tlsConfig,
+		publicKeyPin: publicKeyPin,
+	}
 	if managed {
 		registry, err := ownercap.NewRegistry(epoch, func(id string) { s.ownerSessionRevoked(id) })
 		if err != nil {
@@ -184,8 +235,8 @@ func openSessionWithRelease(dir string, v *vault.Session, now func() time.Time, 
 			release()
 			return nil, err
 		}
-		s.ownerRegistry = registry
-		s.ownerLeases = make(map[string]*OwnerLease)
+		s.auth.registry = registry
+		s.auth.leases = make(map[string]*OwnerLease)
 	}
 	// Only an authenticated owner session can publish initial trust. Existing
 	// different anchors remain untouched and require explicit owner repair.
@@ -203,14 +254,16 @@ func openSessionWithRelease(dir string, v *vault.Session, now func() time.Time, 
 				return
 			case <-t.C:
 				s.checkChannels()
-				if s.ownerRegistry != nil {
-					s.ownerRegistry.Sweep()
+				if s.auth.registry != nil {
+					s.auth.registry.Sweep()
 				}
-				s.Approvals.Sweep()
+				s.auth.approvals.Sweep()
 				s.auditExpiries()
 				// A pooled connection whose profile is never used again has no
 				// other chance to expire.
-				s.conns.sweep()
+				s.engine.conns.sweep()
+				s.engine.roots.sweep()
+				s.telemetry.monitor.sweepBudgets(time.Now())
 			}
 		}
 	}()
@@ -277,22 +330,22 @@ func (s *Server) recordFault(err error) {
 
 func (s *Server) Close() {
 	s.once.Do(func() {
-		s.roots.clear()
+		s.engine.roots.clear()
 		s.cancel()
 		s.closeIdentityAgent()
 		s.listener.Close()
-		if s.ownerRegistry != nil {
-			s.ownerRegistry.Close()
+		if s.auth.registry != nil {
+			s.auth.registry.Close()
 		}
-		s.Approvals.Lock()
-		s.stopMonitorCollectors()
+		s.auth.approvals.Lock()
+		s.telemetry.monitor.close()
 		s.wg.Wait()
 		localipc.DestroyServerTLS(s.tlsConfig)
-		s.monitorWG.Wait()
+		s.telemetry.monitor.wg.Wait()
 		_ = s.SealAudit()
-		s.conns.clear()
-		s.audit.close()
-		s.Vault.Close()
+		s.engine.conns.clear()
+		s.telemetry.audit.close()
+		s.store.vault.Close()
 		s.release()
 	})
 }
@@ -304,15 +357,15 @@ func (s *Server) Close() {
 // too, and the two cannot both run, so a lock followed by a quit writes one
 // closing record and one anchor.
 func (s *Server) SealAudit() error {
-	s.sealOnce.Do(func() {
-		if s.audit == nil || s.Vault == nil {
+	s.telemetry.sealOnce.Do(func() {
+		if s.telemetry.audit == nil || s.store.vault == nil {
 			return
 		}
 		s.auditExpiries()
 		_ = s.auditRequest("locked", nil)
-		s.sealErr = s.audit.store.Checkpoint()
+		s.telemetry.sealErr = s.telemetry.audit.store.Checkpoint()
 	})
-	return s.sealErr
+	return s.telemetry.sealErr
 }
 func (s *Server) handleMessage(w *localipc.Wire, q Message, channel *callerChannel) error {
 	if q.Action == "run" {
@@ -340,17 +393,18 @@ func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) 
 		return Message{}, s.recordAuthorityFailure(managementAttempt(q), "", "owner_required", approval.ErrDenied)
 	}
 	ctx, cancel := context.WithTimeout(channel.ctx, 8*time.Second)
-	defer cancel()
-	watch := context.AfterFunc(ctx, func() { _ = w.Close() })
-	defer watch()
-	// A disconnect cancels the unauthenticated probe too.
-	go func() { var ignored Message; _ = w.Receive(&ignored); cancel() }()
+	// A disconnect cancels the unauthenticated probe too. The handler loop is
+	// the wire's only reader, so the watch only peeks at the socket, and it
+	// has stopped before the next message is read.
+	watching := make(chan struct{})
+	go func() { defer close(watching); localipc.WatchDisconnect(ctx, channel.conn, cancel) }()
+	defer func() { cancel(); <-watching }()
 	network := connectcfg.Network{}
 	if q.Network != nil {
 		network = *q.Network
 	}
 	if q.ID != "" {
-		if saved, err := s.Vault.Profile(q.ID); err == nil {
+		if saved, err := s.store.vault.Profile(q.ID); err == nil {
 			if q.Network == nil {
 				network = saved.Network
 			}
@@ -365,13 +419,13 @@ func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) 
 		if q.Network != nil {
 			return Message{}, errors.New("连接线路不能与手填代理同时使用")
 		}
-		target, err := s.Vault.Profile(q.ID)
+		target, err := s.store.vault.Profile(q.ID)
 		if err != nil {
 			return Message{}, err
 		}
 		route, e = s.operationRoute(target, *q.ConnectionRoute)
 	} else {
-		route, e = s.Vault.ResolveRoute(vault.Profile{ID: q.ID, Network: network})
+		route, e = s.store.vault.ResolveRoute(vault.Profile{ID: q.ID, Network: network})
 	}
 
 	if e != nil {
@@ -436,530 +490,6 @@ func (d dataWriter) Write(p []byte) (int, error) {
 		p = p[size:]
 	}
 	return n, nil
-}
-
-func (s *Server) run(w *localipc.Wire, q Message, channel *callerChannel) {
-	errorResult := func(e error) Message {
-		msg := Message{Action: "error", Error: e.Error()}
-		if errors.Is(e, sshdata.ErrUploadTargetExists) {
-			msg.ErrorCode = protocol.ErrorUploadTargetExists
-		}
-		return msg
-	}
-	fail := func(e error) { _ = w.Send(errorResult(e)) }
-	s.ownerMu.Lock()
-	if s.auditFault.Load() {
-		s.ownerMu.Unlock()
-		fail(errAuditUnavailable)
-		return
-	}
-	if !s.ownsRequest(channel, q.ID) {
-		s.ownerMu.Unlock()
-		fail(s.recordAuthorityFailure(approval.Operation{Kind: "run"}, q.ID, "invalid_authority", approval.ErrDenied))
-		return
-	}
-	ctx, op, cancel, e := s.Approvals.Start(channel.ctx, q.ID, q.Ticket)
-	if e != nil {
-		s.ownerMu.Unlock()
-		attempt := approval.Operation{Kind: "run", Client: q.Operation.Client}
-		parent := ""
-		if known, err := s.Approvals.Get(q.ID); err == nil {
-			attempt.Host = known.Operation.Host
-			parent = known.ParentID
-		}
-		fail(s.recordAuthorityFailure(attempt, parent, "invalid_authority", e))
-		return
-	}
-	defer cancel()
-	defer s.Approvals.Finish(q.ID)
-	r, e := s.Approvals.Get(q.ID)
-	if e != nil {
-		s.ownerMu.Unlock()
-		fail(e)
-		return
-	}
-	p, e := s.Vault.Profile(op.Host)
-	var route []vault.Profile
-	if e == nil && op.Route.Temporary() && !r.OwnerIssued {
-		e = approval.ErrDenied
-	}
-	if e == nil {
-		route, e = s.operationRoute(p, op.Route)
-		if e == nil {
-			p = route[0]
-		}
-	}
-	var scope approval.GrantScope
-	if e == nil && r.ParentID != "" {
-		parent, err := s.Approvals.Get(r.ParentID)
-		if err != nil {
-			e = err
-		} else {
-			scope = parent.Operation.Grant
-		}
-	}
-	if e == nil && !r.OwnerIssued {
-		e = s.checkAutomation(p, op, r.ParentID, r.Peer)
-	}
-	if e != nil {
-		s.ownerMu.Unlock()
-		fail(e)
-		return
-	}
-	if e = s.auditRequest("started", &r); e != nil {
-		s.Approvals.Lock()
-		s.ownerMu.Unlock()
-		fail(e)
-		return
-	}
-	ended := false
-	finish := func(result Message) error {
-		if ended {
-			return errors.New("操作已结束")
-		}
-		ended = true
-		outcome := "success"
-		if result.Action == "error" || result.ExitCode != 0 {
-			outcome = "failed"
-		}
-		if ctx.Err() != nil {
-			outcome = "cancelled"
-		}
-		var code *int
-		if result.Action == "done" {
-			code = &result.ExitCode
-		}
-		if err := s.auditCompletion(&r, outcome, code); err != nil {
-			return err
-		}
-		return w.Send(result)
-	}
-	var opFailed bool
-	fail = func(err error) {
-		opFailed = true
-		_ = finish(errorResult(err))
-	}
-	defer func() {
-		if !ended {
-			outcome := "unknown"
-			if ctx.Err() != nil {
-				outcome = "cancelled"
-			}
-			_ = s.auditCompletion(&r, outcome, nil)
-		}
-	}()
-	stop := context.AfterFunc(ctx, func() { w.Close() })
-	defer stop()
-	// Read from the instant execution starts, including while SSH is still
-	// dialing/handshaking. EOF must cancel that work before a ready frame exists.
-	input := make(chan Message, 1)
-	var inputReady atomic.Bool
-	streamInput := op.Kind == "shell" || op.Kind == "docker-terminal" || op.Kind == "put" || op.Kind == "replace" || op.Kind == "put-resume"
-	go func() {
-		defer close(input)
-		for {
-			var message Message
-			if err := w.Receive(&message); err != nil {
-				cancel()
-				return
-			}
-			if !streamInput || !inputReady.Load() {
-				cancel()
-				return
-			}
-			select {
-			case input <- message:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	receive := func(message *Message) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		select {
-		case value, ok := <-input:
-			if !ok {
-				return io.EOF
-			}
-			*message = value
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	// A short operation reuses the connection the previous one left behind. A
-	// terminal or a stream keeps its own, bound to its own context: revoking it
-	// must still end the transport it opened.
-	key := pooledKey(p)
-	// A runtime source captures its own upstream route. Even if two sources
-	// have the same relay host, their authenticated transports cannot mix.
-	key.options += "\x00" + op.Route.Key()
-	// Snapshot configuration while ownerMu protects the profile. Both transport
-	// reuse and canonical path caches retain this exact configuration identity.
-	lease := s.conns.lease(key)
-	recyclable := pooledKinds[op.Kind]
-	var c *sshconn.Client
-	if recyclable {
-		c = s.conns.take(ctx, lease)
-	}
-	s.ownerMu.Unlock()
-	if c == nil {
-		if e = s.resolveIdentitySockets(route); e != nil {
-			fail(e)
-			return
-		}
-		if c, e = sshconn.DialRoute(ctx, route); e != nil {
-			fail(e)
-			return
-		}
-	}
-	defer func() {
-		// A failed operation may leave its channel wedged, so only a clean one
-		// hands the connection on.
-		if recyclable && !opFailed && ctx.Err() == nil {
-			s.conns.put(lease, c)
-			return
-		}
-		c.Close()
-	}()
-	writeLocked := false
-	lockWrites := func() {
-		if !writeLocked {
-			s.writes.Lock()
-			writeLocked = true
-		}
-	}
-	defer func() {
-		if writeLocked {
-			s.writes.Unlock()
-		}
-	}()
-	if !r.OwnerIssued && !p.Policy.Unrestricted {
-		roots := p.Policy.Paths()
-		// Resolving the protected roots is the expensive part and they are the
-		// owner's configuration, so the canonical form is cached briefly. The
-		// path being changed is still resolved on every operation.
-		var canonical []string
-		if len(accesspolicy.MutationPaths(op)) > 0 || len(accesspolicy.ReadPaths(op)) > 0 {
-			key := rootCacheKey(lease, roots)
-			cached, ok := s.roots.get(key)
-			if !ok {
-				if cached, e = c.ResolveProtectedRoots(ctx, roots); e != nil {
-					fail(s.recordRefusal(op, r.ParentID, "protected_path", p.Name, e))
-					return
-				}
-				s.roots.put(key, cached)
-			}
-			canonical = cached
-		}
-		if paths := accesspolicy.MutationPaths(op); len(paths) > 0 {
-			// Hold the same lock from remote path inspection through commit;
-			// another operation in this broker cannot swap a checked ancestor.
-			lockWrites()
-			if e = c.CheckProtectedPathsCanonical(ctx, paths, roots, canonical); e != nil {
-				fail(s.recordRefusal(op, r.ParentID, "protected_path", p.Name, e))
-				return
-			}
-		}
-		if paths := accesspolicy.ReadPaths(op); len(paths) > 0 {
-			lockWrites()
-			if e = c.CheckProtectedReadPathsCanonical(ctx, paths, roots, canonical); e != nil {
-				fail(s.recordRefusal(op, r.ParentID, "protected_path", p.Name, e))
-				return
-			}
-		}
-	}
-	writeRoot := scope.WriteRoot
-	if r.ParentGeneration != "" && !r.MediumReview && writeRoot == "" && operationrisk.ReviewOptionalMutation(op.Kind, op.Path, op.Destination) {
-		writeRoot = "/"
-	}
-	if scope.ReadRoot != "" || writeRoot != "" {
-		lockWrites()
-		if e = c.CheckAllowedPaths(ctx, accesspolicy.ReadPaths(op), scope.ReadRoot); e == nil {
-			e = c.CheckAllowedPaths(ctx, accesspolicy.MutationPaths(op), writeRoot)
-		}
-		if e != nil {
-			fail(s.recordRefusal(op, r.ParentID, "scope_denied", p.Name, e))
-			return
-		}
-	}
-	var up *sshconn.UploadSession
-	var down *sshconn.DownloadSession
-	var meta *sshconn.TransferMeta
-	var forward *sshconn.Forward
-	if op.Kind == "tunnel" {
-		forward, e = c.Forward(ctx, op.Tunnel)
-		if e != nil {
-			fail(e)
-			return
-		}
-
-		if op.Tunnel.Kind == "socks5" {
-			s.liveForwards.Store(q.ID, forward.Address())
-			defer s.liveForwards.Delete(q.ID)
-		}
-		defer forward.Close()
-	}
-	var shell *sshconn.Shell
-	if op.Kind == "shell" || op.Kind == "docker-terminal" {
-		command := ""
-		if op.Kind == "docker-terminal" {
-			command, e = op.Docker.Command(op.Kind)
-			if e != nil {
-				fail(e)
-				return
-			}
-		}
-		shell, e = c.ShellCommand(ctx, q.Cols, q.Rows, command)
-		if e != nil {
-			fail(e)
-			return
-		}
-		defer shell.Close()
-	}
-	if op.Kind == "put-resume" || op.Kind == "put" && op.TransferID != "" {
-		lockWrites()
-		if op.Kind == "put" {
-			up, e = c.PrepareNewUpload(ctx, op.Path, op.TransferID, op.ContentHash, op.Size)
-		} else {
-			up, e = c.PrepareUpload(ctx, op.Path, op.TransferID, op.ContentHash, op.Size)
-		}
-		if e != nil {
-			fail(e)
-			return
-		}
-		defer up.Close()
-		meta = &up.Meta
-	}
-	if op.Kind == "get-resume" {
-		down, e = c.PrepareDownload(ctx, op.Path, op.Offset, op.PrefixHash, op.ContentHash)
-		if e != nil {
-			fail(e)
-			return
-		}
-		defer down.Close()
-		meta = &down.Meta
-	}
-	inputReady.Store(true)
-	if e = w.Send(Message{Action: "ready", Transfer: meta, ListenAddress: func() string {
-		if forward != nil {
-			return forward.Address()
-		}
-		return ""
-	}()}); e != nil {
-		return
-	}
-	switch op.Kind {
-	case "tunnel":
-		if e := forward.Wait(); e != nil && ctx.Err() == nil {
-			fail(e)
-			return
-		}
-		_ = finish(Message{Action: "done"})
-	case "docker-logs", "compose-plan", "compose-update":
-		if err := s.runDockerWork(ctx, c, w, op, finish); err != nil {
-			fail(err)
-		}
-	case "file-info", "file-attributes":
-		var info fileattrs.Info
-		var err error
-		if op.Kind == "file-info" {
-			if r.OwnerIssued {
-				info, err = c.FileInfo(ctx, op.Path)
-			} else {
-				info, err = c.FileInfoBasic(ctx, op.Path)
-			}
-		} else {
-			lockWrites()
-			info, err = c.SetFileAttributes(ctx, op.Path, op.Attributes)
-		}
-		if info.Valid {
-			if e := w.Send(Message{Action: "file-info", FileInfo: &info}); e != nil {
-				return
-			}
-		}
-		if err != nil {
-			fail(err)
-			return
-		}
-		_ = finish(Message{Action: "done"})
-	case "mkdir", "rename", "remove", "chmod":
-		lockWrites()
-		e := c.Mutate(ctx, op.Kind, op.Path, op.Destination, op.Mode)
-		if e != nil {
-			fail(e)
-			return
-		}
-		_ = finish(Message{Action: "done"})
-	case "monitor":
-		if e := s.streamSharedMonitor(ctx, c, p.ID, p.Fingerprint, w, lease); e != nil && ctx.Err() == nil {
-			fail(e)
-		}
-
-	case "exec", "upgrade-preview":
-		command := op.Command
-		if op.Kind == "upgrade-preview" {
-			// Use only the existing package indexes and a fixed simulation. No
-			// package, options, or configuration can be supplied by the caller.
-			command = "LC_ALL=C /usr/bin/apt-get --simulate --no-download upgrade"
-		}
-		r, e := c.Exec(ctx, command)
-		if e != nil {
-			fail(e)
-			return
-		}
-		if _, e = (dataWriter{w, "stdout"}).Write([]byte(r.Stdout)); e != nil {
-			return
-		}
-		if _, e = (dataWriter{w, "stderr"}).Write([]byte(r.Stderr)); e != nil {
-			return
-		}
-		_ = finish(Message{Action: "done", ExitCode: r.ExitCode})
-	case "list":
-		files, e := c.List(ctx, op.Path)
-		if e != nil {
-			fail(e)
-			return
-		}
-		// Bound response frames even for large directories.
-		for len(files) > 0 {
-			n := min(len(files), 128)
-			if e = w.Send(Message{Action: "files", Files: files[:n]}); e != nil {
-				return
-			}
-			files = files[n:]
-		}
-		_ = finish(Message{Action: "done"})
-	case "get-resume":
-		if e = down.Copy(dataWriter{w, "data"}); e != nil {
-			fail(e)
-			return
-		}
-		_ = finish(Message{Action: "done"})
-	case "get":
-		if e = c.Download(ctx, op.Path, dataWriter{w, "data"}); e != nil {
-			fail(e)
-			return
-		}
-		_ = finish(Message{Action: "done"})
-	case "put", "replace", "put-resume":
-		lockWrites()
-		reader, writer := io.Pipe()
-		defer reader.Close()
-		defer writer.Close()
-		go func() {
-			for {
-				var m Message
-				if e := receive(&m); e != nil {
-					writer.CloseWithError(e)
-					cancel()
-					return
-				}
-				switch m.Action {
-				case "data":
-					if _, e := writer.Write(m.Data); e != nil {
-						return
-					}
-				case "end":
-					writer.Close()
-					return
-				default:
-					writer.CloseWithError(errors.New("上传消息格式错误"))
-					return
-				}
-			}
-		}()
-		if up != nil {
-			e = up.Finish(reader)
-		} else if op.Kind == "replace" {
-			var backup string
-			backup, e = c.Replace(ctx, op.Path, reader, op.ContentHash, op.OriginalHash)
-			if e == nil {
-				_, e = (dataWriter{w, "stdout"}).Write([]byte(backup))
-			}
-		} else {
-			e = c.Upload(ctx, op.Path, reader, op.ContentHash)
-		}
-		if e != nil {
-			fail(e)
-			return
-		}
-		_ = finish(Message{Action: "done"})
-	case "shell", "docker-terminal":
-		sh := shell
-		finishStatus := func() {}
-		setStatusActive := func(bool) {}
-		if op.ServerStatus {
-			statusCtx, stopStatus := context.WithCancel(ctx)
-			statusDone := make(chan struct{})
-			var statusMu sync.Mutex
-			var statusCollector *monitorCollector
-			var statusSub *monitorSubscription
-			ready := make(chan struct{})
-			var markReady sync.Once
-			go func() {
-				defer close(statusDone)
-				_ = s.streamSharedMonitorWith(statusCtx, c, p.ID, p.Fingerprint, w, func(coll *monitorCollector, sub *monitorSubscription) {
-					statusMu.Lock()
-					statusCollector, statusSub = coll, sub
-					statusMu.Unlock()
-					markReady.Do(func() { close(ready) })
-				}, lease)
-				// A subscription that failed before registering must not leave the
-				// reader below waiting on it.
-				markReady.Do(func() { close(ready) })
-			}()
-			finishStatus = sync.OnceFunc(func() {
-				stopStatus()
-				// Closing the transport also releases any blocked SSH channel opens.
-				c.Close()
-				<-statusDone
-			})
-			defer finishStatus()
-			// "monitor": tell the broker whether this session's status is still on
-			// screen. Without that the collector would keep probing a server nobody
-			// is looking at.
-			setStatusActive = func(active bool) {
-				<-ready
-				statusMu.Lock()
-				coll, sub := statusCollector, statusSub
-				statusMu.Unlock()
-				s.activateMonitor(coll, sub, active)
-			}
-		}
-		go func() {
-			defer cancel()
-			for {
-				var m Message
-				if receive(&m) != nil {
-					return
-				}
-				switch m.Action {
-				case "data":
-					if _, e := sh.Write(m.Data); e != nil {
-						return
-					}
-				case "resize":
-					if sh.Resize(m.Cols, m.Rows) != nil {
-						return
-					}
-				case "monitor":
-					setStatusActive(m.MonitorActive)
-				default:
-					return
-				}
-			}
-		}()
-		_, e = io.Copy(dataWriter{w, "data"}, sh)
-		if e != nil && ctx.Err() == nil {
-			fail(e)
-			return
-		}
-		finishStatus()
-		_ = finish(Message{Action: "done"})
-	}
 }
 
 func VaultPath(dir string) string { return filepath.Join(dir, "vault.json") }

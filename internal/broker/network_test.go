@@ -46,7 +46,7 @@ func networkBroker(t *testing.T, profiles ...vault.Profile) (client.Client, *bro
 		t.Fatal(e)
 	}
 	t.Cleanup(server.Close)
-	return client.Client{Dir: dir, Owner: server.Vault}, server
+	return client.Client{Dir: dir, Owner: server.OwnerVault()}, server
 }
 func networkEcho(t *testing.T) string {
 	t.Helper()
@@ -72,7 +72,7 @@ func TestBrokerTunnelRevocationClosesListenerAndEstablishedConnections(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	spec := connectcfg.Tunnel{Kind: "local", Listen: "127.0.0.1:0", Target: networkEcho(t)}
-	stream, e := c.StartWithOwner(ctx, approval.Operation{Host: "fixture", Kind: "tunnel", Tunnel: spec}, server.Vault)
+	stream, e := c.StartWithOwner(ctx, approval.Operation{Host: "fixture", Kind: "tunnel", Tunnel: spec}, server.OwnerVault())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -88,7 +88,7 @@ func TestBrokerTunnelRevocationClosesListenerAndEstablishedConnections(t *testin
 	if _, e = io.ReadFull(connection, data); e != nil || string(data) != "approved tunnel" {
 		t.Fatal(string(data), e)
 	}
-	if e = c.DecideWithOwner(ctx, stream.RequestID, false, true, server.Vault); e != nil {
+	if e = c.DecideWithOwner(ctx, stream.RequestID, false, true, server.OwnerVault()); e != nil {
 		t.Fatal(e)
 	}
 	if n, e := connection.Read(data); e == nil || n != 0 {
@@ -109,16 +109,16 @@ func TestSSHRelayChangeRevokesDependentAuthority(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	spec := connectcfg.Tunnel{Kind: "local", Listen: "127.0.0.1:0", Target: networkEcho(t)}
-	stream, e := c.StartWithOwner(ctx, approval.Operation{Host: last.ID, Kind: "tunnel", Tunnel: spec}, server.Vault)
+	stream, e := c.StartWithOwner(ctx, approval.Operation{Host: last.ID, Kind: "tunnel", Tunnel: spec}, server.OwnerVault())
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer stream.Close()
 	first.Name = "changed relay configuration"
-	if e = c.SaveConnection(ctx, vault.ProfileChange{Profile: first}, server.Vault); e != nil {
+	if e = c.SaveConnection(ctx, vault.ProfileChange{Profile: first}, server.OwnerVault()); e != nil {
 		t.Fatal(e)
 	}
-	r, e := server.Approvals.Get(stream.RequestID)
+	r, e := server.ApprovalManager().Get(stream.RequestID)
 	if e != nil && !errors.Is(e, approval.ErrDenied) || e == nil && r.Status != "revoked" && r.Status != "finished" {
 		t.Fatal("relay update left dependent authority valid", r.Status, e)
 	}
@@ -164,7 +164,7 @@ func TestRouteMeasurementRPCRequiresOwnerAndAuditsRelayAuthentication(t *testing
 	if relay.Auths.Load() != 0 {
 		t.Fatal("unverified measurement reached relay authentication")
 	}
-	result, e := c.CallWithOwner(ctx, query, server.Vault)
+	result, e := c.CallWithOwner(ctx, query, server.OwnerVault())
 	if e != nil || len(result.RouteMeasurements) != 2 {
 		t.Fatal(result, e)
 	}
@@ -186,7 +186,7 @@ func TestRouteMeasurementRPCRequiresOwnerAndAuditsRelayAuthentication(t *testing
 		t.Fatal(e)
 	}
 	query.Challenge = challenge.ID
-	query.Proof, e = broker.OwnerQueryProof(challenge.ID, query, server.Vault.Proof)
+	query.Proof, e = broker.OwnerQueryProof(challenge.ID, query, server.OwnerVault().Proof)
 	if e != nil {
 		t.Fatal(e)
 	}

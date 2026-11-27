@@ -9,27 +9,20 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sshclient/internal/privatefs"
 )
 
+// Prepare checks the opened directory, not its path, so a swap between the
+// check and the ownership test cannot pass.
 func Prepare(dir string) error {
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return e
-	}
-	st, e := os.Lstat(dir)
-	if e != nil {
-		return e
-	}
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm()&0077 != 0 {
+	e := privatefs.EnsureDir(dir)
+	switch {
+	case errors.Is(e, privatefs.ErrWrongOwner):
+		return errors.New("数据目录不属于当前用户")
+	case errors.Is(e, privatefs.ErrNotDir), errors.Is(e, privatefs.ErrNotPrivate):
 		return errors.New("数据目录必须为当前用户私有目录（权限0700）")
 	}
-	var stat unix.Stat_t
-	if e = unix.Stat(dir, &stat); e != nil {
-		return e
-	}
-	if stat.Uid != uint32(os.Getuid()) {
-		return errors.New("数据目录不属于当前用户")
-	}
-	return nil
+	return e
 }
 
 // Acquire holds a kernel lock, released automatically even after a crash.
@@ -37,7 +30,7 @@ func Acquire(dir string) (func(), error) {
 	if e := Prepare(dir); e != nil {
 		return nil, e
 	}
-	f, e := os.OpenFile(filepath.Join(dir, "vault.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, e := privatefs.OpenFile(filepath.Join(dir, "vault.lock"), os.O_CREATE|os.O_RDWR, privatefs.Options{})
 	if e != nil {
 		return nil, e
 	}
@@ -137,5 +130,10 @@ func Dial(ctx context.Context, dir string) (net.Conn, error) {
 	if e := Prepare(dir); e != nil {
 		return nil, e
 	}
-	return (&net.Dialer{}).DialContext(ctx, "unix", filepath.Join(dir, "agent.sock"))
+	return DialEndpoint(ctx, filepath.Join(dir, "agent.sock"))
+}
+
+// DialEndpoint connects to the address published by a local listener.
+func DialEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, "unix", endpoint)
 }

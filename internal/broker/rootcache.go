@@ -11,7 +11,12 @@ import (
 // the owner's configuration, so their canonical form is cached briefly; a policy
 // change drops it, and a link swapped after the fact is still caught because the
 // path under the root is resolved every time.
-const protectedRootsTTL = 30 * time.Second
+const (
+	protectedRootsTTL = 30 * time.Second
+	// Every distinct profile, route and policy is its own key; the bound keeps
+	// a long-running broker from collecting them.
+	protectedRootsMax = 256
+)
 
 type protectedRootEntry struct {
 	canonical []string
@@ -46,7 +51,43 @@ func (c *protectedRootCache) put(key protectedRootKey, canonical []string) {
 	if c.entries == nil {
 		c.entries = map[protectedRootKey]protectedRootEntry{}
 	}
-	c.entries[key] = protectedRootEntry{canonical: canonical, expires: c.clock().Add(protectedRootsTTL)}
+	now := c.clock()
+	if _, ok := c.entries[key]; !ok && len(c.entries) >= protectedRootsMax {
+		c.sweepLocked(now)
+		for len(c.entries) >= protectedRootsMax {
+			c.evictOldestLocked()
+		}
+	}
+	c.entries[key] = protectedRootEntry{canonical: canonical, expires: now.Add(protectedRootsTTL)}
+}
+
+// sweep drops expired entries that no later lookup came back for.
+func (c *protectedRootCache) sweep() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sweepLocked(c.clock())
+}
+
+func (c *protectedRootCache) sweepLocked(now time.Time) {
+	for key, entry := range c.entries {
+		if !now.Before(entry.expires) {
+			delete(c.entries, key)
+		}
+	}
+}
+
+func (c *protectedRootCache) evictOldestLocked() {
+	var oldest protectedRootKey
+	var expires time.Time
+	found := false
+	for key, entry := range c.entries {
+		if !found || entry.expires.Before(expires) {
+			oldest, expires, found = key, entry.expires, true
+		}
+	}
+	if found {
+		delete(c.entries, oldest)
+	}
 }
 
 // clear drops every entry, for a policy change, a profile update or a lock.

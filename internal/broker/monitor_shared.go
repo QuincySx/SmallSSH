@@ -2,14 +2,17 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
 	"sshclient/internal/localipc"
 	"sshclient/internal/monitor"
 	"sshclient/internal/sshconn"
-	"sshclient/internal/vault"
 )
+
+var errMonitorUnsupported = errors.New("当前服务器未提供 Linux 或 Windows 状态接口，终端仍可正常使用")
+var errMonitorRead = errors.New("服务器状态读取未成功")
 
 // The connected peer and verified host key, rather than a profile alias or
 // remote-reported hostname, identify the peer. The saved profile also separates
@@ -64,76 +67,7 @@ func (s *Server) subscribeMonitor(ctx context.Context, client *sshconn.Client, p
 	if len(route) != 0 {
 		target.route = route[0]
 	}
-	s.monitorMu.Lock()
-	defer s.monitorMu.Unlock()
-	if s.monitorClosed {
-		return nil, nil, context.Canceled
-	}
-	if s.monitors == nil {
-		s.monitors = make(map[monitorTarget]*monitorCollector)
-	}
-	collector := s.monitors[target]
-	if collector != nil {
-		collector.mu.Lock()
-		live := false
-		for _, sub := range collector.subscribers {
-			if sub.ctx.Err() == nil {
-				live = true
-				break
-			}
-		}
-		// Cancellation revokes access synchronously, even if its transport
-		// close or asynchronous unsubscribe has not completed yet.
-		if !live {
-			collector.stopProbes()
-			collector.cancel()
-			collector.latest, collector.inventory, collector.docker = nil, nil, nil
-			for _, sub := range collector.subscribers {
-				select {
-				case <-sub.updates:
-				default:
-				}
-			}
-		}
-		collector.mu.Unlock()
-		if !live {
-			collector = nil
-		}
-	}
-	fresh := collector == nil
-	if fresh {
-		parent := s.ctx
-		if parent == nil {
-			parent = context.Background()
-		}
-		lifetime, cancel := context.WithCancel(parent)
-		probes, stopProbes := context.WithCancel(lifetime)
-		collector = &monitorCollector{platform: newMonitorPlatform(), server: s, target: target, sourceID: vault.ShortID(), ctx: lifetime, cancel: cancel, probes: probes, stopProbes: stopProbes, wake: make(chan struct{})}
-		s.monitors[target] = collector
-	}
-	lifetime, cancel := context.WithCancel(ctx)
-	sub := &monitorSubscription{ctx: lifetime, cancel: cancel, client: client, updates: make(chan monitorUpdate, 1), active: true}
-	collector.mu.Lock()
-	collector.subscribers = append(collector.subscribers, sub)
-	if collector.latest != nil {
-		sub.updates <- *collector.latest
-	}
-	collector.mu.Unlock()
-	// A departing grant may be opening an SSH channel, before Exec can install
-	// its session cancellation hook. Close only that grant's own transport.
-	s.monitorWG.Add(1)
-	context.AfterFunc(lifetime, func() {
-		defer s.monitorWG.Done()
-		client.Close()
-		s.unsubscribeMonitor(collector, sub)
-	})
-	s.monitorWG.Go(func() { client.SSH.Wait(); cancel() })
-	if fresh {
-		s.monitorWG.Go(collector.runCounters)
-		s.monitorWG.Go(collector.runInventory)
-		s.monitorWG.Go(collector.runDocker)
-	}
-	return collector, sub, nil
+	return s.telemetry.monitor.subscribe(ctx, s, target, client)
 }
 
 // activateMonitor records whether a reader still shows what this collector sends.
@@ -195,52 +129,6 @@ func (c *monitorCollector) awaitActive(ctx context.Context) bool {
 	}
 }
 
-func (s *Server) unsubscribeMonitor(collector *monitorCollector, sub *monitorSubscription) {
-	sub.cancel()
-	s.monitorMu.Lock()
-	defer s.monitorMu.Unlock()
-	collector.mu.Lock()
-	defer collector.mu.Unlock()
-	for i, candidate := range collector.subscribers {
-		if candidate == sub {
-			copy(collector.subscribers[i:], collector.subscribers[i+1:])
-			collector.subscribers[len(collector.subscribers)-1] = nil
-			collector.subscribers = collector.subscribers[:len(collector.subscribers)-1]
-			// Release any cached sample held by a reader that has gone away.
-			select {
-			case <-sub.updates:
-			default:
-			}
-			break
-		}
-	}
-	if len(collector.subscribers) == 0 {
-		if s.monitors[collector.target] == collector {
-			delete(s.monitors, collector.target)
-		}
-		collector.latest, collector.inventory, collector.docker = nil, nil, nil
-		collector.stopProbes()
-		collector.cancel()
-	}
-}
-
-func (s *Server) stopMonitorCollectors() {
-	s.monitorMu.Lock()
-	defer s.monitorMu.Unlock()
-	s.monitorClosed = true
-	for target, collector := range s.monitors {
-		collector.stopProbes()
-		collector.cancel()
-		collector.mu.Lock()
-		for _, sub := range collector.subscribers {
-			sub.cancel()
-		}
-		collector.latest, collector.inventory, collector.docker = nil, nil, nil
-		collector.mu.Unlock()
-		delete(s.monitors, target)
-	}
-}
-
 func (s *Server) streamSharedMonitor(ctx context.Context, client *sshconn.Client, profileID, fingerprint string, w *localipc.Wire, route ...poolLease) error {
 	return s.streamSharedMonitorWith(ctx, client, profileID, fingerprint, w, nil, route...)
 }
@@ -255,7 +143,7 @@ func (s *Server) streamSharedMonitorWith(ctx context.Context, client *sshconn.Cl
 	if register != nil {
 		register(collector, sub)
 	}
-	defer s.unsubscribeMonitor(collector, sub)
+	defer s.telemetry.monitor.unsubscribe(collector, sub)
 	for {
 		select {
 		case <-ctx.Done():

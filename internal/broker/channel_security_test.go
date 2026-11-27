@@ -55,7 +55,7 @@ func TestCopiedKeysTicketsAndSignaturesCannotMoveToANewConnection(t *testing.T) 
 		t.Fatal("session request failed", r.Error)
 	}
 	parent, ticket := *r.Request, r.Ticket
-	if err := h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	for _, action := range []string{"sessionStatus", "renewalChallenge", "withdraw"} {
@@ -107,7 +107,7 @@ func TestCopiedKeysTicketsAndSignaturesCannotMoveToANewConnection(t *testing.T) 
 	}
 	// Capture a valid renewal signature, then disconnect its original channel.
 	h.offset.Store(int64(61 * time.Second))
-	h.s.Approvals.Sweep()
+	h.s.ApprovalManager().Sweep()
 	renewal := wireCall(t, control, broker.Message{Action: "renewalChallenge", ID: parent.ID, Ticket: ticket})
 	if renewal.Renewal == nil {
 		t.Fatal("renewal challenge missing", renewal.Error)
@@ -238,7 +238,7 @@ func TestSameExecutableInAnotherProcessCannotUseOrReceiveTheSession(t *testing.T
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if err = h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.Vault); err != nil {
+	if err = h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	_, _, paired := startIPCChild(t, h, "no-pin")
@@ -323,7 +323,7 @@ func TestProcessRestartCreatesANewKeyAndRequiresFreshConsent(t *testing.T) {
 	if err := firstOutput.Decode(&original); err != nil || original.Request == nil {
 		t.Fatal("first process did not request grant", err)
 	}
-	if err := h.c.DecideReviewedWithOwner(h.ctx, *original.Request, true, false, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithOwner(h.ctx, *original.Request, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	if err := first.Process.Kill(); err != nil {
@@ -389,7 +389,7 @@ func TestConcurrentClientStartConsumesOneChannelWithoutInterruptingTheWinner(t *
 		t.Fatal(err)
 	}
 	defer d.Close()
-	if err := h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.Vault); err != nil {
+	if err := h.c.DecideReviewedWithOwner(h.ctx, parent, true, false, h.s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	child, ticket, err := h.c.RequestDelegated(h.ctx, approval.Operation{Host: "fixture", Client: "concurrent start fixture", Kind: "exec", Command: "exactly-once"}, time.Minute, d)

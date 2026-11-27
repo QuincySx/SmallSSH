@@ -20,14 +20,21 @@ import (
 const (
 	pooledIdleTTL = 15 * time.Second
 	pooledPerKey  = 2
+	// A connection handed back moments ago has just carried a whole
+	// operation; one idle for longer is asked to answer first, so a NAT or
+	// server that silently dropped it costs a bounded wait and a fresh dial
+	// rather than a failed operation.
+	pooledProbeAfter   = 2 * time.Second
+	pooledProbeTimeout = 3 * time.Second
 )
 
 // pooledKinds are the short operations that end cleanly enough to hand their
-// connection on: one request and one response, no stream left half-read.
+// connection on: one request and one response, no stream left half-read. A
+// monitor subscription closes its transport when it ends, so it is never
+// handed on.
 var pooledKinds = map[string]bool{
 	"list": true, "file-info": true, "exec": true, "mkdir": true, "remove": true,
 	"rename": true, "chmod": true, "file-attributes": true, "compose-plan": true,
-	"grant": true, "monitor": true,
 }
 
 type pooledConn struct {
@@ -71,25 +78,39 @@ func (p *connPool) lease(key poolKey) poolLease {
 // take returns a current-generation connection already bound to the new
 // operation's cancellation, including while opening SSH or SFTP channels.
 func (p *connPool) take(ctx context.Context, lease poolLease) *sshconn.Client {
+	c, _ := p.takeIdle(ctx, lease)
+	return c
+}
+
+// takeIdle is take that also reports how long the connection sat idle. A
+// transport that has already closed is dropped here rather than handed out.
+func (p *connPool) takeIdle(ctx context.Context, lease poolLease) (*sshconn.Client, time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if lease.generation != p.generation {
-		return nil
+		return nil, 0
 	}
 	key := lease.key
 	list := p.entries[key]
+	now := p.clock()
 	for len(list) > 0 {
 		entry := list[len(list)-1]
 		list = list[:len(list)-1]
-		if p.clock().Sub(entry.idleAt) <= pooledIdleTTL {
+		if idle := now.Sub(entry.idleAt); idle <= pooledIdleTTL && pooledAlive(entry.client) {
 			p.entries[key] = list
 			entry.client.Bind(ctx)
-			return entry.client
+			return entry.client, idle
 		}
 		entry.client.Close()
 	}
 	delete(p.entries, key)
-	return nil
+	return nil, 0
+}
+
+// pooledAlive treats a client without a transport as alive: only a transport
+// that was open and has since ended is known to be dead.
+func pooledAlive(c *sshconn.Client) bool {
+	return c.SSH == nil || c.Alive()
 }
 
 // put keeps a connection for the next operation, or closes it when its share is
@@ -128,7 +149,7 @@ func (p *connPool) sweep() {
 	for key, list := range p.entries {
 		kept := list[:0]
 		for _, entry := range list {
-			if now.Sub(entry.idleAt) > pooledIdleTTL {
+			if now.Sub(entry.idleAt) > pooledIdleTTL || !pooledAlive(entry.client) {
 				entry.client.Close()
 				continue
 			}
@@ -153,6 +174,41 @@ func (p *connPool) clear() {
 			entry.client.Close()
 		}
 		delete(p.entries, key)
+	}
+}
+
+// connect returns the reused connection when it still answers, and otherwise
+// dials the route afresh. The probe is a keepalive global request: it opens no
+// channel and runs nothing remotely, so falling back to a new dial can never
+// repeat part of the operation.
+func (s *Server) connect(ctx context.Context, route []vault.Profile, reused *sshconn.Client, idle time.Duration) (*sshconn.Client, error) {
+	if reused != nil {
+		if reused.Alive() && (idle < pooledProbeAfter || probePooled(ctx, reused)) {
+			return reused, nil
+		}
+		reused.Close()
+	}
+	if err := s.resolveIdentitySockets(route); err != nil {
+		return nil, err
+	}
+	return sshconn.DialRoute(ctx, route)
+}
+
+// probePooled leaves its request goroutine blocked on a silent transport;
+// the caller closes that transport on false, which releases it.
+func probePooled(ctx context.Context, c *sshconn.Client) bool {
+	probe, cancel := context.WithTimeout(ctx, pooledProbeTimeout)
+	defer cancel()
+	reply := make(chan error, 1)
+	go func() {
+		_, _, err := c.SSH.SendRequest("keepalive@openssh.com", true, nil)
+		reply <- err
+	}()
+	select {
+	case err := <-reply:
+		return err == nil
+	case <-probe.Done():
+		return false
 	}
 }
 

@@ -48,7 +48,7 @@ func TestVNCSettingsOwnerIsolationEncryptionAndSSHMetadataPreservation(t *testin
 	}
 	profile.Name = "Renamed"
 	profile.VNC = vault.VNCSettings{}
-	resolved, err := server.Vault.ResolveChange(vault.ProfileChange{Profile: profile, KeepCredential: true})
+	resolved, err := server.OwnerVault().ResolveChange(vault.ProfileChange{Profile: profile, KeepCredential: true})
 	if err != nil || resolved.VNC != value {
 		t.Fatal("SSH form edit erased VNC settings", err)
 	}
@@ -68,7 +68,7 @@ func TestVNCSettingsOwnerIsolationEncryptionAndSSHMetadataPreservation(t *testin
 	if err != nil || got != value {
 		t.Fatal("VNC settings not persisted", err)
 	}
-	public, _ := json.Marshal(server.Vault.Summaries())
+	public, _ := json.Marshal(server.OwnerVault().Summaries())
 	if bytes.Contains(public, []byte(value.Password)) || bytes.Contains(public, []byte("vnc")) {
 		t.Fatal("public summaries contain VNC settings")
 	}

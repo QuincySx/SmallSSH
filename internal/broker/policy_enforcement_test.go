@@ -48,7 +48,7 @@ func policyHarness(t *testing.T, profiles ...vault.Profile) (*broker.Server, cli
 	t.Cleanup(s.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
-	return s, client.Client{Dir: dir, Owner: s.Vault}, ctx
+	return s, client.Client{Dir: dir, Owner: s.OwnerVault()}, ctx
 }
 
 func policySession(t *testing.T, s *broker.Server, cli client.Client, ctx context.Context, host, permission string) *client.Delegation {
@@ -57,7 +57,7 @@ func policySession(t *testing.T, s *broker.Server, cli client.Client, ctx contex
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = cli.DecideReviewedWithOwner(ctx, r, true, false, s.Vault); err != nil {
+	if err = cli.DecideReviewedWithOwner(ctx, r, true, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(d.Close)
@@ -97,7 +97,7 @@ func TestAutomationDisabledNeverCreatesApprovalAndDoesNotBlockOwner(t *testing.T
 	if f.Auths.Load() != 0 {
 		t.Fatal("disabled request reached SSH")
 	}
-	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.Vault)
+	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,11 +113,11 @@ func TestAutomationDisabledNeverCreatesApprovalAndDoesNotBlockOwner(t *testing.T
 	if denials != 3 {
 		t.Fatal("missing silent denial history", denials)
 	}
-	r, ticket, err := cli.RequestWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "exec", Command: "safe", Client: "owner"}, s.Vault)
+	r, ticket, err := cli.RequestWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "exec", Command: "safe", Client: "owner"}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = cli.DecideReviewedWithOwner(ctx, r, true, false, s.Vault); err != nil {
+	if err = cli.DecideReviewedWithOwner(ctx, r, true, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	stream, err := cli.Start(ctx, r.ID, ticket, 0, 0)
@@ -173,7 +173,7 @@ func TestProtectedAutomationRunsCommandsWithTheDestructiveGuard(t *testing.T) {
 		if err != nil {
 			t.Fatal("protected read-only check was refused", command, err)
 		}
-		if err = cli.DecideReviewedWithOwner(ctx, r, true, false, s.Vault); err != nil {
+		if err = cli.DecideReviewedWithOwner(ctx, r, true, false, s.OwnerVault()); err != nil {
 			t.Fatal(err)
 		}
 		stream, err := cli.Start(ctx, r.ID, ticket, 0, 0)
@@ -263,7 +263,7 @@ func TestProtectedSFTPRejectsAliasesButPermitsSafeTypedWrite(t *testing.T) {
 	if _, err = os.Stat(filepath.Join(safe, "created")); err != nil {
 		t.Fatal("safe typed write failed", err)
 	}
-	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.Vault)
+	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestDelegatedScopeAndCrossHostRefusalsAreAudited(t *testing.T) {
 		}
 	}
 	assertPolicyNoPending(t, cli, ctx)
-	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.Vault)
+	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,11 +326,11 @@ func TestDisablingAutomationCancelsActiveGrantAndLeavesNoRenewal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	ownerRequest, ownerTicket, err := cli.RequestWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "shell", Client: "human"}, s.Vault)
+	ownerRequest, ownerTicket, err := cli.RequestWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "shell", Client: "human"}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = cli.DecideReviewedWithOwner(ctx, ownerRequest, true, false, s.Vault); err != nil {
+	if err = cli.DecideReviewedWithOwner(ctx, ownerRequest, true, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	ownerStream, err := cli.Start(ctx, ownerRequest.ID, ownerTicket, 80, 24)
@@ -340,9 +340,9 @@ func TestDisablingAutomationCancelsActiveGrantAndLeavesNoRenewal(t *testing.T) {
 	defer ownerStream.Close()
 	done := make(chan error, 1)
 	go func() { _, _, e := stream.Copy(io.Discard, io.Discard); done <- e }()
-	details := s.Vault.Summaries()[0]
+	details := s.OwnerVault().Summaries()[0]
 	details.Policy.Disabled = true
-	if err = cli.PutDetails(ctx, details, s.Vault); err != nil {
+	if err = cli.PutDetails(ctx, details, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -365,7 +365,7 @@ func TestDisablingAutomationCancelsActiveGrantAndLeavesNoRenewal(t *testing.T) {
 		t.Fatal("disabled grant reused")
 	}
 	assertPolicyNoPending(t, cli, ctx)
-	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.Vault)
+	page, err := cli.History(ctx, auditlog.Query{Limit: 100}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +397,7 @@ func TestInvalidRenewalProofAndOwnerSpoofAreAuditedWithoutApproval(t *testing.T)
 		}
 	}
 	assertPolicyNoPending(t, h.c, h.ctx)
-	page, err := h.c.History(h.ctx, auditlog.Query{Limit: 100}, h.s.Vault)
+	page, err := h.c.History(h.ctx, auditlog.Query{Limit: 100}, h.s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestOwnerLifetimeOnAOneShotRequestIsIgnored(t *testing.T) {
 	}
 	// The desktop always sends its chosen session duration; a one-shot command
 	// must ignore it instead of failing the decision.
-	if err = cli.DecideReviewedWithLifetime(ctx, r, true, false, 3600, 0, s.Vault); err != nil {
+	if err = cli.DecideReviewedWithLifetime(ctx, r, true, false, 3600, 0, s.OwnerVault()); err != nil {
 		t.Fatal("one-shot decision with a session duration was refused", err)
 	}
 	stream, err := cli.Start(ctx, r.ID, ticket, 0, 0)

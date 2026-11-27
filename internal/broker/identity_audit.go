@@ -10,21 +10,21 @@ import (
 )
 
 func (s *Server) auditSignature(e *identityagent.SignEvent) error {
-	if s.auditFault.Load() {
+	if s.telemetry.auditFault.Load() {
 		return errAuditUnavailable
 	}
 	if e.Event == "ssh_requested" {
 		e.Executable = executablePath(e.PeerPID)
 	}
 	v := auditlog.Event{Time: time.Now().UTC(), Event: e.Event, Kind: "ssh-key-sign", RequestID: e.ID, PeerPID: e.PeerPID, ProcessInstance: e.ProcessInstance, ExecutableID: e.ExecutableID, Executable: auditText(e.Executable, 1024), Bundle: auditText(e.Bundle, 256), Object: auditText(e.Key, 128), KeyFingerprint: e.Fingerprint, OperationHash: e.DataHash, Destination: auditText(e.Target, 512), Authorization: e.Authorization, Outcome: e.Outcome, Reason: e.Reason}
-	if err := s.audit.store.Append(v); err != nil {
+	if err := s.telemetry.audit.store.Append(v); err != nil {
 		return s.failAudit(err)
 	}
 	return nil
 }
 
 func (s *Server) auditIdentityAuthorization(e identitymodel.AuditEvent) error {
-	if s.auditFault.Load() {
+	if s.telemetry.auditFault.Load() {
 		return errAuditUnavailable
 	}
 	switch e.Event {
@@ -36,7 +36,7 @@ func (s *Server) auditIdentityAuthorization(e identitymodel.AuditEvent) error {
 	if e.Expires > 0 {
 		v.Expires = time.UnixMilli(e.Expires).UTC()
 	}
-	if err := s.audit.store.Append(v); err != nil {
+	if err := s.telemetry.audit.store.Append(v); err != nil {
 		return s.failAudit(err)
 	}
 	return nil

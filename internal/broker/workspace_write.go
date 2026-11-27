@@ -32,8 +32,9 @@ type preparedWorkspaceWrite struct {
 }
 
 func (s *Server) workspaceWrite(q Message, channel *callerChannel) (Message, error) {
-	if !s.ownerQuery(q, channel) {
-		return Message{}, approval.ErrDenied
+	sessionID, ok := s.ownerQuerySession(q, channel)
+	if !ok {
+		return Message{}, s.ownerRequiredFailure(q, channel)
 	}
 	if q.WorkspaceChange == nil {
 		return Message{}, errors.New("工作区写入载荷缺失")
@@ -52,7 +53,7 @@ func (s *Server) workspaceWrite(q Message, channel *callerChannel) (Message, err
 	if channel != nil {
 		peer = channel.peer
 	}
-	action, err := s.prepareWorkspaceWrite(ctx, q.WorkspaceChange, peer)
+	action, err := s.prepareWorkspaceWrite(ctx, q.WorkspaceChange, sessionID == "", peer)
 	if err != nil {
 		return Message{}, err
 	}
@@ -81,7 +82,31 @@ func (s *Server) workspaceWrite(q Message, channel *callerChannel) (Message, err
 	return Message{Action: "ok"}, nil
 }
 
-func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.WorkspaceChange, actors ...approval.Peer) (preparedWorkspaceWrite, error) {
+// ownerQuerySession is ownerQuery that also reports which managed owner
+// session signed the query. An empty ID with ok means the root vault proof.
+func (s *Server) ownerQuerySession(q Message, channel *callerChannel) (string, bool) {
+	if q.Challenge == "" || !OwnerQueryAction(q.Action) {
+		return "", false
+	}
+	return s.verifyOwnerChallenge(channel, q.Challenge, func(prove func([]byte) ([]byte, error)) ([]byte, error) {
+		return OwnerQueryProof(q.Challenge, q, prove)
+	}, q.Proof)
+}
+
+// grantPolicyTightens reports whether a change only adds review or shortens
+// idle expiry. Grants belong to external callers, and only the root owner
+// proof that approves them may relax their rules; see decide and revoke.
+func grantPolicyTightens(current approval.Request, change approval.GrantPolicyChange) bool {
+	if change.MediumReview != nil {
+		return *change.MediumReview || !current.ConfirmsMediumReview()
+	}
+	if current.Activity == nil || change.IdleSeconds == 0 {
+		return false
+	}
+	return current.Activity.IdleSeconds == 0 || change.IdleSeconds <= current.Activity.IdleSeconds
+}
+
+func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.WorkspaceChange, root bool, actors ...approval.Peer) (preparedWorkspaceWrite, error) {
 	file := VaultPath(s.dir)
 	switch change.Kind {
 	case "host-trust":
@@ -90,14 +115,15 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		}
 		trust := *change.HostTrust
 		return preparedWorkspaceWrite{kind: change.Kind, host: trust.ID, fingerprint: trust.Fingerprint, apply: func() error {
-			s.ownerMu.Lock()
-			defer s.ownerMu.Unlock()
-			if err := s.Vault.SaveHostTrust(file, trust); err != nil {
+			s.store.mu.Lock()
+			defer s.store.mu.Unlock()
+			if err := s.store.vault.SaveHostTrust(file, trust); err != nil {
 				return err
 			}
-			s.Approvals.InvalidateHost(trust.ID)
-			s.conns.clear()
-			s.roots.clear()
+			s.auth.approvals.InvalidateHost(trust.ID)
+			s.invalidateRelayDependents(trust.ID)
+			s.engine.conns.clear()
+			s.engine.roots.clear()
 			return nil
 		}}, nil
 	case "grant-policy-change":
@@ -106,14 +132,20 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		}
 		policy := *change.GrantPolicy
 		return preparedWorkspaceWrite{kind: change.Kind, host: policy.ID, apply: func() error {
-			s.ownerMu.Lock()
-			defer s.ownerMu.Unlock()
-			before, after, err := s.Approvals.SetGrantPolicy(policy)
+			s.auth.mu.Lock()
+			defer s.auth.mu.Unlock()
+			if !root {
+				current, err := s.auth.approvals.Get(policy.ID)
+				if err != nil || current.Nonce != policy.Nonce || !grantPolicyTightens(current, policy) {
+					return approval.ErrDenied
+				}
+			}
+			before, after, err := s.auth.approvals.SetGrantPolicy(policy)
 			if err != nil {
 				return err
 			}
 			name := ""
-			if p, e := s.Vault.Profile(after.Operation.Host); e == nil {
+			if p, e := s.store.vault.Profile(after.Operation.Host); e == nil {
 				name = p.Name
 			}
 			v := auditlog.Event{
@@ -138,7 +170,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 				v.ActorInstance = auditText(p.Instance, 128)
 				v.ActorCodeID = auditText(p.CodeID, 128)
 			}
-			if err := s.audit.store.Append(v); err != nil {
+			if err := s.telemetry.audit.store.Append(v); err != nil {
 				return s.failAudit(err)
 			}
 			s.auditExpiries()
@@ -151,9 +183,9 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		order := *change.ConnectionOrder
 		order.Items = append([]vault.ConnectionPlacement(nil), order.Items...)
 		return preparedWorkspaceWrite{kind: change.Kind, apply: func() error {
-			s.ownerMu.Lock()
-			defer s.ownerMu.Unlock()
-			return s.Vault.SaveConnectionOrder(file, order)
+			s.store.mu.Lock()
+			defer s.store.mu.Unlock()
+			return s.store.vault.SaveConnectionOrder(file, order)
 		}}, nil
 	case "ssh-identity-change":
 		if change.Identity == nil {
@@ -167,7 +199,12 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 			}
 			ctx, cancel := context.WithTimeout(caller, 2*time.Minute)
 			defer cancel()
-			return controller.Change(ctx, intent)
+			if err = controller.Change(ctx, intent); err != nil {
+				return err
+			}
+			// Pooled transports authenticated with the previous key set.
+			s.engine.conns.clear()
+			return nil
 		}}, nil
 	case "vnc-settings-save":
 		if !workspaceIDValid(change.HostID) || change.VNC == nil {
@@ -178,9 +215,9 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 			return preparedWorkspaceWrite{}, err
 		}
 		return preparedWorkspaceWrite{kind: change.Kind, host: host, apply: func() error {
-			s.ownerMu.Lock()
-			defer s.ownerMu.Unlock()
-			return s.Vault.SaveVNCSettings(file, host, settings)
+			s.store.mu.Lock()
+			defer s.store.mu.Unlock()
+			return s.store.vault.SaveVNCSettings(file, host, settings)
 		}}, nil
 	case "route-save", "route-delete":
 		if change.Route == nil {
@@ -188,15 +225,26 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		}
 		route, keep, remove := *change.Route, change.KeepRoutePassword, change.Kind == "route-delete"
 		return preparedWorkspaceWrite{kind: change.Kind, apply: func() error {
-			s.ownerMu.Lock()
-			defer s.ownerMu.Unlock()
-			if err := s.Vault.SaveRoute(file, route, keep, remove); err != nil {
+			s.store.mu.Lock()
+			defer s.store.mu.Unlock()
+			sameTransport := false
+			if keep && !remove {
+				for _, saved := range s.store.vault.Routes() {
+					if saved.ID == route.ID {
+						sameTransport = saved.Proxy == route.Proxy.Public() && saved.Relay == route.Relay
+					}
+				}
+			}
+			if err := s.store.vault.SaveRoute(file, route, keep, remove); err != nil {
 				return err
 			}
 			// Existing streams retain their snapshot. Future dials and short
 			// operations must not reuse transports built from the previous route.
-			s.conns.clear()
-			s.roots.clear()
+			s.engine.conns.clear()
+			s.engine.roots.clear()
+			if !sameTransport {
+				s.invalidateRouteDependents(route.ID)
+			}
 			return nil
 		}}, nil
 	case workspaceKindSnippetSave:
@@ -214,7 +262,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		return preparedWorkspaceWrite{
 			kind: workspaceKindSnippetSave,
 			apply: func() error {
-				return s.Vault.SaveSnippet(file, command, false)
+				return s.store.vault.SaveSnippet(file, command, false)
 			},
 		}, nil
 	case workspaceKindSnippetDelete:
@@ -225,7 +273,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		return preparedWorkspaceWrite{
 			kind: workspaceKindSnippetDelete,
 			apply: func() error {
-				return s.Vault.SaveSnippet(file, snippet.Command{ID: commandID}, true)
+				return s.store.vault.SaveSnippet(file, snippet.Command{ID: commandID}, true)
 			},
 		}, nil
 	case workspaceKindServerNoteSave:
@@ -240,7 +288,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 			kind: workspaceKindServerNoteSave,
 			host: hostID,
 			apply: func() error {
-				return s.Vault.SaveServerNote(file, hostID, note)
+				return s.store.vault.SaveServerNote(file, hostID, note)
 			},
 		}, nil
 	case workspaceKindParameterHistorySave:
@@ -276,7 +324,7 @@ func (s *Server) prepareParameterHistoryWrite(file string, change *protocol.Work
 		return preparedWorkspaceWrite{
 			kind: workspaceKindParameterHistoryClear,
 			apply: func() error {
-				return s.Vault.SaveParameterHistory(file, command, target, system, nil, parameter)
+				return s.store.vault.SaveParameterHistory(file, command, target, system, nil, parameter)
 			},
 		}, nil
 	}
@@ -292,7 +340,7 @@ func (s *Server) prepareParameterHistoryWrite(file string, change *protocol.Work
 	return preparedWorkspaceWrite{
 		kind: workspaceKindParameterHistorySave,
 		apply: func() error {
-			return s.Vault.SaveParameterHistory(file, command, target, system, inputs, -1)
+			return s.store.vault.SaveParameterHistory(file, command, target, system, inputs, -1)
 		},
 	}, nil
 }

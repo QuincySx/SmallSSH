@@ -10,45 +10,34 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sshclient/internal/privatefs"
 )
 
-func identity() (string, error) {
+var identity = func() (string, error) {
 	u, e := windows.GetCurrentProcessToken().GetTokenUser()
 	if e != nil {
 		return "", e
 	}
 	return u.User.Sid.String(), nil
 }
+
+// Prepare verifies the opened directory handle and applies the protected
+// current-user DACL to that handle, never to a path that could be swapped.
 func Prepare(dir string) error {
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return e
-	}
-	st, e := os.Lstat(dir)
-	if e != nil {
-		return e
-	}
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+	e := privatefs.EnsureDir(dir)
+	switch {
+	case errors.Is(e, privatefs.ErrNotDir):
 		return errors.New("数据目录不合法")
+	case errors.Is(e, privatefs.ErrWrongOwner):
+		return errors.New("数据目录不属于当前用户")
 	}
-	sid, e := identity()
-	if e != nil {
-		return e
-	}
-	sd, e := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + sid + ")")
-	if e != nil {
-		return e
-	}
-	acl, _, e := sd.DACL()
-	if e != nil {
-		return e
-	}
-	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	return e
 }
 func Acquire(dir string) (func(), error) {
 	if e := Prepare(dir); e != nil {
 		return nil, e
 	}
-	f, e := os.OpenFile(filepath.Join(dir, "vault.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, e := privatefs.OpenFile(filepath.Join(dir, "vault.lock"), os.O_CREATE|os.O_RDWR, privatefs.Options{})
 	if e != nil {
 		return nil, e
 	}
@@ -59,11 +48,23 @@ func Acquire(dir string) (func(), error) {
 	}
 	return func() { windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, o); f.Close() }, nil
 }
-func pipeName(dir string) string {
-	p, _ := filepath.Abs(dir)
-	s, _ := identity()
+
+// pipeName binds the endpoint to this user and directory. Without either, a
+// name collapsed to a shared default could reach another user's broker.
+func pipeName(dir string) (string, error) {
+	p, e := filepath.Abs(dir)
+	if e != nil {
+		return "", e
+	}
+	s, e := identity()
+	if e != nil {
+		return "", e
+	}
+	if s == "" {
+		return "", errors.New("无法确定当前用户身份")
+	}
 	h := sha256.Sum256([]byte(s + "\x00" + p))
-	return `\\.\pipe\ssh-client-` + hex.EncodeToString(h[:16])
+	return `\\.\pipe\ssh-client-` + hex.EncodeToString(h[:16]), nil
 }
 func Listen(dir string) (net.Listener, error) {
 	if e := Prepare(dir); e != nil {
@@ -73,10 +74,23 @@ func Listen(dir string) (net.Listener, error) {
 	if e != nil {
 		return nil, e
 	}
-	return winio.ListenPipe(pipeName(dir), &winio.PipeConfig{SecurityDescriptor: "D:P(A;;GA;;;" + sid + ")", InputBufferSize: 65536, OutputBufferSize: 65536})
+	name, e := pipeName(dir)
+	if e != nil {
+		return nil, e
+	}
+	return winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: "D:P(A;;GA;;;" + sid + ")", InputBufferSize: 65536, OutputBufferSize: 65536})
 }
 func Dial(ctx context.Context, dir string) (net.Conn, error) {
-	return winio.DialPipeContext(ctx, pipeName(dir))
+	name, e := pipeName(dir)
+	if e != nil {
+		return nil, e
+	}
+	return DialEndpoint(ctx, name)
+}
+
+// DialEndpoint connects to the address published by a local listener.
+func DialEndpoint(ctx context.Context, endpoint string) (net.Conn, error) {
+	return winio.DialPipeContext(ctx, endpoint)
 }
 
 // PeerPID asks the kernel which process is on the other end of the named pipe.

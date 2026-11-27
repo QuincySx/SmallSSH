@@ -163,14 +163,23 @@ func ConnectVerified(ctx context.Context, dir, pin string) (*Wire, error) {
 			return nil
 		},
 	})
-	connection.SetDeadline(time.Now().Add(10 * time.Second))
+	if err := connection.SetDeadline(time.Now().Add(connectTimeout)); err != nil {
+		raw.Close()
+		return nil, err
+	}
 	if err := connection.HandshakeContext(ctx); err != nil {
 		raw.Close()
 		return nil, err
 	}
-	connection.SetDeadline(time.Time{})
-	return &Wire{Conn: connection}, nil
+	if err := connection.SetDeadline(time.Time{}); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	// WriteTimeout bounds each frame only; reads and idle streams keep no deadline.
+	return &Wire{Conn: connection, WriteTimeout: connectTimeout}, nil
 }
+
+const connectTimeout = 10 * time.Second
 
 func ChannelBinding(c net.Conn) (string, error) {
 	connection, ok := c.(interface{ ConnectionState() tls.ConnectionState })

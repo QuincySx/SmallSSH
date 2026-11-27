@@ -13,8 +13,8 @@ import (
 var errAuditUnavailable = errors.New("审计不可用，授权已撤销；请修复审计存储后重新解锁")
 
 func (s *Server) failAudit(err error) error {
-	s.auditFault.Store(true)
-	s.Approvals.Lock()
+	s.telemetry.auditFault.Store(true)
+	s.auth.approvals.Lock()
 	return fmt.Errorf("%w: %w", errAuditUnavailable, err)
 }
 
@@ -22,7 +22,7 @@ func (s *Server) failAudit(err error) error {
 // grant, or the public ServerStatus flag cannot acquire owner authority.
 func (s *Server) checkAutomation(p vault.Profile, op approval.Operation, parent string, peers ...approval.Peer) error {
 	if parent != "" {
-		if grant, err := s.Approvals.Get(parent); err == nil {
+		if grant, err := s.auth.approvals.Get(parent); err == nil {
 			permission := grant.Operation.Grant.Permission
 			if permission == "guarded" || permission == approval.MaintenancePermission {
 				if err = accesspolicy.CheckGuarded(op); err != nil {
@@ -43,7 +43,7 @@ func (s *Server) checkAutomation(p vault.Profile, op approval.Operation, parent 
 }
 
 func (s *Server) recordRefusal(op approval.Operation, parent, reason, hostName string, cause error, peers ...approval.Peer) error {
-	if err := s.audit.reject(op, parent, reason, hostName, peers...); err != nil {
+	if err := s.telemetry.audit.reject(op, parent, reason, hostName, peers...); err != nil {
 		// No authority or remote effect is allowed when its refusal cannot be
 		// recorded. Existing grants are also invalidated on audit failure.
 		return s.failAudit(err)
@@ -53,7 +53,7 @@ func (s *Server) recordRefusal(op approval.Operation, parent, reason, hostName s
 
 func (s *Server) recordAuthorityFailure(op approval.Operation, parent, reason string, cause error, peers ...approval.Peer) error {
 	name := ""
-	if p, err := s.Vault.Profile(op.Host); err == nil {
+	if p, err := s.store.vault.Profile(op.Host); err == nil {
 		name = p.Name
 	}
 	return s.recordRefusal(op, parent, reason, name, cause, peers...)
@@ -62,37 +62,37 @@ func (s *Server) recordAuthorityFailure(op approval.Operation, parent, reason st
 func (s *Server) auditRequest(event string, r *approval.Request, actors ...approval.Peer) error {
 	name := ""
 	if r != nil {
-		if p, err := s.Vault.Profile(r.Operation.Host); err == nil {
+		if p, err := s.store.vault.Profile(r.Operation.Host); err == nil {
 			name = p.Name
 		}
 	}
-	if s.auditFault.Load() {
+	if s.telemetry.auditFault.Load() {
 		return errAuditUnavailable
 	}
-	if err := s.audit.writeHost(event, r, name, actors...); err != nil {
+	if err := s.telemetry.audit.writeHost(event, r, name, actors...); err != nil {
 		return s.failAudit(err)
 	}
 	return nil
 }
 
 func (s *Server) auditCompletion(r *approval.Request, outcome string, code *int) error {
-	if s.auditFault.Load() {
+	if s.telemetry.auditFault.Load() {
 		return errAuditUnavailable
 	}
 	name := ""
-	if p, err := s.Vault.Profile(r.Operation.Host); err == nil {
+	if p, err := s.store.vault.Profile(r.Operation.Host); err == nil {
 		name = p.Name
 	}
-	if err := s.audit.writeOutcome("ended", r, name, outcome, code); err != nil {
+	if err := s.telemetry.audit.writeOutcome("ended", r, name, outcome, code); err != nil {
 		return s.failAudit(err)
 	}
 	return nil
 }
 
 func (s *Server) auditExpiries() {
-	for _, r := range s.Approvals.DrainExpired() {
+	for _, r := range s.auth.approvals.DrainExpired() {
 		if err := s.auditRequest("expired", &r); err != nil {
-			s.Approvals.Lock()
+			s.auth.approvals.Lock()
 			return
 		}
 	}
@@ -104,7 +104,7 @@ func (s *Server) auditPolicyChange(old accesspolicy.Policy, existed bool, p vaul
 	}
 	r := approval.Request{OwnerIssued: true, Operation: approval.Operation{Host: p.ID, Kind: "policy", Client: "所有者", PathProtection: !p.Policy.Unrestricted}}
 	if err := s.auditRequest("policy_changed", &r); err != nil {
-		s.Approvals.Lock()
+		s.auth.approvals.Lock()
 		return err
 	}
 	return nil
@@ -114,20 +114,113 @@ func samePolicy(a, b accesspolicy.Policy) bool {
 	return a.Disabled == b.Disabled && a.Unrestricted == b.Unrestricted && slices.Equal(a.Paths(), b.Paths())
 }
 
+// sameConnection compares everything that decides where a session lands and
+// how it authenticates. Name and Group are display metadata only.
+func sameConnection(a, b vault.Profile) bool {
+	return a.Host == b.Host && a.Port == b.Port && a.User == b.User && a.Fingerprint == b.Fingerprint &&
+		a.Auth == b.Auth && a.AgentFingerprint == b.AgentFingerprint && a.Password == b.Password &&
+		a.PrivateKey == b.PrivateKey && a.KeyPassphrase == b.KeyPassphrase && a.Network == b.Network &&
+		a.Terminal == b.Terminal && a.Hardware == b.Hardware && a.VNC == b.VNC
+}
+
 func (s *Server) invalidateProfile(old vault.Profile, existed bool, p vault.Profile) {
-	// Canonical roots are the owner's configuration; a policy or address change
-	// must not be served from a cached resolution, and verified connections to the
-	// old address must not be reused.
-	s.roots.clear()
-	s.conns.clear()
-	s.invalidateRelayDependents(p.ID)
-	if existed && !samePolicy(old.Policy, p.Policy) && old.Host == p.Host && old.Port == p.Port && old.User == p.User &&
-		old.Fingerprint == p.Fingerprint && old.Auth == p.Auth && old.AgentFingerprint == p.AgentFingerprint &&
-		old.Password == p.Password && old.PrivateKey == p.PrivateKey && old.KeyPassphrase == p.KeyPassphrase && old.Network == p.Network && old.Terminal == p.Terminal && old.Hardware == p.Hardware {
-		s.Approvals.InvalidateAutomationHost(p.ID)
+	connection := existed && sameConnection(old, p)
+	if connection && samePolicy(old.Policy, p.Policy) {
+		// External grants were approved under the old name; the owner's own
+		// sessions and verified transports stay as they are.
+		s.auth.approvals.InvalidateAutomationHost(p.ID)
+		s.invalidateRelayDependents(p.ID)
 		return
 	}
-	s.Approvals.InvalidateHost(p.ID)
+	// Canonical roots are the owner's configuration; a policy or address change
+	// must not be served from a cached resolution.
+	s.engine.roots.clear()
+	if connection {
+		// A relay's policy governs work on the relay itself, not the routes
+		// through it, and the owner's own sessions stay open.
+		s.auth.approvals.InvalidateAutomationHost(p.ID)
+		return
+	}
+	// Verified connections to the old address must not be reused.
+	s.engine.conns.clear()
+	s.invalidateRelayDependents(p.ID)
+	s.auth.approvals.InvalidateHost(p.ID)
+}
+
+// invalidateRouteDependents revokes external authority on connections that use a
+// saved route by default, and on every connection that reaches its target
+// through such a connection as a jump host. Only the owner may select a route
+// for one run, and the owner's established streams keep their transport; the
+// next connection resolves the edited route.
+func (s *Server) invalidateRouteDependents(routeID string) {
+	users := map[string]bool{}
+	for _, summary := range s.store.vault.Summaries() {
+		candidate, err := s.store.vault.Profile(summary.ID)
+		if err == nil && candidate.Network.RouteID == routeID {
+			users[candidate.ID] = true
+		}
+	}
+	if len(users) == 0 {
+		return
+	}
+	throughUser := func(route []vault.Profile) bool {
+		for _, hop := range route[1:] {
+			if users[hop.ID] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, summary := range s.store.vault.Summaries() {
+		if users[summary.ID] {
+			s.auth.approvals.InvalidateAutomationHost(summary.ID)
+			continue
+		}
+		candidate, err := s.store.vault.Profile(summary.ID)
+		if err != nil {
+			continue
+		}
+		if route, err := s.store.vault.ResolveRoute(candidate); err != nil || throughUser(route) {
+			s.auth.approvals.InvalidateAutomationHost(summary.ID)
+		}
+	}
+	// Temporary owner routes are absent from the saved profile graph.
+	for _, request := range s.auth.approvals.List() {
+		op := request.Operation
+		if !op.Route.Temporary() || op.Route.Mode == "direct" {
+			continue
+		}
+		candidate, err := s.store.vault.Profile(op.Host)
+		if err != nil {
+			continue
+		}
+		if route, err := s.operationRoute(candidate, op.Route); err != nil || throughUser(route) {
+			s.auth.approvals.InvalidateAutomationHost(op.Host)
+		}
+	}
+}
+
+// ownerProfileRequest describes an owner configuration change for the audit by
+// connection only; credentials and key material never enter the record.
+func ownerProfileRequest(id, kind, host string, peer approval.Peer) approval.Request {
+	return approval.Request{OwnerIssued: true, ID: id, Peer: peer, Operation: approval.Operation{Kind: kind, Host: host, Client: "所有者"}}
+}
+
+// auditedOwnerChange records the attempt before apply and its outcome after,
+// so a change the log cannot hold is never made.
+func (s *Server) auditedOwnerChange(r approval.Request, apply func() error) error {
+	if err := s.auditRequest("workspace_write", &r); err != nil {
+		return err
+	}
+	applyErr := apply()
+	outcome := "success"
+	if applyErr != nil {
+		outcome = "failed"
+	}
+	if err := s.auditCompletion(&r, outcome, nil); err != nil {
+		return err
+	}
+	return applyErr
 }
 
 func policyDenial(err error) bool {
@@ -157,44 +250,44 @@ func managementAttempt(q Message) approval.Operation {
 func (s *Server) invalidateRelayDependents(id string) {
 	// Temporary owner routes are absent from the saved profile graph. They
 	// must still lose authority when a jump host's identity or credentials change.
-	for _, request := range s.Approvals.List() {
+	for _, request := range s.auth.approvals.List() {
 		op := request.Operation
 		if !op.Route.Temporary() || op.Route.Mode == "direct" {
 			continue
 		}
-		candidate, err := s.Vault.Profile(op.Host)
+		candidate, err := s.store.vault.Profile(op.Host)
 		if err != nil {
 			continue
 		}
 		route, err := s.operationRoute(candidate, op.Route)
 		if err != nil {
-			s.Approvals.InvalidateHost(op.Host)
+			s.auth.approvals.InvalidateHost(op.Host)
 			continue
 		}
 		for _, hop := range route[1:] {
 			if hop.ID == id {
-				s.Approvals.InvalidateHost(op.Host)
+				s.auth.approvals.InvalidateHost(op.Host)
 				break
 			}
 		}
 	}
 	// A relay's credentials or endpoint also belong to every dependent route.
-	for _, summary := range s.Vault.Summaries() {
+	for _, summary := range s.store.vault.Summaries() {
 		if summary.ID == id {
 			continue
 		}
-		candidate, e := s.Vault.Profile(summary.ID)
+		candidate, e := s.store.vault.Profile(summary.ID)
 		if e != nil {
 			continue
 		}
-		route, e := s.Vault.ResolveRoute(candidate)
+		route, e := s.store.vault.ResolveRoute(candidate)
 		if e != nil {
-			s.Approvals.InvalidateHost(summary.ID)
+			s.auth.approvals.InvalidateHost(summary.ID)
 			continue
 		}
 		for _, hop := range route[1:] {
 			if hop.ID == id {
-				s.Approvals.InvalidateHost(summary.ID)
+				s.auth.approvals.InvalidateHost(summary.ID)
 				break
 			}
 		}

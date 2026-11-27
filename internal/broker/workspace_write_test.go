@@ -38,7 +38,7 @@ func requireWorkspaceHistory(t *testing.T, session *vault.Session, commandID, ta
 
 func requireSeedWorkspaceUnchanged(t *testing.T, server *broker.Server, seed workspaceSeed, profile vault.Profile) {
 	t.Helper()
-	commands := server.Vault.Snippets()
+	commands := server.OwnerVault().Snippets()
 	if len(commands) != 2 {
 		t.Fatalf("command count = %d, want 2", len(commands))
 	}
@@ -50,20 +50,20 @@ func requireSeedWorkspaceUnchanged(t *testing.T, server *broker.Server, seed wor
 		t.Fatalf("commands changed after rejected writes: %#v", commands)
 	}
 
-	firstNote, err := server.Vault.ServerNote(profile.ID)
+	firstNote, err := server.OwnerVault().ServerNote(profile.ID)
 	if err != nil || firstNote.Manual != "first note" {
 		t.Fatalf("first note = %#v, %v", firstNote, err)
 	}
-	secondNote, err := server.Vault.ServerNote(seed.secondProfile.ID)
+	secondNote, err := server.OwnerVault().ServerNote(seed.secondProfile.ID)
 	if err != nil || secondNote.Manual != "second note" {
 		t.Fatalf("second note = %#v, %v", secondNote, err)
 	}
 
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetA, snippet.OSDefault, 0, "alpha")
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetA, snippet.OSDefault, 1, "one")
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetB, snippet.OSDebian, 0, "bravo")
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetB, snippet.OSDebian, 1, "two")
-	requireWorkspaceHistory(t, server.Vault, seed.commandB.ID, seed.targetA, snippet.OSDefault, 0, "charlie")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetA, snippet.OSDefault, 0, "alpha")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetA, snippet.OSDefault, 1, "one")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetB, snippet.OSDebian, 0, "bravo")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetB, snippet.OSDebian, 1, "two")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandB.ID, seed.targetA, snippet.OSDefault, 0, "charlie")
 }
 
 func TestWorkspaceWriteRequiresVerifiedOwnerAndExactPayload(t *testing.T) {
@@ -187,7 +187,7 @@ func TestWorkspaceWriteSDKPersistsChangesAndScopes(t *testing.T) {
 	if err := cli.SaveSnippet(ctx, saved, false, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	if got := server.Vault.ParameterHistory(saved.ID, targetC, snippet.OSDefault, 0); len(got) != 0 {
+	if got := server.OwnerVault().ParameterHistory(saved.ID, targetC, snippet.OSDefault, 0); len(got) != 0 {
 		t.Fatalf("new snippet carried history: %#v", got)
 	}
 	if err := cli.SaveParameterHistory(ctx, saved, targetC, snippet.OSDefault, []string{"remembered"}, -1, cli.Owner); err != nil {
@@ -197,7 +197,7 @@ func TestWorkspaceWriteSDKPersistsChangesAndScopes(t *testing.T) {
 	if err := cli.SaveSnippet(ctx, saved, false, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	requireWorkspaceHistory(t, server.Vault, saved.ID, targetC, snippet.OSDefault, 0, "remembered")
+	requireWorkspaceHistory(t, server.OwnerVault(), saved.ID, targetC, snippet.OSDefault, 0, "remembered")
 
 	injectedTarget := strings.Repeat("d", 64)
 	injected := snippet.Command{
@@ -213,7 +213,7 @@ func TestWorkspaceWriteSDKPersistsChangesAndScopes(t *testing.T) {
 	if _, err := cli.Call(ctx, signedWorkspaceWrite(t, cli, &protocol.WorkspaceChange{Kind: "snippet-save", Command: &injected})); err != nil {
 		t.Fatal(err)
 	}
-	if got := server.Vault.ParameterHistory(injected.ID, injectedTarget, snippet.OSDefault, 0); len(got) != 0 {
+	if got := server.OwnerVault().ParameterHistory(injected.ID, injectedTarget, snippet.OSDefault, 0); len(got) != 0 {
 		t.Fatalf("server accepted injected command history: %#v", got)
 	}
 
@@ -228,19 +228,19 @@ func TestWorkspaceWriteSDKPersistsChangesAndScopes(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	requireWorkspaceHistory(t, server.Vault, saved.ID, injectedTarget, snippet.OSDefault, 0, "real-history-value")
+	requireWorkspaceHistory(t, server.OwnerVault(), saved.ID, injectedTarget, snippet.OSDefault, 0, "real-history-value")
 
 	if err := cli.SaveServerNote(ctx, profile.ID, vault.ServerNote{Manual: "updated note"}, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	note, err := server.Vault.ServerNote(profile.ID)
+	note, err := server.OwnerVault().ServerNote(profile.ID)
 	if err != nil || note.Manual != "updated note" {
 		t.Fatalf("updated note = %#v, %v", note, err)
 	}
 	if err := cli.SaveServerNote(ctx, profile.ID, vault.ServerNote{}, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	note, err = server.Vault.ServerNote(profile.ID)
+	note, err = server.OwnerVault().ServerNote(profile.ID)
 	if err != nil || note.Manual != "" {
 		t.Fatalf("cleared note = %#v, %v", note, err)
 	}
@@ -251,15 +251,15 @@ func TestWorkspaceWriteSDKPersistsChangesAndScopes(t *testing.T) {
 	if err = cli.SaveParameterHistory(ctx, seed.commandA, seed.targetA, snippet.OSDefault, []string{"new-alpha", "new-one"}, -1, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetA, snippet.OSDefault, 0, "new-alpha", "alpha")
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetA, snippet.OSDefault, 1, "new-one", "one")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetA, snippet.OSDefault, 0, "new-alpha", "alpha")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetA, snippet.OSDefault, 1, "new-one", "one")
 	if err = cli.SaveParameterHistory(ctx, seed.commandA, seed.targetA, snippet.OSDefault, nil, 0, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetA, snippet.OSDefault, 0)
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetA, snippet.OSDefault, 1, "new-one", "one")
-	requireWorkspaceHistory(t, server.Vault, seed.commandA.ID, seed.targetB, snippet.OSDebian, 0, "bravo")
-	requireWorkspaceHistory(t, server.Vault, seed.commandB.ID, seed.targetA, snippet.OSDefault, 0, "charlie")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetA, snippet.OSDefault, 0)
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetA, snippet.OSDefault, 1, "new-one", "one")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandA.ID, seed.targetB, snippet.OSDebian, 0, "bravo")
+	requireWorkspaceHistory(t, server.OwnerVault(), seed.commandB.ID, seed.targetA, snippet.OSDefault, 0, "charlie")
 
 	noHistory := snippet.Command{
 		ID: "no-history", Name: "No history", Body: "echo $1 $2",
@@ -272,8 +272,8 @@ func TestWorkspaceWriteSDKPersistsChangesAndScopes(t *testing.T) {
 	if err = cli.SaveParameterHistory(ctx, noHistory, noHistoryTarget, snippet.OSDefault, []string{"visible-value", "private-value"}, -1, cli.Owner); err != nil {
 		t.Fatal(err)
 	}
-	requireWorkspaceHistory(t, server.Vault, noHistory.ID, noHistoryTarget, snippet.OSDefault, 0, "visible-value")
-	requireWorkspaceHistory(t, server.Vault, noHistory.ID, noHistoryTarget, snippet.OSDefault, 1)
+	requireWorkspaceHistory(t, server.OwnerVault(), noHistory.ID, noHistoryTarget, snippet.OSDefault, 0, "visible-value")
+	requireWorkspaceHistory(t, server.OwnerVault(), noHistory.ID, noHistoryTarget, snippet.OSDefault, 1)
 
 	stale := snippet.Command{ID: "stale-command", Name: "Stale", Body: "echo $1", Args: []snippet.Arg{{Name: "value"}}}
 	if err = cli.SaveSnippet(ctx, stale, false, cli.Owner); err != nil {

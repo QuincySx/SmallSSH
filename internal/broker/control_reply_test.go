@@ -33,7 +33,7 @@ func TestStoppedReaderCannotHoldTheOwnerLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.close()
-	server := &Server{Vault: owner, audit: log, channels: make(map[string]*callerChannel)}
+	server := &Server{store: workspaceStore{vault: owner}, telemetry: telemetryHub{audit: log}, auth: authGate{channels: make(map[string]*callerChannel)}}
 	a, b := net.Pipe()
 	defer a.Close()
 	defer b.Close()
@@ -49,10 +49,10 @@ func TestStoppedReaderCannotHoldTheOwnerLock(t *testing.T) {
 		t.Fatal("response did not reach the stopped reader")
 	}
 	// The pipe has no reader, so Send is blocked at this exact point.
-	if !server.ownerMu.TryLock() {
+	if !server.auth.mu.TryLock() {
 		t.Fatal("a stopped reader retained the global owner lock")
 	}
-	server.ownerMu.Unlock()
+	server.auth.mu.Unlock()
 	a.Close()
 	select {
 	case err := <-done:

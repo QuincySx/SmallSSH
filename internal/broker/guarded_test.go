@@ -35,14 +35,14 @@ func TestGuardedMediumFileReviewOptOutRequiresOwnerProof(t *testing.T) {
 	if _, _, err := caller.Request(ctx, forged, time.Minute); err == nil {
 		t.Fatal("caller supplied owner preference")
 	}
-	proof, err := approval.DecisionProof(r, true, s.Vault.Proof)
+	proof, err := approval.DecisionProof(r, true, s.OwnerVault().Proof)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := owner.Call(ctx, broker.Message{Action: "decide", ID: r.ID, Allow: true, SkipMediumReview: true, Proof: proof}); err == nil {
 		t.Fatal("switch changed without matching proof")
 	}
-	if err := owner.DecideReviewedWithTerms(ctx, r, true, false, 0, 0, true, s.Vault); err != nil {
+	if err := owner.DecideReviewedWithTerms(ctx, r, true, false, 0, 0, true, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	caller.Delegation = d
@@ -92,7 +92,7 @@ func TestGuardedMediumFileReviewOptOutRequiresOwnerProof(t *testing.T) {
 	if err != nil || req.Status != "pending" {
 		t.Fatal("unknown command lost review", req, err)
 	}
-	page, err := owner.History(ctx, auditlog.Query{Limit: 100}, s.Vault)
+	page, err := owner.History(ctx, auditlog.Query{Limit: 100}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestGuardedSDKSessionChecksEveryOperationAndKeepsOneAuthority(t *testing.T)
 	if count != 1 {
 		t.Fatal("pending operation executed", count)
 	}
-	if err = owner.DecideReviewedWithOwner(ctx, medium, true, false, s.Vault); err != nil {
+	if err = owner.DecideReviewedWithOwner(ctx, medium, true, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	if err = caller.Wait(ctx, medium.ID, ticket); err != nil {
@@ -174,11 +174,11 @@ func TestGuardedSDKSessionChecksEveryOperationAndKeepsOneAuthority(t *testing.T)
 	if err != nil || next.Status != "pending" {
 		t.Fatal("operation approval widened scope", next, err)
 	}
-	oldProof, _ := approval.DecisionProof(medium, true, s.Vault.Proof)
+	oldProof, _ := approval.DecisionProof(medium, true, s.OwnerVault().Proof)
 	if _, err = owner.Call(ctx, broker.Message{Action: "decide", ID: next.ID, Allow: true, Proof: oldProof}); err == nil {
 		t.Fatal("old proof approved changed arguments")
 	}
-	if err = owner.DecideReviewedWithOwner(ctx, next, false, false, s.Vault); err != nil {
+	if err = owner.DecideReviewedWithOwner(ctx, next, false, false, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	if err = caller.Wait(ctx, next.ID, nextTicket); !errors.Is(err, client.ErrOperationDenied) {
@@ -200,7 +200,7 @@ func TestGuardedSDKSessionChecksEveryOperationAndKeepsOneAuthority(t *testing.T)
 	}
 	execute(last, lastTicket, op.Command)
 	assertPolicyNoPending(t, owner, ctx)
-	page, err := owner.History(ctx, auditlog.Query{Limit: 100}, s.Vault)
+	page, err := owner.History(ctx, auditlog.Query{Limit: 100}, s.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,10 +235,10 @@ func TestGuardedPendingOperationIsCancelledWithParent(t *testing.T) {
 	if err != nil || r.Status != "pending" {
 		t.Fatal(r, err)
 	}
-	if err = owner.DecideWithOwner(ctx, d.ParentID, false, true, s.Vault); err != nil {
+	if err = owner.DecideWithOwner(ctx, d.ParentID, false, true, s.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	if err = owner.DecideReviewedWithOwner(ctx, r, true, false, s.Vault); err == nil {
+	if err = owner.DecideReviewedWithOwner(ctx, r, true, false, s.OwnerVault()); err == nil {
 		t.Fatal("revoked session's pending operation approved")
 	}
 	if _, err = caller.Start(ctx, r.ID, ticket, 0, 0); err == nil {

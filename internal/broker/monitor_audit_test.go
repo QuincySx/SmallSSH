@@ -34,7 +34,7 @@ func TestMonitorActualProbeIsAuditedAndDiskFailureStopsExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.close()
-	s := &Server{audit: log, Vault: owner, Approvals: approval.New(nil)}
+	s := &Server{telemetry: telemetryHub{audit: log}, store: workspaceStore{vault: owner}, auth: authGate{approvals: approval.New(nil)}}
 	execute := s.monitorExecutor(connection, f.Profile().Fingerprint, monitorAuditSource{Host: "synthetic"})
 	if _, err := execute(ctx, monitor.Command, time.Second); err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestMonitorActualProbeIsAuditedAndDiskFailureStopsExecution(t *testing.T) {
 		t.Fatal("system execution was not reviewable", err)
 	}
 	log.close()
-	if _, err := execute(ctx, monitor.InventoryCommand, time.Second); err == nil || calls.Load() != 1 || !s.auditFault.Load() {
+	if _, err := execute(ctx, monitor.InventoryCommand, time.Second); err == nil || calls.Load() != 1 || !s.telemetry.auditFault.Load() {
 		t.Fatal("system probe bypassed audit failure", calls.Load(), err)
 	}
 }

@@ -53,21 +53,21 @@ func (l *OwnerLease) finish() {
 // the owner and obtained the live control connection's OS identity. It is not a
 // wire action. The registry itself is fixed for this Server's lifetime.
 func (s *Server) RegisterOwner(ctx context.Context, identity *localipc.ProcessIdentity, public ed25519.PublicKey, lifetime time.Duration) (*OwnerLease, error) {
-	if s == nil || s.ownerRegistry == nil || s.ownerLeases == nil {
+	if s == nil || s.auth.registry == nil || s.auth.leases == nil {
 		return nil, errors.New("管理会话未启用")
 	}
 	// Holding ownerMu across Register and map publication makes a context
 	// cancellation callback wait until the new lease is visible, so it cannot
 	// miss closing Done. Register itself never calls onRevoke while its lock is
 	// held, and the callback reacquires ownerMu only after Register returns.
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	info, err := s.ownerRegistry.Register(ctx, identity, public, lifetime)
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	info, err := s.auth.registry.Register(ctx, identity, public, lifetime)
 	if err != nil {
 		return nil, err
 	}
 	lease := &OwnerLease{info: info, done: make(chan struct{})}
-	s.ownerLeases[info.ID] = lease
+	s.auth.leases[info.ID] = lease
 	return lease, nil
 }
 
@@ -76,26 +76,26 @@ func (s *Server) RegisterOwner(ctx context.Context, identity *localipc.ProcessId
 // and signature; the map checks prevent a public session ID from standing in for
 // the lease pointer the host actually owns.
 func (s *Server) VerifyOwnerControl(lease *OwnerLease, caller *localipc.ProcessIdentity, payload, proof []byte) error {
-	if s == nil || s.ownerRegistry == nil || lease == nil || caller == nil || len(payload) == 0 || len(proof) == 0 {
+	if s == nil || s.auth.registry == nil || lease == nil || caller == nil || len(payload) == 0 || len(proof) == 0 {
 		return approval.ErrDenied
 	}
 	id := lease.Info().ID
 	if id == "" {
 		return approval.ErrDenied
 	}
-	s.ownerMu.Lock()
-	live := s.ownerLeases[id] == lease
-	s.ownerMu.Unlock()
+	s.auth.mu.Lock()
+	live := s.auth.leases[id] == lease
+	s.auth.mu.Unlock()
 	if !live {
 		return approval.ErrDenied
 	}
-	sessionID, err := s.ownerRegistry.Verify(caller, payload, proof)
+	sessionID, err := s.auth.registry.Verify(caller, payload, proof)
 	if err != nil || sessionID != id {
 		return approval.ErrDenied
 	}
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	if s.ownerLeases[id] != lease {
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	if s.auth.leases[id] != lease {
 		return approval.ErrDenied
 	}
 	return nil
@@ -105,26 +105,26 @@ func (s *Server) VerifyOwnerControl(lease *OwnerLease, caller *localipc.ProcessI
 // callback closes its lease and only the channels that actually verified this
 // session; global approval state and connection pools are not cleared.
 func (s *Server) RevokeOwnerSession(id string) {
-	if s == nil || s.ownerRegistry == nil || id == "" {
+	if s == nil || s.auth.registry == nil || id == "" {
 		return
 	}
-	s.ownerRegistry.Revoke(id)
+	s.auth.registry.Revoke(id)
 }
 
 func (s *Server) ownerSessionRevoked(id string) {
 	if s == nil || id == "" {
 		return
 	}
-	s.ownerMu.Lock()
-	lease := s.ownerLeases[id]
-	delete(s.ownerLeases, id)
+	s.auth.mu.Lock()
+	lease := s.auth.leases[id]
+	delete(s.auth.leases, id)
 	var channels []*callerChannel
-	for _, channel := range s.channels {
+	for _, channel := range s.auth.channels {
 		if channel.ownerSession == id {
 			channels = append(channels, channel)
 		}
 	}
-	s.ownerMu.Unlock()
+	s.auth.mu.Unlock()
 
 	// Order matters: the host observes Done before the control work is torn
 	// down, and no new proof can bind once the lease has left the private map.
@@ -168,10 +168,10 @@ func (s *Server) consumeOwnerChallenge(id string) bool {
 	if s == nil || id == "" {
 		return false
 	}
-	s.ownerMu.Lock()
-	expires, ok := s.challenges[id]
-	delete(s.challenges, id)
-	s.ownerMu.Unlock()
+	s.auth.mu.Lock()
+	expires, ok := s.auth.challenges[id]
+	delete(s.auth.challenges, id)
+	s.auth.mu.Unlock()
 	return ok && time.Now().Before(expires)
 }
 
@@ -194,31 +194,31 @@ func (s *Server) verifyOwnerChallenge(channel *callerChannel, challenge string, 
 // actual accepted channel's live OS identity. A successful management proof is
 // recorded on the channel; message fields and public session IDs never are.
 func (s *Server) verifyOwnerProofPayload(channel *callerChannel, payload, proof []byte) (string, bool) {
-	if s == nil || s.Vault == nil || len(payload) == 0 || len(proof) == 0 {
+	if s == nil || s.store.vault == nil || len(payload) == 0 || len(proof) == 0 {
 		return "", false
 	}
-	expected, err := s.Vault.Proof(payload)
+	expected, err := s.store.vault.Proof(payload)
 	if err == nil && hmac.Equal(expected, proof) {
 		return "", true
 	}
-	if s.ownerRegistry == nil || channel == nil {
+	if s.auth.registry == nil || channel == nil {
 		return "", false
 	}
 
-	s.ownerMu.Lock()
-	live := channel.identity != nil && channel.ctx.Err() == nil && s.channels[channel.id] == channel
-	s.ownerMu.Unlock()
+	s.auth.mu.Lock()
+	live := channel.identity != nil && channel.ctx.Err() == nil && s.auth.channels[channel.id] == channel
+	s.auth.mu.Unlock()
 	if !live {
 		return "", false
 	}
-	sessionID, err := s.ownerRegistry.Verify(channel.identity, payload, proof)
+	sessionID, err := s.auth.registry.Verify(channel.identity, payload, proof)
 	if err != nil || sessionID == "" {
 		return "", false
 	}
 
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	if s.ownerLeases[sessionID] == nil || channel.ctx.Err() != nil || s.channels[channel.id] != channel {
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	if s.auth.leases[sessionID] == nil || channel.ctx.Err() != nil || s.auth.channels[channel.id] != channel {
 		return "", false
 	}
 	if channel.ownerSession != "" && channel.ownerSession != sessionID {
@@ -232,11 +232,11 @@ func (s *Server) ownerSessionMayDecide(request approval.Request, sessionID strin
 	if s == nil || request.ID == "" || sessionID == "" || !request.OwnerIssued || request.Operation.Kind == "grant" {
 		return false
 	}
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	return s.requestOwners[request.ID] == sessionID &&
-		s.requestChannels[request.ID] != nil &&
-		s.requestChannels[request.ID].ownerSession == sessionID
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	return s.auth.requestOwners[request.ID] == sessionID &&
+		s.auth.requestChannels[request.ID] != nil &&
+		s.auth.requestChannels[request.ID].ownerSession == sessionID
 }
 
 func (s *Server) verifyDecisionProof(channel *callerChannel, request approval.Request, allow bool, proof []byte) (string, []byte, bool) {

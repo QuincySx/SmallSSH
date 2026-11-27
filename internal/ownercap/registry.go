@@ -85,21 +85,24 @@ func (r *Registry) Register(ctx context.Context, identity *localipc.ProcessIdent
 		r.mu.Unlock()
 		return SessionInfo{}, errors.New("管理会话注册表已关闭")
 	}
+	var expired []*sessionEntry
+	if len(r.sessions) >= maxSessions {
+		expired = r.takeExpiredLocked(now())
+	}
 	if len(r.sessions) >= maxSessions {
 		r.mu.Unlock()
+		r.finishRevocationsAsync(expired)
 		return SessionInfo{}, errors.New("管理会话数量已达上限")
 	}
 	if err := ctx.Err(); err != nil {
 		r.mu.Unlock()
+		r.finishRevocationsAsync(expired)
 		return SessionInfo{}, err
-	}
-	if err := identity.Verify(); err != nil {
-		r.mu.Unlock()
-		return SessionInfo{}, localipc.ErrIdentityUnavailable
 	}
 	id, err := r.newSessionIDLocked()
 	if err != nil {
 		r.mu.Unlock()
+		r.finishRevocationsAsync(expired)
 		return SessionInfo{}, err
 	}
 	startedAt := now()
@@ -119,7 +122,36 @@ func (r *Registry) Register(ctx context.Context, identity *localipc.ProcessIdent
 	r.sessions[id] = entry
 	info := entry.info
 	r.mu.Unlock()
+	r.finishRevocationsAsync(expired)
 	return info, nil
+}
+
+// takeExpiredLocked removes sessions that can no longer verify on time or
+// context alone; identity checks stay with Sweep, outside the lock.
+func (r *Registry) takeExpiredLocked(current time.Time) []*sessionEntry {
+	var entries []*sessionEntry
+	for id, entry := range r.sessions {
+		if entry.ctx.Err() != nil || !current.Before(entry.info.Expires) || !current.Before(entry.idleExpires) {
+			delete(r.sessions, id)
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+// The host holds its own lock around Register and takes it again in onRevoke,
+// so revocations that Register discovers must not run on the caller's stack.
+func (r *Registry) finishRevocationsAsync(entries []*sessionEntry) {
+	if len(entries) > 0 {
+		go r.finishRevocations(entries)
+	}
+}
+
+// sameProcess compares the kernel-derived instance and code identity without
+// re-running the OS signature check; the caller has just passed it.
+func sameProcess(registered, caller *localipc.ProcessIdentity) bool {
+	return registered != nil && caller != nil && registered.Instance != "" && registered.CodeID != "" &&
+		registered.Instance == caller.Instance && registered.CodeID == caller.CodeID && registered.AppID == caller.AppID
 }
 
 func (r *Registry) Verify(caller *localipc.ProcessIdentity, payload, proof []byte) (string, error) {
@@ -133,6 +165,9 @@ func (r *Registry) Verify(caller *localipc.ProcessIdentity, payload, proof []byt
 	if err != nil {
 		return "", err
 	}
+	// The only OS signature check: the live caller must still be the same
+	// process image. The registered identity names that same process instance,
+	// its liveness is the session context, and Sweep re-verifies it.
 	if caller == nil || caller.Verify() != nil {
 		return "", localipc.ErrIdentityUnavailable
 	}
@@ -149,7 +184,7 @@ func (r *Registry) Verify(caller *localipc.ProcessIdentity, payload, proof []byt
 	if entry.ctx.Err() != nil || !current.Before(entry.info.Expires) || !current.Before(entry.idleExpires) {
 		return "", errors.New("管理会话已失效")
 	}
-	if entry.identity == nil || entry.identity.Verify() != nil || !entry.identity.Same(caller) {
+	if !sameProcess(entry.identity, caller) {
 		return "", localipc.ErrIdentityUnavailable
 	}
 	if !ed25519.Verify(entry.public, signingInput(entry.info.Epoch, sessionID, payload), signature) {
@@ -191,16 +226,29 @@ func (r *Registry) Sweep() {
 	if r == nil {
 		return
 	}
-	current := now()
 	r.mu.Lock()
-	var entries []*sessionEntry
+	entries := r.takeExpiredLocked(now())
+	live := make(map[string]*sessionEntry, len(r.sessions))
 	for id, entry := range r.sessions {
-		if entry.ctx.Err() != nil || !current.Before(entry.info.Expires) || !current.Before(entry.idleExpires) || entry.identity == nil || entry.identity.Verify() != nil {
-			delete(r.sessions, id)
-			entries = append(entries, entry)
-		}
+		live[id] = entry
 	}
 	r.mu.Unlock()
+	var failed []string
+	for id, entry := range live {
+		if entry.identity == nil || entry.identity.Verify() != nil {
+			failed = append(failed, id)
+		}
+	}
+	if len(failed) > 0 {
+		r.mu.Lock()
+		for _, id := range failed {
+			if entry := r.sessions[id]; entry != nil && entry == live[id] {
+				delete(r.sessions, id)
+				entries = append(entries, entry)
+			}
+		}
+		r.mu.Unlock()
+	}
 	r.finishRevocations(entries)
 }
 

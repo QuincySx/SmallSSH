@@ -26,10 +26,10 @@ func TestSavedRouteRPCRequiresOwnerRedactsAndSignsCredentials(t *testing.T) {
 		t.Fatal("accepted unsigned password mutation")
 	}
 	r.Proxy.Password = "synthetic route password"
-	if err := cli.SaveRoute(ctx, r, false, false, server.Vault); err != nil {
+	if err := cli.SaveRoute(ctx, r, false, false, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	public, err := cli.ListRoutes(ctx, server.Vault)
+	public, err := cli.ListRoutes(ctx, server.OwnerVault())
 	if err != nil || len(public) != 1 || !public[0].HasPassword || public[0].Proxy.Password != "" {
 		t.Fatal("route metadata", public, err)
 	}
@@ -65,18 +65,18 @@ func TestSavedRouteEditsAffectNextConnectionAndKeepExistingStream(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	r := vault.SavedRoute{ID: "shared", Name: "Shared SSH relay", Relay: hop.ID}
-	if err := cli.SaveRoute(ctx, r, false, false, server.Vault); err != nil {
+	if err := cli.SaveRoute(ctx, r, false, false, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	p.Network.RouteID = r.ID
-	if err := cli.SaveConnection(ctx, vault.ProfileChange{Profile: p}, server.Vault); err != nil {
+	if err := cli.SaveConnection(ctx, vault.ProfileChange{Profile: p}, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	probe, err := cli.CallWithOwner(ctx, broker.Message{Action: "probeHost", ID: p.ID, Target: p.Host, Port: p.Port}, server.Vault)
+	probe, err := cli.CallWithOwner(ctx, broker.Message{Action: "probeHost", ID: p.ID, Target: p.Host, Port: p.Port}, server.OwnerVault())
 	if err != nil || probe.HostIdentity == nil || probe.HostIdentity.Fingerprint != p.Fingerprint {
 		t.Fatal("saved route probe", err)
 	}
-	stream, err := cli.StartWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "shell"}, server.Vault)
+	stream, err := cli.StartWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "shell"}, server.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +85,10 @@ func TestSavedRouteEditsAffectNextConnectionAndKeepExistingStream(t *testing.T) 
 	// route and does not fall back to the target's working direct address.
 	r.Relay = ""
 	r.Proxy = connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
-	if err = cli.SaveRoute(ctx, r, false, false, server.Vault); err != nil {
+	if err = cli.SaveRoute(ctx, r, false, false, server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = cli.StartWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "shell"}, server.Vault); err == nil {
+	if _, err = cli.StartWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "shell"}, server.OwnerVault()); err == nil {
 		t.Fatal("new connection ignored edited route")
 	}
 	if _, err = stream.Write([]byte("route-still-live\n")); err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"sshclient/internal/approval"
 	"sshclient/internal/localipc"
+	"sshclient/internal/protocol"
 )
 
 // All fields except ctx/identity are protected by ownerMu. IDs locate channels;
@@ -58,22 +59,22 @@ func (s *Server) handle(raw net.Conn) {
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	channel := &callerChannel{id: id, ctx: ctx, cancel: cancel, conn: raw, identity: identity, peer: peer, bucket: bucket, requests: make(map[string]struct{})}
-	s.ownerMu.Lock()
-	s.channels[id] = channel
-	s.ownerMu.Unlock()
+	s.auth.mu.Lock()
+	s.auth.channels[id] = channel
+	s.auth.mu.Unlock()
 	defer func() {
 		cancel()
-		s.ownerMu.Lock()
-		defer s.ownerMu.Unlock()
-		delete(s.channels, id)
+		s.auth.mu.Lock()
+		defer s.auth.mu.Unlock()
+		delete(s.auth.channels, id)
 		for request := range channel.requests {
-			r, err := s.Approvals.Get(request)
+			r, err := s.auth.approvals.Get(request)
 			if err != nil && request == channel.session {
-				r, err = s.Approvals.SessionStatus(request)
+				r, err = s.auth.approvals.SessionStatus(request)
 			}
-			s.Approvals.Disconnect(request)
-			delete(s.requestChannels, request)
-			delete(s.requestOwners, request)
+			s.auth.approvals.Disconnect(request)
+			delete(s.auth.requestChannels, request)
+			delete(s.auth.requestOwners, request)
 			if err == nil && (r.Status == "pending" || r.Status == "approved" || r.Status == "running" || r.Status == "expired" && request == channel.session) {
 				r.Status = "revoked"
 				_ = s.auditRequest("revoked", &r)
@@ -89,10 +90,14 @@ func (s *Server) handle(raw net.Conn) {
 		if err := wire.Receive(&q); err != nil {
 			return
 		}
+		if !protocol.Supports(q.Version) {
+			_ = wire.Send(errorResponse(protocol.ErrUnsupportedVersion))
+			return
+		}
 		if err := s.handleMessage(wire, q, channel); err != nil {
 			return
 		}
-		s.ownerMu.Lock()
+		s.auth.mu.Lock()
 		bound := len(channel.requests) > 0
 		keep := bound || channel.operation
 		if bound {
@@ -100,7 +105,7 @@ func (s *Server) handle(raw net.Conn) {
 		} else {
 			connection.SetReadDeadline(time.Now().Add(30 * time.Second))
 		}
-		s.ownerMu.Unlock()
+		s.auth.mu.Unlock()
 		if !keep || q.Action == "run" || q.Action == "withdraw" {
 			return
 		}
@@ -109,12 +114,12 @@ func (s *Server) handle(raw net.Conn) {
 
 func (s *Server) bindRequest(channel *callerChannel, id string) {
 	channel.requests[id] = struct{}{}
-	s.requestChannels[id] = channel
+	s.auth.requestChannels[id] = channel
 	channel.conn.SetReadDeadline(time.Time{})
 }
 
 func (s *Server) ownsRequest(channel *callerChannel, id string) bool {
-	if channel == nil || channel.ctx.Err() != nil || s.requestChannels[id] != channel {
+	if channel == nil || channel.ctx.Err() != nil || s.auth.requestChannels[id] != channel {
 		return false
 	}
 	if channel.identity != nil && channel.identity.Verify() != nil {
@@ -124,22 +129,42 @@ func (s *Server) ownsRequest(channel *callerChannel, id string) bool {
 }
 
 func (s *Server) ownsSession(channel *callerChannel, id string) bool {
-	return channel != nil && id != "" && channel.session == id && channel.ctx.Err() == nil && s.requestChannels[id] == channel && channel.identity != nil && channel.identity.Verify() == nil
+	return channel != nil && id != "" && channel.session == id && channel.ctx.Err() == nil && s.auth.requestChannels[id] == channel && channel.identity != nil && channel.identity.Verify() == nil
 }
 
+// checkChannels runs every second. The OS code-signature checks are the slow
+// part, so they run on a snapshot outside ownerMu; ctx/identity are immutable
+// and the identity carries its own lock.
 func (s *Server) checkChannels() {
-	s.ownerMu.Lock()
-	defer s.ownerMu.Unlock()
-	for _, channel := range s.channels {
-		if channel.identity != nil && channel.identity.Verify() != nil {
+	s.auth.mu.Lock()
+	identified := make([]*callerChannel, 0, len(s.auth.channels))
+	for _, channel := range s.auth.channels {
+		if channel.identity != nil {
+			identified = append(identified, channel)
+		}
+	}
+	s.auth.mu.Unlock()
+	var failed map[*callerChannel]bool
+	for _, channel := range identified {
+		if channel.identity.Verify() != nil {
+			if failed == nil {
+				failed = make(map[*callerChannel]bool)
+			}
+			failed[channel] = true
+		}
+	}
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	for _, channel := range s.auth.channels {
+		if failed[channel] {
 			channel.cancel()
 			channel.conn.Close()
 			continue
 		}
 		for id := range channel.requests {
-			r, err := s.Approvals.Get(id)
+			r, err := s.auth.approvals.Get(id)
 			if err != nil && id == channel.session {
-				r, err = s.Approvals.SessionStatus(id)
+				r, err = s.auth.approvals.SessionStatus(id)
 			}
 			// Let the waiting caller read a child denial. Closing the socket
 			// first turns it into a transport error and ends the parent session.

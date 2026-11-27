@@ -9,6 +9,7 @@ import (
 	"sshclient/internal/client"
 	"sshclient/internal/identitymodel"
 	"sshclient/internal/protocol"
+	"sshclient/internal/vault"
 )
 
 type offlineIdentityController struct {
@@ -16,6 +17,20 @@ type offlineIdentityController struct {
 	changes            []identitymodel.Change
 	started, cancelled chan struct{}
 	closed             bool
+}
+
+func (*offlineIdentityController) Endpoint() string { return "offline-agent" }
+
+func TestManagedRouteUsesControllerEndpoint(t *testing.T) {
+	controller := &offlineIdentityController{}
+	server := &Server{ctx: context.Background(), identityAgent: controller}
+	route := []vault.Profile{{Auth: "agent"}, {Auth: "managed"}}
+	if err := server.resolveIdentitySockets(route); err != nil {
+		t.Fatal(err)
+	}
+	if route[0].AgentSocket != "" || route[1].AgentSocket != controller.Endpoint() {
+		t.Fatalf("unexpected proxy and destination agent addresses: %q and %q", route[0].AgentSocket, route[1].AgentSocket)
+	}
 }
 
 func (c *offlineIdentityController) State(context.Context) (identitymodel.State, error) {
@@ -38,13 +53,13 @@ func TestSSHIdentityOwnerProofBindsExactIntent(t *testing.T) {
 	dir, server := newCoreLifetimeTestServer(t)
 	c := &offlineIdentityController{}
 	server.identityAgent = c
-	cli := client.Client{Dir: dir, Owner: server.Vault}
+	cli := client.Client{Dir: dir, Owner: server.store.vault}
 	ctx := context.Background()
-	if _, err := cli.Identities(ctx, server.Vault); err != nil {
+	if _, err := cli.Identities(ctx, server.store.vault); err != nil {
 		t.Fatal(err)
 	}
 	value := identitymodel.Change{Action: "persist", ID: "offline", Seconds: 60}
-	if err := cli.ChangeIdentity(ctx, value, server.Vault); err != nil {
+	if err := cli.ChangeIdentity(ctx, value, server.store.vault); err != nil {
 		t.Fatal(err)
 	}
 	untrusted := client.Client{Dir: dir}
@@ -58,7 +73,7 @@ func TestSSHIdentityOwnerProofBindsExactIntent(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := protocol.Message{Action: "workspaceWrite", Challenge: challenge.ID, WorkspaceChange: &protocol.WorkspaceChange{Kind: "ssh-identity-change", Identity: &value}}
-	q.Proof, err = protocol.OwnerQueryProof(q.Challenge, q, server.Vault.Proof)
+	q.Proof, err = protocol.OwnerQueryProof(q.Challenge, q, server.store.vault.Proof)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,12 +91,12 @@ func TestSSHIdentityOwnerDisconnectCancelsPendingAuthentication(t *testing.T) {
 	dir, server := newCoreLifetimeTestServer(t)
 	c := &offlineIdentityController{started: make(chan struct{}), cancelled: make(chan struct{})}
 	server.identityAgent = c
-	cli := client.Client{Dir: dir, Owner: server.Vault}
+	cli := client.Client{Dir: dir, Owner: server.store.vault}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- cli.ChangeIdentity(ctx, identitymodel.Change{Action: "persist", ID: "offline", Seconds: 60}, server.Vault)
+		done <- cli.ChangeIdentity(ctx, identitymodel.Change{Action: "persist", ID: "offline", Seconds: 60}, server.store.vault)
 	}()
 	select {
 	case <-c.started:

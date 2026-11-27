@@ -43,12 +43,18 @@ func (q *quickUnlock) wipe() {
 	*q = quickUnlock{}
 }
 
-func isQuickUnlockAction(action string) bool {
+// quickUnlockReplyAction is the action that answers a quick-unlock request,
+// or "" for an action that is not one.
+func quickUnlockReplyAction(action string) string {
 	switch action {
-	case serviceActionDepositQuickUnlock, serviceActionQuickUnlockStatus, serviceActionQuickUnlockRecord, serviceActionClearQuickUnlock:
-		return true
+	case serviceActionDepositQuickUnlock:
+		return serviceActionQuickUnlockDeposited
+	case serviceActionQuickUnlockStatus, serviceActionQuickUnlockRecord:
+		return action
+	case serviceActionClearQuickUnlock:
+		return serviceActionQuickUnlockCleared
 	}
-	return false
+	return ""
 }
 
 // matches reports whether the live caller is the executable that deposited the
@@ -71,9 +77,9 @@ func (h *Host) handleQuickUnlock(wire *localipc.Wire, identity *localipc.Process
 	refuse := func(code, text string) bool {
 		// On an owner control connection a stray "error" action would end the
 		// owner session; answer under the expected action and keep it open.
-		if owner && message.Action == serviceActionDepositQuickUnlock && code != "invalid_identity" {
+		if reply := quickUnlockReplyAction(message.Action); owner && reply != "" && code != "invalid_identity" {
 			return wire.Send(protocol.ServiceMessage{
-				Action: serviceActionQuickUnlockDeposited, Major: protocol.ServiceProtocolMajor, Minor: minor, Epoch: h.epoch,
+				Action: reply, Major: protocol.ServiceProtocolMajor, Minor: minor, Epoch: h.epoch,
 				Generation: generation, ErrorCode: code, Error: text, QuickUnlockState: &protocol.QuickUnlockState{},
 			}) == nil
 		}
