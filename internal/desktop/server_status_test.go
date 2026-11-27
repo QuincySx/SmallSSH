@@ -13,7 +13,7 @@ func TestServerStateFollowsExactSessionWithoutManualSampling(t *testing.T) {
 	first := &session{host: "alpha", name: "Alpha first", stats: &monitor.Stats{Time: time.Now(), CPU: 11}, monitorStatus: "自动更新"}
 	second := &session{host: "beta", name: "Beta", stats: &monitor.Stats{Time: time.Now(), CPU: 22}, monitorStatus: "自动更新"}
 	third := &session{host: "alpha", name: "Alpha second", stats: &monitor.Stats{Time: time.Now(), CPU: 33}, monitorStatus: "自动更新"}
-	a := &app{ctx: context.Background(), online: true, page: 1, selected: "alpha", sessions: []*session{first, second, third}, groups: map[string]*bool{}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "alpha", groups: map[string]*bool{}}, appTerminals: appTerminals{sessions: []*session{first, second, third}}}
 	a.showTool(toolDiagnostics)
 	tt := ui.NewTester(a.view, 1280, 900)
 	if !tt.HasText("11.0%") || tt.HasText("开始采样") || tt.HasText("停止采样") {

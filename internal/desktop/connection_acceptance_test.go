@@ -78,7 +78,7 @@ func newConnectionFlowHarness(t *testing.T) *connectionFlowHarness {
 }
 
 func (h *connectionFlowHarness) resetApp() {
-	h.a = &app{ctx: h.ctx, dir: h.dir, client: client.Client{Dir: h.dir, Owner: h.server.Vault}, online: true, server: testDesktopSession(h.server), dispatch: func(fn func()) { h.updates <- fn }, groups: map[string]*bool{}}
+	h.a = &app{ctx: h.ctx, dir: h.dir, client: client.Client{Dir: h.dir, Owner: h.server.OwnerVault()}, online: true, server: testDesktopSession(h.server), dispatch: func(fn func()) { h.updates <- fn }, appConnections: appConnections{groups: map[string]*bool{}}}
 	h.ui = ui.NewTester(h.a.connectionView, 820, 1600)
 }
 
@@ -289,7 +289,7 @@ func TestConnectionCredentialsSurviveBrokerRestartAndSourceKeyRemoval(t *testing
 				t.Fatal(err)
 			}
 			h.resetApp()
-			h.a.connections = h.server.Vault.Summaries()
+			h.a.connections = h.server.OwnerVault().Summaries()
 			h.a.selected = id
 			h.a.editConnection()
 			h.ui.Frame()
@@ -313,7 +313,7 @@ func TestConnectionCredentialsSurviveBrokerRestartAndSourceKeyRemoval(t *testing
 			if h.fixture.Auths.Load() != 0 {
 				t.Fatal("saving or editing performed SSH authentication")
 			}
-			if err := h.a.client.SaveHostTrust(h.ctx, vault.HostTrustChange{ID: id, Host: p.Host, Port: p.Port, Fingerprint: h.fixture.Profile().Fingerprint}, h.server.Vault); err != nil {
+			if err := h.a.client.SaveHostTrust(h.ctx, vault.HostTrustChange{ID: id, Host: p.Host, Port: p.Port, Fingerprint: h.fixture.Profile().Fingerprint}, h.server.OwnerVault()); err != nil {
 				t.Fatal(err)
 			}
 			h.assertStoredLogin(id)
@@ -360,7 +360,7 @@ func TestPrivateKeyPickerButtonCanCancelAndRejectPublicKey(t *testing.T) {
 func TestConnectionFormFooterFitsSmallWindowAndHostCanBeRechecked(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{ctx: ctx, online: true, groups: map[string]*bool{}, sidebarWidth: 190, toolsHidden: true}
+	a := &app{ctx: ctx, online: true, appConnections: appConnections{groups: map[string]*bool{}, sidebarWidth: 190}, appLayout: appLayout{toolsHidden: true}}
 	a.newConnection()
 	tt := ui.NewTester(a.view, 1000, 760)
 	for _, label := range []string{"取消", "保存连接"} {
@@ -439,7 +439,7 @@ func TestConnectionCancellationClosesStalledSSHAndDoesNotRestoreDraft(t *testing
 			if h.a.page != 0 || h.a.form.ID == id || h.a.form.Password != "" || len(h.a.connection.errors) != 0 {
 				t.Fatal("late operation restored cancelled form")
 			}
-			if len(h.server.Vault.Summaries()) != 1 {
+			if len(h.server.OwnerVault().Summaries()) != 1 {
 				t.Fatal("cancelled connection removed the saved profile")
 			}
 			if stage == "connect" && h.stored(id).ID != id {
@@ -452,8 +452,18 @@ func TestConnectionCancellationClosesStalledSSHAndDoesNotRestoreDraft(t *testing
 func TestConnectionSidebarCannotNavigateDuringAtomicSave(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{ctx: ctx, online: true, groups: map[string]*bool{}, sidebarWidth: 190, toolsHidden: true,
-		connections: []vault.Summary{{ID: "other", Name: "另一台服务器", Host: "127.0.0.1", User: "fixture"}}}
+	a := &app{
+		ctx:    ctx,
+		online: true,
+		appConnections: appConnections{
+			groups:       map[string]*bool{},
+			sidebarWidth: 190,
+			connections:  []vault.Summary{{ID: "other", Name: "另一台服务器", Host: "127.0.0.1", User: "fixture"}},
+		},
+		appLayout: appLayout{
+			toolsHidden: true,
+		},
+	}
 	a.newConnection()
 	a.form.Name = "正在保存的连接"
 	a.form.Password = "temporary secret"

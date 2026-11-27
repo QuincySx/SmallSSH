@@ -17,11 +17,11 @@ func TestTemporaryRouteMenuQueuesNewSessionWithoutChangingDefault(t *testing.T) 
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
 	p.Network.Proxy = connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 		t.Fatal(err)
 	}
 	a := h.a
-	a.page, a.connections = 1, h.server.Vault.Summaries()
+	a.page, a.connections = 1, h.server.OwnerVault().Summaries()
 	a.routes = []vault.RouteSummary{{ID: "route-a", Name: "Route A"}, {ID: "jump", Name: "Jump", Relay: "hop"}}
 	a.connecting = map[string]context.CancelFunc{p.ID: func() {}}
 	// Exercise the native menu contract without opening a window or PTY.
@@ -50,7 +50,7 @@ func TestTemporaryRouteMenuQueuesNewSessionWithoutChangingDefault(t *testing.T) 
 			t.Fatal("temporary route is invisible")
 		}
 	}
-	stored, err := h.server.Vault.Profile(p.ID)
+	stored, err := h.server.OwnerVault().Profile(p.ID)
 	if err != nil || stored.Network != p.Network || len(a.pendingShellOpens[p.ID]) != 3 {
 		t.Fatal("menu changed default or reused another session", err)
 	}
@@ -103,12 +103,12 @@ func TestLiveConnectionMenuUsesSourceRouteAndConfirmsFirstIdentity(t *testing.T)
 				hop.Fingerprint = ""
 			}
 			for _, p := range []vault.Profile{hop, target} {
-				if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+				if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 					t.Fatal(err)
 				}
 			}
 			a := h.a
-			a.connections, a.page = h.server.Vault.Summaries(), 1
+			a.connections, a.page = h.server.OwnerVault().Summaries(), 1
 			h.ui = ui.NewTester(a.view, 1100, 900)
 			direct := connectcfg.RouteSelection{Mode: "direct"}
 			if mode == "session" {
@@ -169,7 +169,7 @@ func TestLiveConnectionMenuUsesSourceRouteAndConfirmsFirstIdentity(t *testing.T)
 			if h.fixture.Auths.Load() == 0 || hopFixture.Auths.Load() == 0 || h.stored(target.ID).Network != target.Network || h.stored(hop.ID).Network != hop.Network {
 				t.Fatal("route bypassed source or changed saved defaults")
 			}
-			if mode == "relay" && (len(a.sessions) != 1 || len(h.server.Vault.Routes()) != 0) {
+			if mode == "relay" && (len(a.sessions) != 1 || len(h.server.OwnerVault().Routes()) != 0) {
 				t.Fatal("one-time relay created an extra terminal or a persistent route")
 			}
 		})
@@ -177,7 +177,7 @@ func TestLiveConnectionMenuUsesSourceRouteAndConfirmsFirstIdentity(t *testing.T)
 }
 
 func TestLiveConnectionMenuOmitsStoppedSourcesAndKeepsDistinctRoutes(t *testing.T) {
-	a := &app{connections: []vault.Summary{{ID: "hop", Name: "Hop"}, {ID: "target", Name: "Target"}}}
+	a := &app{appConnections: appConnections{connections: []vault.Summary{{ID: "hop", Name: "Hop"}, {ID: "target", Name: "Target"}}}}
 	source := func(id, host string, route connectcfg.RouteSelection) *session {
 		return &session{requestID: id, host: host, target: approval.Operation{Kind: "shell", Host: host, Route: route}}
 	}

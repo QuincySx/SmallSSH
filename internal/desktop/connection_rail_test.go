@@ -298,7 +298,7 @@ func TestConnectionRailModelReusesUnchangedRowsAndRebuildsEditedSnapshots(t *tes
 // Render either width through the same parent and keep the list alive between
 // frames. Item bounds and the actual avatar pixels must stay at the same place.
 func TestConnectionSidebarModeChangesPreserveAvatarGeometryAndScroll(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, selected: "stable-002"}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "stable-002"}}
 	for i := 0; i < 100; i++ {
 		a.connections = append(a.connections, vault.Summary{ID: fmt.Sprintf("stable-%03d", i), Name: fmt.Sprintf("稳定连接 %03d", i), Group: fmt.Sprintf("组 %d", i/20), Host: "192.0.2.1"})
 	}
@@ -511,7 +511,7 @@ func TestConnectionRailFirstSnapshotReplacesLoading(t *testing.T) {
 	a.pollWake = make(chan struct{}, 1)
 	p := h.fixture.Profile()
 	p.ID, p.Name = "bridge", "bridge"
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 		t.Fatal(err)
 	}
 	a.startUnlockedSession()

@@ -17,10 +17,15 @@ import (
 )
 
 func historyUIFixture() *app {
-	return &app{approvalTab: 2, approvalHistory: approvalHistoryState{loaded: true, next: "older-page", events: []auditlog.Event{
-		{Time: time.Date(2026, 10, 24, 8, 1, 0, 0, time.UTC), Host: "server", HostName: "Example server", Client: "Assistant", Kind: "exec", Event: "denied", Reason: "uncontrolled_operation", Command: "systemctl restart nginx", RequestID: "generated-request"},
-		{Time: time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC), Host: "old", Kind: "put", Event: "denied", Reason: "scope_denied", Path: "/generated/target.conf"},
-	}}}
+	return &app{
+		appAuth: appAuth{
+			approvalTab: 2,
+			approvalHistory: approvalHistoryState{loaded: true, next: "older-page", events: []auditlog.Event{
+				{Time: time.Date(2026, 10, 24, 8, 1, 0, 0, time.UTC), Host: "server", HostName: "Example server", Client: "Assistant", Kind: "exec", Event: "denied", Reason: "uncontrolled_operation", Command: "systemctl restart nginx", RequestID: "generated-request"},
+				{Time: time.Date(2026, 10, 24, 8, 0, 0, 0, time.UTC), Host: "old", Kind: "put", Event: "denied", Reason: "scope_denied", Path: "/generated/target.conf"},
+			}},
+		},
+	}
 }
 
 func TestApprovalHistoryUsesPersistentEventsAndSanitizesMetadata(t *testing.T) {
@@ -49,7 +54,7 @@ func TestApprovalHistoryLoadingErrorAndEmptyAreDistinct(t *testing.T) {
 		state approvalHistoryState
 		want  string
 	}{{approvalHistoryState{loading: true}, "正在读取历史…"}, {approvalHistoryState{loaded: true, err: "无法读取历史，请重试"}, "无法读取历史，请重试"}, {approvalHistoryState{loaded: true}, "暂无访问历史"}} {
-		a := &app{approvalTab: 2, approvalHistory: item.state}
+		a := &app{appAuth: appAuth{approvalTab: 2, approvalHistory: item.state}}
 		tt := ui.NewTester(a.approvalView, 560, 760)
 		if !tt.HasText(item.want) || item.want != "暂无访问历史" && tt.HasText("暂无访问历史") {
 			t.Fatal("history state was confused", item.want, tt.Texts())
@@ -58,7 +63,7 @@ func TestApprovalHistoryLoadingErrorAndEmptyAreDistinct(t *testing.T) {
 }
 
 func TestApprovalHistoryEmptyPageWithCursorKeepsOlderNavigation(t *testing.T) {
-	a := &app{approvalTab: 2, approvalHistory: approvalHistoryState{loaded: true, next: "older-valid-events"}}
+	a := &app{appAuth: appAuth{approvalTab: 2, approvalHistory: approvalHistoryState{loaded: true, next: "older-valid-events"}}}
 	tt := ui.NewTester(a.approvalView, 560, 760)
 	button, ok := tt.Find("更早记录")
 	if !ok || button.Y < 0 || button.Y+button.H > 760 || tt.HasText("暂无访问历史") || !tt.HasText("本页 0 条") {
@@ -109,7 +114,7 @@ func TestApprovalHistoryLoadsSilentDenialsPaginatesAndSurvivesRestart(t *testing
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
 	p.Policy = accesspolicy.Policy{}
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	for range 55 {
@@ -177,7 +182,7 @@ func TestApprovalHistoryLoadsSilentDenialsPaginatesAndSurvivesRestart(t *testing
 	case <-time.After(5 * time.Second):
 		t.Fatal("history completion was not posted")
 	}
-	h.a.generation++
+	h.a.epoch.Add(1)
 	h.a.clearApprovalHistory()
 	lateUpdate()
 	if len(h.a.approvalHistory.events) != 0 || h.a.approvalHistory.loaded || h.a.approvalHistory.loading {
@@ -220,12 +225,12 @@ func TestApprovalHistoryFreshUnlockVisibleInFullWorkspace(t *testing.T) {
 func TestApprovalHistoryOwnerOperationAppearsInFullWorkspace(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
 	defer cancel()
-	stream, err := h.a.client.StartWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "exec", Command: "printf isolated-history-check"}, h.server.Vault)
+	stream, err := h.a.client.StartWithOwner(ctx, approval.Operation{Host: p.ID, Kind: "exec", Command: "printf isolated-history-check"}, h.server.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}

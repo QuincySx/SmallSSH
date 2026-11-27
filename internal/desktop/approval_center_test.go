@@ -12,7 +12,7 @@ import (
 func TestApprovalCategoryNavigationRemainsAvailableWithoutRequests(t *testing.T) {
 	for _, collapsed := range []bool{false, true} {
 		for _, dark := range []bool{false, true} {
-			a := &app{sidebarHidden: collapsed}
+			a := &app{appConnections: appConnections{sidebarHidden: collapsed}}
 			a.approvalHistory.loaded = true
 			tt := ui.NewTester(a.approvalView, 560, 760)
 			tt.SetDark(dark)

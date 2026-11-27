@@ -35,7 +35,7 @@ func TestFileInteractionSnapshotsWithoutWindows(t *testing.T) {
 			for _, state := range []string{"dual", "opening", "error", "context", "directory", "move", "sorted", "overwrite"} {
 				name := fmt.Sprintf("%s-%d-%t", state, width, dark)
 				t.Run(name, func(t *testing.T) {
-					a := &app{ctx: context.Background(), fileExpanded: true}
+					a := &app{ctx: context.Background(), appFiles: appFiles{fileExpanded: true}}
 					a.ensureFileLayout()
 					p := a.primaryFilePane
 					p.endpoint, p.follow = "web", false

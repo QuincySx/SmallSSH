@@ -53,17 +53,23 @@ func TestSavedRouteQuickCreateSelectEditPreservesPassword(t *testing.T) {
 	if a.prompt.route == nil || !a.prompt.route.hasPassword || a.prompt.route.value.Proxy.Password != "" {
 		t.Fatal("editing route exposed credential")
 	}
-	input("线路代理地址", "127.0.0.1:1081")
+	input("线路名称", "常用代理-重命名")
 	h.click("保存线路")
 	h.wait(func() bool { return a.prompt.route == nil || !a.prompt.route.saving })
 	if a.prompt.route != nil {
 		t.Fatal(a.prompt.route.error)
 	}
-	route, err := h.server.Vault.ResolveRoute(a.form)
-	if err != nil || route[0].Network.Proxy.Address != "127.0.0.1:1081" || route[0].Network.Proxy.Password != "synthetic shared route password" {
-		t.Fatal("route update lost password", err)
+	route, err := h.server.OwnerVault().ResolveRoute(a.form)
+	if err != nil || route[0].Network.Proxy.Address != "127.0.0.1:1080" || route[0].Network.Proxy.Password != "synthetic shared route password" {
+		t.Fatal("route rename lost password", err)
 	}
 	h.click("编辑所选线路")
+	input("线路代理地址", "127.0.0.1:1081")
+	h.click("保存线路")
+	h.wait(func() bool { return a.prompt.route == nil || !a.prompt.route.saving })
+	if a.prompt.route == nil || a.prompt.route.error == "" {
+		t.Fatal("changing proxy address silently reused stored password")
+	}
 	h.click("已存代理密码选择")
 	h.click("更换或清空密码")
 	input("线路代理密码", "synthetic replacement route password")
@@ -72,8 +78,8 @@ func TestSavedRouteQuickCreateSelectEditPreservesPassword(t *testing.T) {
 	if a.prompt.route != nil {
 		t.Fatal(a.prompt.route.error)
 	}
-	route, err = h.server.Vault.ResolveRoute(a.form)
-	if err != nil || route[0].Network.Proxy.Password != "synthetic replacement route password" {
+	route, err = h.server.OwnerVault().ResolveRoute(a.form)
+	if err != nil || route[0].Network.Proxy.Address != "127.0.0.1:1081" || route[0].Network.Proxy.Password != "synthetic replacement route password" {
 		t.Fatal("password replacement failed", err)
 	}
 	selected := a.form.Network.RouteID
@@ -90,10 +96,10 @@ func TestSavedRouteQuickCreateSSHRelayAndDelete(t *testing.T) {
 	a := h.a
 	hop := h.fixture.Profile()
 	hop.ID, hop.Name = "relay", "中转测试"
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), hop); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), hop); err != nil {
 		t.Fatal(err)
 	}
-	a.connections = h.server.Vault.Summaries()
+	a.connections = h.server.OwnerVault().Summaries()
 	a.connection.section = connectionNetwork
 	a.form.Network.KeepaliveSeconds = 30
 	h.ui = ui.NewTester(func(c *ui.Context) { a.connectionView(c); a.promptView(c) }, 820, 950)
@@ -112,7 +118,7 @@ func TestSavedRouteQuickCreateSSHRelayAndDelete(t *testing.T) {
 	if a.prompt.route != nil {
 		t.Fatal(a.prompt.route.error)
 	}
-	route, err := h.server.Vault.ResolveRoute(a.form)
+	route, err := h.server.OwnerVault().ResolveRoute(a.form)
 	if err != nil || len(route) != 2 || route[1].ID != hop.ID || route[0].Network.KeepaliveSeconds != 30 {
 		t.Fatal("shared relay not resolved", err)
 	}
@@ -122,23 +128,23 @@ func TestSavedRouteQuickCreateSSHRelayAndDelete(t *testing.T) {
 	a.removeSavedRoute(r)
 	h.ui.Frame()
 	h.click("取消")
-	if len(h.server.Vault.Routes()) != 1 {
+	if len(h.server.OwnerVault().Routes()) != 1 {
 		t.Fatal("cancel deleted a route")
 	}
 	a.removeSavedRoute(r)
 	h.ui.Frame()
 	h.click("删除")
 	h.wait(func() bool { return len(a.routes) == 0 || a.routeError != "" })
-	if a.routeError != "" || len(h.server.Vault.Routes()) != 0 {
+	if a.routeError != "" || len(h.server.OwnerVault().Routes()) != 0 {
 		t.Fatal("route delete failed", a.routeError)
 	}
-	if _, err := h.server.Vault.ResolveRoute(vault.Profile{Network: a.form.Network}); err == nil {
+	if _, err := h.server.OwnerVault().ResolveRoute(vault.Profile{Network: a.form.Network}); err == nil {
 		t.Fatal("deleted draft route silently became direct")
 	}
 }
 
 func TestSavedRouteSettingsCategoryAndMissingSelection(t *testing.T) {
-	a := &app{online: true, settingsSection: settingsRoutes}
+	a := &app{online: true, appShell: appShell{settingsSection: settingsRoutes}}
 	tt := settingsTester(a, 1000, 700)
 	if !tt.HasText("新建线路") || !tt.HasText("暂无已保存线路") {
 		t.Fatal("route settings missing", tt.Texts())

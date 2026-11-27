@@ -30,7 +30,7 @@ type dockerLogView struct {
 
 type dockerDialogState struct {
 	kind               string
-	generation         int
+	generation         uint64
 	session            *session
 	row                monitor.Container
 	target             serverops.DockerTarget
@@ -75,9 +75,9 @@ func (a *app) closeDockerDialog(s *dockerDialogState) {
 }
 func (a *app) currentDockerDialog(s *dockerDialogState) bool {
 	if s.kind == "container" {
-		return a.online && s.generation == a.generation && a.hasSession(s.session) && s.session.management != nil && s.session.management.containerDetails == s
+		return a.online && s.generation == a.epoch.Load() && a.hasSession(s.session) && s.session.management != nil && s.session.management.containerDetails == s
 	}
-	return a.online && a.prompt.open && a.prompt.docker == s && a.prompt.generation == a.generation
+	return a.online && a.prompt.open && a.prompt.docker == s && a.prompt.generation == a.epoch.Load()
 }
 
 func (a *app) openContainerDetails(row monitor.Container, d *monitor.DockerInfo) {
@@ -89,7 +89,7 @@ func (a *app) openContainerDetails(row monitor.Container, d *monitor.DockerInfo)
 	if old := state.containerDetails; old != nil && old.cancel != nil {
 		old.cancel()
 	}
-	s := &dockerDialogState{kind: "container", generation: a.generation, session: sess, row: row, target: serverops.DockerTarget{Socket: d.Socket, Engine: d.EngineID, ID: row.ID}, shell: "sh", tail: "200 行"}
+	s := &dockerDialogState{kind: "container", generation: a.epoch.Load(), session: sess, row: row, target: serverops.DockerTarget{Socket: d.Socket, Engine: d.EngineID, ID: row.ID}, shell: "sh", tail: "200 行"}
 	state.containerDetails = s
 	a.diagnosticTab = 4
 	a.startContainerLogs(s)
@@ -360,13 +360,13 @@ func (a *app) openContainerTerminal(source *session, target serverops.DockerTarg
 	if replace != nil && replace.connectionState != "" {
 		replace.connectionCancel = cancel
 	}
-	cli, gen := a.client, a.generation
+	cli, gen := a.client, a.epoch.Load()
 	op := approval.Operation{Host: source.host, Endpoint: source.target.Endpoint, HostFingerprint: source.target.HostFingerprint, Kind: "docker-terminal", ServerStatus: true, Docker: serverops.DockerRequest{Target: target, Shell: shell}}
 	a.status = tr(nil, "正在打开容器终端…")
 	go func() {
 		stream, err := cli.StartWithOwner(ctx, op, owner)
 		a.postUI(func() {
-			if gen != a.generation || !a.online || ctx.Err() != nil || !a.hasSession(source) || replace != nil && !a.hasSession(replace) {
+			if gen != a.epoch.Load() || !a.online || ctx.Err() != nil || !a.hasSession(source) || replace != nil && !a.hasSession(replace) {
 				cancel()
 				if stream != nil {
 					stream.Close()

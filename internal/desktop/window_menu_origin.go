@@ -5,7 +5,7 @@ import "github.com/egoist/mygo/ui/editor"
 type windowMenuOrigin struct {
 	host       dialogHost
 	sequence   uint64
-	generation int
+	generation uint64
 	terminal   *session
 	document   *editor.State
 	files      bool
@@ -13,7 +13,7 @@ type windowMenuOrigin struct {
 }
 
 func (a *app) captureWindowMenuOrigin() windowMenuOrigin {
-	origin := windowMenuOrigin{host: a.currentDialogHost(), generation: a.generation, terminal: a.currentTerminal(), files: a.filesTabSelected}
+	origin := windowMenuOrigin{host: a.currentDialogHost(), generation: a.epoch.Load(), terminal: a.currentTerminal(), files: a.filesTabSelected}
 	if a.activeTerminalGroup != nil {
 		origin.tool = a.activeTerminalGroup.selectedTool
 	}
@@ -22,17 +22,17 @@ func (a *app) captureWindowMenuOrigin() windowMenuOrigin {
 	}
 	switch origin.host {
 	case dialogHostTools:
-		origin.sequence = a.toolsWindowSequence
+		origin.sequence = a.toolsWin.sequence
 	case dialogHostSettings:
-		origin.sequence = a.settingsWindowSequence
+		origin.sequence = a.settingsWin.sequence
 	case dialogHostEditor:
-		origin.sequence = a.editorWindowSequence
+		origin.sequence = a.editorWin.sequence
 		origin.document = a.edit
 	}
 	return origin
 }
 func (a *app) runHostedWindowMenuAction(action menuAction, origin windowMenuOrigin) {
-	if origin.generation != a.generation {
+	if origin.generation != a.epoch.Load() {
 		return
 	}
 	close := action.shortcut == "Cmd+W" || action.shortcut == "Ctrl+Shift+W"
@@ -42,14 +42,13 @@ func (a *app) runHostedWindowMenuAction(action menuAction, origin windowMenuOrig
 	}
 	switch origin.host {
 	case dialogHostEditor:
-		if origin.sequence == a.editorWindowSequence && origin.document == a.edit && a.editPath != "" {
-			old := a.renderingEditorWindow
-			a.renderingEditorWindow = true
+		if origin.sequence == a.editorWin.sequence && origin.document == a.edit && a.editPath != "" {
+			restore := a.editorWin.enterRender()
 			a.closeEditor()
-			a.renderingEditorWindow = old
+			restore()
 		}
 	case dialogHostSettings:
-		if origin.sequence == a.settingsWindowSequence {
+		if origin.sequence == a.settingsWin.sequence {
 			a.closeSettingsWindow()
 		}
 	case dialogHostTools:

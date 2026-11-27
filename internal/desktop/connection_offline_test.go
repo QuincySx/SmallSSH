@@ -70,10 +70,10 @@ func TestFirstIdentityProbeHonorsTemporaryRouteAndCancelDoesNotAuthenticate(t *t
 	p := h.fixture.Profile()
 	p.Fingerprint = ""
 	p.Network.Proxy = connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.page = 1
 	h.ui = ui.NewTester(h.a.view, 1100, 900)
 	// Default saved proxy is broken: an identity probe must fail, without falling back.
@@ -100,10 +100,10 @@ func TestChangedIdentityRecheckPreservesRouteAndAllSavedOptions(t *testing.T) {
 	p.Fingerprint = "SHA256:previous-server-identity"
 	p.Network.Proxy = connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
 	p.Terminal = connectcfg.Terminal{Encoding: "gb18030", Backspace: "bs"}
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.page = 1
 	h.ui = ui.NewTester(h.a.view, 1100, 900)
 	h.a.openShellForHostAfter(p.ID, true, nil, connectcfg.RouteSelection{Mode: "direct"})

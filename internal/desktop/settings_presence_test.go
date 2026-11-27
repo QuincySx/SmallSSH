@@ -13,7 +13,7 @@ func TestPresenceSettingsTesterPersistsChoices(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{dir: dir, page: 4, settingsSection: settingsPresence}
+	a := &app{dir: dir, page: 4, appShell: appShell{settingsSection: settingsPresence}}
 	var events []string
 	fakePresence(a, &events)
 	a.presence.effects.save = a.applyBehaviorPreferences
@@ -42,7 +42,7 @@ func TestPresenceSettingsTesterPersistsChoices(t *testing.T) {
 }
 
 func TestPresenceSettingsRejectsLosingLastEntry(t *testing.T) {
-	a := &app{behavior: behaviorPreferences{BackgroundMode: "application"}}
+	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application"}}}
 	var events []string
 	fakePresence(a, &events)
 	tt := ui.NewTester(func(c *ui.Context) { a.presenceSettings(c) }, 400, 600)
@@ -69,7 +69,7 @@ func TestPresenceSettingsRecoverFromTrayStartupFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	no := false
-	a := &app{dir: dir, page: 4, settingsSection: settingsPresence, behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}
+	a := &app{dir: dir, page: 4, appShell: appShell{settingsSection: settingsPresence, behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}}
 	var events []string
 	fakePresence(a, &events)
 	a.presence.effects.save = a.applyBehaviorPreferences
@@ -113,7 +113,7 @@ func TestPresenceSettingsRecoverFromTrayFailureWithoutDock(t *testing.T) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := &app{dir: dir, page: 4, settingsSection: settingsPresence, behavior: behaviorPreferences{BackgroundMode: "application", ShowTrayIcon: true}}
+	a := &app{dir: dir, page: 4, appShell: appShell{settingsSection: settingsPresence, behavior: behaviorPreferences{BackgroundMode: "application", ShowTrayIcon: true}}}
 	var events []string
 	fakePresence(a, &events)
 	a.presence.effects.dockSupported = false

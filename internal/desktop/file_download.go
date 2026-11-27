@@ -76,7 +76,7 @@ func (a *app) queueFileTransfers(host, direction, destinationDir string, route c
 			break
 		}
 	}
-	gen, manager, detached := a.generation, a.transfers, a.toolsWindowFocused()
+	gen, manager, detached := a.epoch.Load(), a.transfers, a.toolsWindowFocused()
 	a.work(func() (func(), error) {
 		if !upload {
 			if endpoint == "" || fingerprint == "" {
@@ -109,7 +109,7 @@ func (a *app) queueFileTransfers(host, direction, destinationDir string, route c
 			ids = append(ids, job.ID)
 		}
 		return func() {
-			if a.generation != gen {
+			if a.epoch.Load() != gen {
 				return
 			}
 			a.jobs = manager.List()

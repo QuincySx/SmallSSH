@@ -56,10 +56,20 @@ func TestSettingsSnapshotsWithoutWindows(t *testing.T) {
 			}{{"wide", 1280, 800}, {"narrow", 560, 760}} {
 				t.Run(section+"-"+size.name+sidebar.name, func(t *testing.T) {
 					a := &app{
-						ctx: context.Background(), online: true, page: 4, settingsSection: section, settingsOpen: true,
-						server:        testDesktopSession(server),
-						sidebarHidden: sidebar.hidden,
-						authStatus:    systemauth.Status{Available: true, Enabled: true, Name: "Touch ID"},
+						ctx:    context.Background(),
+						online: true,
+						page:   4,
+						server: testDesktopSession(server),
+						appShell: appShell{
+							settingsSection: section,
+							settingsOpen:    true,
+						},
+						appConnections: appConnections{
+							sidebarHidden: sidebar.hidden,
+						},
+						appAuth: appAuth{
+							authStatus: systemauth.Status{Available: true, Enabled: true, Name: "Touch ID"},
+						},
 					}
 					tt := ui.NewTester(a.settingsWindowView, size.width, size.height)
 					tt.SetTitleBar(ui.TitleBar{Height: 48, Left: 70})

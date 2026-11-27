@@ -102,8 +102,16 @@ func TestSwitchingQuickUnlockOffClearsTheServiceWithoutAPassword(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil { // preferences live in a private directory
 		t.Fatal(err)
 	}
-	a := &app{ctx: context.Background(), dir: dir, auth: systemauth.New(0), quickUnlock: store,
-		authStatus: systemauth.Status{Available: true, Enabled: true, Name: "Touch ID"}, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{
+		ctx:      context.Background(),
+		dir:      dir,
+		dispatch: func(fn func()) { updates <- fn },
+		appAuth: appAuth{
+			auth:        systemauth.New(0),
+			quickUnlock: store,
+			authStatus:  systemauth.Status{Available: true, Enabled: true, Name: "Touch ID"},
+		},
+	}
 	a.setQuickUnlock(false)
 	// The work posts its cancellation cleanup and then its result.
 	deadline := time.After(5 * time.Second)
@@ -127,13 +135,13 @@ func TestQuickUnlockSealsOnlyWhenWantedAndAvailable(t *testing.T) {
 		available bool
 		want      bool
 	}{{nil, true, true}, {&on, true, true}, {&off, true, false}, {nil, false, false}} {
-		a := &app{auth: systemauth.New(0), authStatus: systemauth.Status{Available: c.available}}
+		a := &app{appAuth: appAuth{auth: systemauth.New(0), authStatus: systemauth.Status{Available: c.available}}}
 		a.behavior.QuickUnlock = c.pref
 		if (a.quickUnlockSealer() != nil) != c.want {
 			t.Fatal("sealer", c.pref, c.available)
 		}
 	}
-	if (&app{authStatus: systemauth.Status{Available: true}}).quickUnlockSealer() != nil {
+	if (&app{appAuth: appAuth{authStatus: systemauth.Status{Available: true}}}).quickUnlockSealer() != nil {
 		t.Fatal("sealed without a system verifier")
 	}
 }

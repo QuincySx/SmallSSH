@@ -39,7 +39,7 @@ func TestEditorWindowCloseAndStaleCallbacks(t *testing.T) {
 	a.installEditor(localEndpoint, "/tmp/second.txt", "second", "")
 	old.finishPendingUpdates()
 	requests[0]()
-	if len(windows) != 2 || a.editorWin != windows[1] || a.editPath != "/tmp/second.txt" {
+	if len(windows) != 2 || a.editorWin.handle != windows[1] || a.editPath != "/tmp/second.txt" {
 		t.Fatal("stale window callback closed replacement document")
 	}
 }
@@ -53,12 +53,12 @@ func TestEditorWindowDefersCreationAndCancelsPending(t *testing.T) {
 		return &fakeToolsWindow{options: options, onClosed: closed}
 	}
 	a.installEditor(localEndpoint, "/tmp/pending.txt", "", "")
-	if len(queued) != 1 || created != 0 || !a.editorWindowPending {
+	if len(queued) != 1 || created != 0 || !a.editorWin.pending {
 		t.Fatal("window creation was not deferred")
 	}
 	a.closeEditor()
 	queued[0]()
-	if created != 0 || a.editorWindowPending {
+	if created != 0 || a.editorWin.pending {
 		t.Fatal("closed document created a delayed window")
 	}
 }

@@ -34,7 +34,7 @@ func (a *app) loadConnectionNotes(s *connectionNotesLoad, id string) {
 		s.loadError = err.Error()
 		return
 	}
-	cli, generation := a.client, a.generation
+	cli, generation := a.client, a.epoch.Load()
 	go func() {
 		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 		defer cancel()
@@ -66,8 +66,8 @@ func (a *app) retryConnectionNotes(s *connectionNotesLoad) {
 	a.loadConnectionNotes(s, a.form.ID)
 }
 
-func (a *app) connectionNotesCurrent(s *connectionNotesLoad, id string, generation int, sequence uint64) bool {
-	return a.online && a.page == 0 && a.connection.notes == s && a.form.ID == id && a.generation == generation && s.loadSequence == sequence && s.ctx.Err() == nil
+func (a *app) connectionNotesCurrent(s *connectionNotesLoad, id string, generation uint64, sequence uint64) bool {
+	return a.online && a.page == 0 && a.connection.notes == s && a.form.ID == id && a.epoch.Load() == generation && s.loadSequence == sequence && s.ctx.Err() == nil
 }
 
 func (a *app) connectionNotesBlocked() bool {

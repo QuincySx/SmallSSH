@@ -33,7 +33,7 @@ func newVaultUnlockHarness(t *testing.T) *vaultUnlockHarness {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &vaultUnlockHarness{ui: make(chan func(), 32), started: make(chan bool, 8), results: make(chan approvalAuthResult, 8), opened: make(chan *vault.Session, 8), cancel: cancel}
-	h.a = &app{ctx: ctx, cancel: cancel, dir: dir, client: client.Client{Dir: dir}, dispatch: func(fn func()) { h.ui <- fn }, authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}
+	h.a = &app{ctx: ctx, cancel: cancel, dir: dir, client: client.Client{Dir: dir}, dispatch: func(fn func()) { h.ui <- fn }, appAuth: appAuth{authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}}
 	h.state = h.a.ensureUnlockState()
 	h.state.authenticate = func(_ context.Context, _ []byte, system bool) (*vault.Session, error) {
 		h.started <- system
@@ -129,7 +129,7 @@ func TestVaultUnlockLateAuthenticationCannotOpenBroker(t *testing.T) {
 			case "parent":
 				h.cancel()
 			case "generation":
-				h.a.generation++
+				h.a.epoch.Add(1)
 			}
 			gate()
 			if h.a.online || h.count.Load() != 0 {

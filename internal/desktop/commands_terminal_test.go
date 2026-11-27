@@ -23,7 +23,7 @@ func TestSavedCommandsRunInTheActiveTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	a := &app{online: true, sessions: []*session{{host: "web", name: "Web", term: term}}}
+	a := &app{online: true, appTerminals: appTerminals{sessions: []*session{{host: "web", name: "Web", term: term}}}}
 	a.runSnippet(snippet.Command{ID: "uptime", Name: "uptime", Body: "uptime", SkipConfirm: true})
 	expectTerminalInput(t, recorder, "uptime\r")
 
@@ -54,7 +54,7 @@ func TestCommandHistorySelectionEnterAndFillNeverExecute(t *testing.T) {
 	}
 	defer term.Close()
 	target := &session{host: "web", name: "Web", term: term}
-	a := &app{online: true, sessions: []*session{target}}
+	a := &app{online: true, appTerminals: appTerminals{sessions: []*session{target}}}
 	a.runSnippet(snippet.Command{ID: "container", Name: "查看容器", Body: "pct config $1", Args: []snippet.Arg{{Name: "ContainerID", Type: snippet.TypeInt, Preset: "100"}}})
 	state := a.prompt.snippet
 	state.histories = [][]string{{"101"}}
@@ -95,7 +95,7 @@ func TestExplicitCommandTargetResetsInputsAndUsesOnlyThatTerminal(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer second.Close()
-	a := &app{online: true, sessions: []*session{{host: "a", name: "Server A", term: first}, {host: "b", name: "Server B", term: second}}}
+	a := &app{online: true, appTerminals: appTerminals{sessions: []*session{{host: "a", name: "Server A", term: first}, {host: "b", name: "Server B", term: second}}}}
 	a.runSnippet(snippet.Command{ID: "container", Name: "查看容器", Body: "pct config $1", Args: []snippet.Arg{{Name: "ContainerID", Preset: "100"}}})
 	state := a.prompt.snippet
 	state.values[0], state.histories = "200", [][]string{{"200"}}
@@ -155,7 +155,7 @@ func TestSnippetRunConfirmationSavesOnlyAfterExecution(t *testing.T) {
 				Args: []snippet.Arg{{Type: snippet.TypeInt, Preset: "100", NoHistory: true}}}
 			other := snippet.Command{ID: "confirmation-other", Name: "other command", Body: "uptime", SkipConfirm: !tc.initial}
 			for _, saved := range []snippet.Command{command, other} {
-				if err := h.server.Vault.SaveSnippet(broker.VaultPath(h.dir), saved, false); err != nil {
+				if err := h.server.OwnerVault().SaveSnippet(broker.VaultPath(h.dir), saved, false); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -185,7 +185,7 @@ func TestSnippetRunConfirmationSavesOnlyAfterExecution(t *testing.T) {
 				if !strings.Contains(state.error, "正在保存其他更改") || recorder.take() != "" {
 					t.Fatal("busy submission sent input or lost its explanation", state.error)
 				}
-				stored, ok := snippetWithID(h.server.Vault.Snippets(), command.ID)
+				stored, ok := snippetWithID(h.server.OwnerVault().Snippets(), command.ID)
 				if !ok || stored.SkipConfirm != tc.initial {
 					t.Fatal("busy submission persisted the confirmation before execution", stored)
 				}
@@ -213,11 +213,11 @@ func TestSnippetRunConfirmationSavesOnlyAfterExecution(t *testing.T) {
 			if shouldSave {
 				wantStored = tc.wantSkip
 			}
-			stored, ok := snippetWithID(h.server.Vault.Snippets(), command.ID)
+			stored, ok := snippetWithID(h.server.OwnerVault().Snippets(), command.ID)
 			if !ok || stored.SkipConfirm != wantStored || state.command.SkipConfirm != tc.initial {
 				t.Fatal("run confirmation changed the wrong command state", stored, state.command.SkipConfirm, wantStored)
 			}
-			untouched, ok := snippetWithID(h.server.Vault.Snippets(), other.ID)
+			untouched, ok := snippetWithID(h.server.OwnerVault().Snippets(), other.ID)
 			if !ok || !reflect.DeepEqual(untouched, other) || !a.snippetOpen || !reflect.DeepEqual(a.snippetForm, draft) {
 				t.Fatal("run confirmation changed another command or editor draft", untouched, a.snippetForm)
 			}

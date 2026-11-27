@@ -43,14 +43,14 @@ func (a *app) editorPathParts() (string, string) {
 }
 
 func (a *app) refreshEditorWindowTitle() {
-	if a.editorWin != nil {
+	if a.editorWin.handle != nil {
 		name, _ := a.editorPathParts()
-		a.editorWin.SetTitle(name)
+		a.editorWin.setTitle(name)
 	}
 }
 
 func (a *app) editorWindowFocused() bool {
-	return a.renderingEditorWindow || a.editorWin != nil && a.editorWin.IsFocused()
+	return a.editorWin.focused()
 }
 
 func (a *app) openEditorWindow() {
@@ -66,78 +66,48 @@ func (a *app) openEditorWindow() {
 			return nativeEditorWindow{w}
 		}
 	}
-	a.editorWindowFocus = true
-	if a.editorWin != nil {
+	a.editorWin.focusRequested = true
+	if a.editorWin.handle != nil {
 		a.refreshEditorWindowTitle()
-		a.showPresenceWindow(a.editorWin)
-		a.editorWin.Invalidate()
+		a.showPresenceWindow(a.editorWin.handle)
+		a.editorWin.handle.Invalidate()
 		return
 	}
-	if a.editorWindowPending {
+	sequence, ok := a.editorWin.begin()
+	if !ok {
 		return
 	}
-	a.editorWindowSequence++
-	sequence := a.editorWindowSequence
-	a.editorWindowPending = true
-	create := func() {
-		if a.editorWindowSequence != sequence || a.editPath == "" {
-			return
-		}
-		a.editorWindowPending = false
-		name, _ := a.editorPathParts()
-		options := mygo.WindowOptions{Title: name, Width: 900, Height: 680,
-			MinWidth: 560, MinHeight: 360, Hidden: true, Content: ui.View(a.editorWindowView)}
-		applyHiddenWindowChrome(&options, runtime.GOOS)
-		w := factory(options, func() {
-			if a.editorWindowSequence == sequence {
-				old := a.renderingEditorWindow
-				a.renderingEditorWindow = true
-				a.closeEditor()
-				a.renderingEditorWindow = old
-			}
-		}, func() {
-			if a.editorWindowSequence == sequence {
-				a.editorWin = nil
-			}
-		})
-		if a.editorWindowSequence != sequence || a.editPath == "" {
-			if w != nil {
-				w.Hide()
-				w.Update(w.Close)
-			}
-			return
-		}
-		if w != nil {
-			a.editorWin = w
-			a.showPresenceWindow(w)
-		} else {
+	a.spawnWindow(&a.editorWin, windowSpawn{sequence: sequence,
+		wanted: func() bool { return a.editPath != "" },
+		build: func() toolsWindow {
+			name, _ := a.editorPathParts()
+			options := mygo.WindowOptions{Title: name, Width: 900, Height: 680,
+				MinWidth: 560, MinHeight: 360, Hidden: true, Content: ui.View(a.editorWindowView)}
+			applyHiddenWindowChrome(&options, runtime.GOOS)
+			return factory(options, func() {
+				if a.editorWin.isCurrent(sequence) {
+					restore := a.editorWin.enterRender()
+					a.closeEditor()
+					restore()
+				}
+			}, func() {
+				if a.editorWin.isCurrent(sequence) {
+					a.editorWin.handle = nil
+				}
+			})
+		},
+		failed: func() bool {
 			a.status = tr(nil, "无法打开编辑器窗口")
-		}
-		a.invalidateWindows()
-	}
-	if a.win != nil || a.dispatch != nil {
-		a.postUI(create)
-	} else {
-		create()
-	}
+			return true
+		}})
 }
 
 func (a *app) closeEditorWindow() {
-	w := a.editorWin
-	a.editorWin = nil
-	a.editorWindowPending = false
-	a.editorWindowFocus = false
-	a.editorWindowSequence++
-	if w != nil {
-		w.Hide()
-		w.Update(w.Close)
-	}
+	destroyWindow(a.editorWin.release())
 }
 
 func (a *app) editorWindowView(c *ui.Context) {
-	previous := a.renderingEditorWindow
-	a.renderingEditorWindow = true
-	defer func() { a.renderingEditorWindow = previous }()
+	defer a.editorWin.enterRender()()
 	c.SetZoom(a.viewZoom())
 	components.ApplyTheme(c, false)
 	if a.edit == nil || a.editPath == "" {
@@ -183,9 +153,9 @@ func (a *app) editorWindowView(c *ui.Context) {
 			a.editorReadView(c, a.editorRead)
 		} else {
 			view := editor.View(c, a.edit).FillWidth().Grow(1).MinHeight(0).Label(tr(c, "文件编辑器"))
-			if a.editorWindowFocus {
+			if a.editorWin.focusRequested {
 				view.Focus()
-				a.editorWindowFocus = false
+				a.editorWin.focusRequested = false
 			}
 			if view.Shortcut(ui.Cmd, ui.KeyS) {
 				a.saveEditor()

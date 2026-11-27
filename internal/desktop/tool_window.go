@@ -41,18 +41,12 @@ func (a *app) sharedToolsState() toolsSharedState {
 }
 
 func (a *app) invalidateWindows() {
-	if a.settingsWin != nil {
-		a.settingsWin.Invalidate()
-	}
-	if a.editorWin != nil {
-		a.editorWin.Invalidate()
-	}
+	a.settingsWin.invalidate()
+	a.editorWin.invalidate()
 	if a.win != nil {
 		a.win.Invalidate()
 	}
-	if a.toolsWin != nil {
-		a.toolsWin.Invalidate()
-	}
+	a.toolsWin.invalidate()
 }
 
 // Only shared state changes request the other window's frame. Terminal output
@@ -64,9 +58,7 @@ func (a *app) publishToolsState() {
 	state := a.sharedToolsState()
 	if state != a.toolsPublished {
 		a.toolsPublished = state
-		if a.toolsWin != nil {
-			a.toolsWin.SetTitle(a.toolsWindowTitle())
-		}
+		a.toolsWin.setTitle(a.toolsWindowTitle())
 		a.invalidateWindows()
 	}
 }
@@ -79,7 +71,7 @@ func (a *app) toolsWindowTitle() string {
 }
 
 func (a *app) toolsWindowFocused() bool {
-	return a.toolsDetached && (a.renderingToolsWindow || a.toolsWin != nil && a.toolsWin.IsFocused())
+	return a.toolsDetached && a.toolsWin.focused()
 }
 
 func (a *app) detachTools() {
@@ -102,54 +94,33 @@ func (a *app) detachTools() {
 		a.resetToolPresentation()
 	}
 	a.toolsDetached = true
-	if a.toolsWin == nil {
-		if a.toolsWindowPending {
+	if a.toolsWin.handle == nil {
+		sequence, ok := a.toolsWin.begin()
+		if !ok {
 			return
 		}
-		a.toolsWindowSequence++
-		sequence := a.toolsWindowSequence
-		a.toolsWindowPending = true
-		create := func() {
-			if a.toolsWindowSequence != sequence || !a.online || !a.toolsDetached || a.toolsHidden {
-				return
-			}
-			a.toolsWindowPending = false
-			w := factory(mygo.WindowOptions{Title: a.toolsWindowTitle(), Width: 960, Height: 720,
-				MinWidth: 640, MinHeight: 360, Hidden: true, Content: ui.View(a.detachedToolsView)}, func() {
-				if a.toolsWindowSequence != sequence {
-					return
-				}
-				a.toolsWin = nil
-				a.toolsHidden = true
-				a.toolsLayoutOpen, a.transfersOpen = false, false
-				a.moveToolDialogsToMain()
-				a.invalidateWindows()
-			})
-			if a.toolsWindowSequence != sequence || !a.online || !a.toolsDetached || a.toolsHidden {
-				if w != nil {
-					w.Hide()
-					w.Update(w.Close)
-				}
-				return
-			}
-			if w == nil {
+		wanted := func() bool { return a.online && a.toolsDetached && !a.toolsHidden }
+		a.spawnWindow(&a.toolsWin, windowSpawn{sequence: sequence, wanted: wanted,
+			build: func() toolsWindow {
+				return factory(mygo.WindowOptions{Title: a.toolsWindowTitle(), Width: 960, Height: 720,
+					MinWidth: 640, MinHeight: 360, Hidden: true, Content: ui.View(a.detachedToolsView)}, func() {
+					if !a.toolsWin.isCurrent(sequence) {
+						return
+					}
+					a.toolsWin.handle = nil
+					a.toolsHidden = true
+					a.toolsLayoutOpen, a.transfersOpen = false, false
+					a.moveToolDialogsToMain()
+					a.invalidateWindows()
+				})
+			},
+			failed: func() bool {
 				a.toolsDetached = false
 				a.status = tr(nil, "无法打开工具窗口")
-			} else {
-				a.toolsWin = w
-				a.showPresenceWindow(w)
-			}
-			a.invalidateWindows()
-		}
-		// Native window creation can dispatch nested platform events. Defer
-		// it until the current rendering callback has returned, as for close.
-		if a.win != nil || a.dispatch != nil {
-			a.postUI(create)
-		} else {
-			create() // Injected headless factory: no OS calls or event loop.
-		}
+				return true
+			}})
 	} else {
-		a.showPresenceWindow(a.toolsWin)
+		a.showPresenceWindow(a.toolsWin.handle)
 	}
 	// Called only by an explicit user action, never during startup or polling.
 	a.contentFocus = false
@@ -157,16 +128,8 @@ func (a *app) detachTools() {
 }
 
 func (a *app) closeToolsWindow() {
-	w := a.toolsWin
-	a.toolsWin = nil
-	a.toolsWindowPending = false
-	a.toolsWindowSequence++ // A delayed close cannot affect a replacement.
-	if w != nil {
-		w.Hide()
-		// A dock button can run inside this window's render callback. Destroy
-		// its surface after that frame, rather than underneath the UI engine.
-		w.Update(w.Close)
-	}
+	// Releasing bumps the sequence: a delayed close cannot affect a replacement.
+	destroyWindow(a.toolsWin.release())
 }
 
 func (a *app) moveToolDialogsToMain() {
@@ -184,10 +147,9 @@ func (a *app) moveToolDialogsToMain() {
 }
 
 func (a *app) detachedToolsView(c *ui.Context) {
-	previous := a.renderingToolsWindow
-	a.renderingToolsWindow = true
+	restore := a.toolsWin.enterRender()
 	defer func() {
-		a.renderingToolsWindow = previous
+		restore()
 		a.publishToolsState()
 	}()
 	components.ApplyTheme(c, false)

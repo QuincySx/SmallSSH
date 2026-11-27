@@ -24,6 +24,7 @@ import (
 
 type vncRun struct {
 	name          string
+	host          string
 	view          vncEmbeddedView
 	tab           *workspaceToolTab
 	cancel        context.CancelFunc
@@ -81,12 +82,12 @@ func (a *app) loadVNCSettings(host string) {
 	ctx, cancel := context.WithTimeout(a.operationContext(), 3*time.Second)
 	a.vnc.loadCancel, a.vnc.loading = cancel, true
 	a.vnc.loadSequence++
-	sequence, gen, cli := a.vnc.loadSequence, a.generation, a.client
+	sequence, gen, cli := a.vnc.loadSequence, a.epoch.Load(), a.client
 	go func() {
 		defer cancel()
 		settings, err := cli.VNCSettings(ctx, host, owner)
 		a.postUI(func() {
-			if gen != a.generation || sequence != a.vnc.loadSequence || host != a.vnc.host || !a.vnc.open {
+			if gen != a.epoch.Load() || sequence != a.vnc.loadSequence || host != a.vnc.host || !a.vnc.open {
 				return
 			}
 			a.vnc.loading, a.vnc.loadCancel = false, nil
@@ -192,9 +193,9 @@ func (a *app) startVNC() {
 		}
 	}
 	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), state.host, connectcfg.RouteSelection{}))
-	run := &vncRun{cancel: cancel}
+	run := &vncRun{cancel: cancel, host: state.host}
 	state.pending, state.message = run, ""
-	gen, cli, host, viewOnly, mode := a.generation, a.client, state.host, state.viewOnly, state.mode
+	gen, cli, host, viewOnly, mode := a.epoch.Load(), a.client, state.host, state.viewOnly, state.mode
 	presentation := state.presentation
 	credentialOwner, credentialErr := a.unlockedOwner()
 	name := a.hostName(host) + " · VNC"
@@ -255,7 +256,7 @@ func (a *app) startVNC() {
 			})
 		}
 		a.postUI(func() {
-			if gen != a.generation || ctx.Err() != nil || !a.online || a.vnc.pending != run {
+			if gen != a.epoch.Load() || ctx.Err() != nil || !a.online || a.vnc.pending != run {
 				cancel()
 				return
 			}
@@ -331,10 +332,10 @@ func vncTarget(address, port string) (string, error) {
 	return target, nil
 }
 
-func (a *app) finishVNC(run *vncRun, generation int, ctx context.Context, err error) {
+func (a *app) finishVNC(run *vncRun, generation uint64, ctx context.Context, err error) {
 	wasCanceled := ctx.Err() != nil
 	a.postUI(func() {
-		if generation != a.generation {
+		if generation != a.epoch.Load() {
 			return
 		}
 		if a.vnc.pending == run {
@@ -400,11 +401,11 @@ func (a *app) clearVNCCredentials() {
 		a.vnc.message = err.Error()
 		return
 	}
-	host, gen, cli, ctx := a.vnc.host, a.generation, a.client, a.operationContext()
+	host, gen, cli, ctx := a.vnc.host, a.epoch.Load(), a.client, a.operationContext()
 	go func() {
 		err := cli.SaveVNCSettings(ctx, host, vault.VNCSettings{}, owner)
 		a.postUI(func() {
-			if gen != a.generation || a.vnc.host != host || !a.vnc.open {
+			if gen != a.epoch.Load() || a.vnc.host != host || !a.vnc.open {
 				return
 			}
 			if err != nil {

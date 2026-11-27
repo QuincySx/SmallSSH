@@ -285,7 +285,7 @@ func (a *app) newCanvasTerminal(source *session, group *terminalGroup, edge stri
 }
 
 func (a *app) workspaceActivity(c *ui.Context) {
-	a.setTransferWindow(a.renderingToolsWindow)
+	a.setTransferWindow(a.toolsWin.rendering)
 	state := &a.activityTable
 	if tool := a.renderingWorkspaceTool; tool != nil && tool.kind == toolTransfers {
 		state = &tool.activityTable

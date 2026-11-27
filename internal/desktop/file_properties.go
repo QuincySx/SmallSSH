@@ -41,7 +41,7 @@ func (a *app) openFileProperties(p *filePane, name string) {
 }
 
 func (a *app) currentFileProperties(s *filePropertiesState) bool {
-	return a.online && a.prompt.open && a.prompt.properties == s && a.prompt.generation == a.generation && s.ctx.Err() == nil
+	return a.online && a.prompt.open && a.prompt.properties == s && a.prompt.generation == a.epoch.Load() && s.ctx.Err() == nil
 }
 
 func (s *filePropertiesState) loaded(info fileattrs.Info) {

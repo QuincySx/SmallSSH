@@ -3,6 +3,7 @@ package desktop
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"sshclient/docs/design"
 	"sshclient/internal/desktop/components"
 )
 
@@ -28,6 +29,11 @@ func windowChromeMetrics(c *ui.Context) (ui.TitleBar, float32) {
 		height = bar.Height
 	}
 	return bar, height
+}
+
+func workspaceHeaderMetrics(c *ui.Context) (ui.TitleBar, float32) {
+	bar, height := windowChromeMetrics(c)
+	return bar, max(height, design.Length("size-titlebar"))
 }
 
 // headerControl leaves only the blank bands above and below a control draggable.

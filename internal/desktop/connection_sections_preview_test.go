@@ -38,7 +38,7 @@ func TestConnectionSectionSnapshotsWithoutWindows(t *testing.T) {
 			}
 			t.Run(section.id+"-"+style.name, func(t *testing.T) {
 				t.Setenv("MYGO_LOCALE", style.locale)
-				a := &app{ctx: context.Background(), online: true, toolsHidden: true, sidebarWidth: 190, groups: map[string]*bool{}}
+				a := &app{ctx: context.Background(), online: true, appConnections: appConnections{sidebarWidth: 190, groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}}
 				a.newConnection()
 				a.form.Name, a.form.Host, a.form.User = "示例服务器", "192.0.2.10", "example"
 				a.form.Network.Proxy = connectcfg.Proxy{Mode: "socks5", Address: "127.0.0.1:1080", User: "example"}

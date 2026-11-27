@@ -10,12 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"runtime"
 	"sort"
 	"sshclient/internal/desktop/components"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,9 +28,6 @@ import (
 	"sshclient/internal/localipc"
 	"sshclient/internal/monitor"
 	"sshclient/internal/protocol"
-	"sshclient/internal/servernotes"
-	"sshclient/internal/snippet"
-	"sshclient/internal/sshdata"
 	"sshclient/internal/systemauth"
 	"sshclient/internal/transfer"
 	"sshclient/internal/vault"
@@ -57,6 +52,7 @@ type session struct {
 	// monitorActive mirrors what the broker was last told: whether this
 	// session's server status is on screen.
 	monitorActive bool
+	monitor       *monitorSender
 	closed        bool
 	management    *serverManagementUI
 	target        approval.Operation
@@ -68,183 +64,35 @@ type terminalOpenRequest struct {
 }
 
 type app struct {
-	routes                                                        []vault.RouteSummary
-	routeError                                                    string
-	tunnels                                                       tunnelManager
-	vnc                                                           vncManager
-	newVNCWindow                                                  toolsWindowFactory
-	newVNCView                                                    func(mygo.WebViewOptions) (vncEmbeddedView, error)
-	startup                                                       startupState
-	presence                                                      presenceState
-	connection                                                    connectionEditor
-	dispatch                                                      func(func())
-	keyPicker                                                     func() ([]string, error)
-	directorySlots                                                chan struct{}
-	localFilePane, primaryFilePane                                *filePane
-	fileLayout                                                    *fileLayoutNode
-	activeFilePane                                                *filePane
-	filePaneSequence                                              uint64
-	fileExpanded, editShown, editLocal                            bool
-	toolsHidden, toolsRight                                       bool
-	workspaceCanvas                                               bool
-	revealedWorkspaceTab                                          workspaceTab
-	workspaceHeaderTabsWidth                                      float32
-	toolsEdge                                                     string
-	toolsLayoutOpen                                               bool
-	settingsSection                                               string
-	settingsWin                                                   toolsWindow
-	newSettingsWindow                                             toolsWindowFactory
-	settingsOpen, settingsWindowPending, renderingSettingsWindow  bool
-	settingsWindowSequence                                        uint64
-	settingsWindowReady                                           bool
-	editorWin                                                     toolsWindow
-	newEditorWindow                                               editorWindowFactory
-	editorWindowSequence                                          uint64
-	editorWindowPending, renderingEditorWindow, editorWindowFocus bool
-	filesTabOpen, filesTabSelected                                bool
-	workspaceTools                                                map[int]*workspaceToolTab
-	renderingWorkspaceTool                                        *workspaceToolTab
-	workspaceToolBounds                                           ui.Rect
-	workspaceRevision                                             uint64
+	dispatch      func(func())
+	prompt        promptState
+	win           *mygo.Window
+	dir           string
+	client        client.Client
+	server        *desktopSession
+	ctx           context.Context
+	cancel        context.CancelFunc
+	sessionCtx    context.Context
+	sessionCancel context.CancelFunc
+	online        bool
+	busy          bool
+	create        bool
+	epoch         atomic.Uint64
+	queryOwner    atomic.Pointer[desktopSession]
+	status        string
+	page          int
 
-	behavior                                 behaviorPreferences
-	languageChoice                           string
-	toolsDetached, renderingToolsWindow      bool
-	toolsWin                                 toolsWindow
-	newToolsWindow                           toolsWindowFactory
-	toolsWindowSequence                      uint64
-	toolsWindowPending                       bool
-	toolsPublished                           toolsSharedState
-	snippetDetached, transfersDetached       bool
-	terminalShare, terminalWidthShare        float32
-	diagnosticTab                            int
-	statusMetric, statusRange, statusNetwork string
-	processSort, serviceSort                 ui.SortOrder
-	processSearch                            string
-	managementFallback                       *serverManagementUI
-	serviceSearch                            string
-	serviceTable                             ui.ListState
-	snippetGrid                              ui.GridState
-	snippetSelected                          int
-	menu                                     *mygo.Menu
-	snippets                                 []snippet.Command
-	snippetLoad                              uint64
-	snippetSearch, snippetGroup              string
-	snippetForm                              snippet.Command
-	snippetDraft                             uint64
-	snippetError                             string
-	snippetOpen                              bool
-	snippetHistoryWrites                     chan func()
-	prompt                                   promptState
-	editorSequence                           uint64
-	editorRead                               *fileReadState
-	authCancel                               context.CancelFunc
-	authSequence                             uint64
-	approvalTab                              int
-	approvalHistory                          approvalHistoryState
-	auth                                     *systemauth.Service
-	authStatus                               systemauth.Status
-	quickUnlock                              quickUnlockStore // nil: the local service; tests substitute
-	legacyAuthChecked                        bool
-	identities                               identitySettingsState
-	transfers                                *transfer.Manager
-	jobs                                     []transfer.Job
-	dockerJobs                               []*dockerJob
-	activityTab                              int
-	activityHistory                          [2]int
-	transferHistoryBusy                      bool
-	transferHistoryError                     string
-	transferCancelling                       map[string]bool
-	uploadConflicts                          []uploadConflict
-	transferJobsVersion                      atomic.Uint64
-	transfersOpen                            bool
-	connections                              []vault.Summary
-	connectionOrderVersion                   atomic.Uint64
-	pollWake                                 chan struct{}
-	search                                   string
-	groups                                   map[string]*bool
-	connectionRailList                       ui.ListState
-	connectionRailCache                      connectionRailModel
-	sidebarWidth                             float32
-	sidebarHidden                            bool
-	layoutRendered                           workspaceLayout
-	dock                                     int
-	fileTable, processTable, transferTable   ui.ListState
-	activityTable                            ui.ListState
-	fileSelected                             int
-	details                                  *vault.Summary
-
-	win                           *mygo.Window
-	dir                           string
-	client                        client.Client
-	server                        *desktopSession
-	ctx                           context.Context
-	cancel                        context.CancelFunc
-	sessionCtx                    context.Context
-	sessionCancel                 context.CancelFunc
-	online, busy, create          bool
-	generation                    int
-	epoch                         atomic.Uint64
-	queryOwner                    atomic.Pointer[desktopSession]
-	unlockService                 client.ServiceClient
-	lastUnlockNotice              time.Time
-	pass, confirm, status         string
-	unlockError                   string
-	unlockState                   *unlockState
-	unlockCleanup                 <-chan struct{}
-	page                          int
-	hosts                         []string
-	selected                      string
-	form                          vault.Profile
-	formNote, formNoteOriginal    vault.ServerNote
-	keyFile, ownerPass            string
-	port                          string
-	listedPath                    string
-	requests                      []approval.Request
-	selectedRequest               string
-	approvalReviewKey             string
-	approvalPasswordMode          bool
-	inlineApproval, popupApproval *approvalPromptState
-	mainWindowReady               bool
-	applicationActive             bool
-	// zoom is the main window's content zoom; 0 means unset, which draws at 100%.
-	zoom      float32
-	idleWatch sync.Once
-	// idleUnlockedAt is when this unlock began, used by the idle lock. It belongs
-	// to the UI thread.
-	idleUnlockedAt                time.Time
-	approvalTerms                 map[string]approvalTerms
-	approvalAutoAttempted         map[string]bool
-	sessions                      []*session
-	serverStatuses                map[string]*serverStatusState
-	terminalLayout                *terminalLayoutNode
-	singleTerminalGroup           *terminalGroup
-	activeTerminalGroup           *terminalGroup
-	editorTerminalGroup           *terminalGroup
-	terminalGroupSequence         uint64
-	renderingTerminalGroups       bool
-	pendingTerminalMutation       func()
-	renderingTerminalGroup        *terminalGroup
-	lastActiveTerminal            *session
-	applyingTerminalFocus         bool
-	connecting                    map[string]context.CancelFunc
-	pendingShellOpens             map[string][]terminalOpenRequest
-	active                        int
-	contentFocus                  bool
-	remotePath, localFile, saveAs string
-	files                         []sshdata.File
-	edit                          *editor.State
-	editorSaving                  *editor.State
-	editPath                      string
-	editHash, editHost            string
-	editRoute                     connectcfg.RouteSelection
-	approvalWin                   *mygo.Window
-	approvalID                    string
-	approvalNonce                 string
-	notified                      map[string]bool
-	serverNotes                   *serverNotesState
-	notesDNS                      servernotes.Lookup
-	notesScannedAt                map[string]time.Time
+	appShell
+	appConnections
+	appDiagnostics
+	appLayout
+	appFiles
+	appEditor
+	appSnippets
+	appTransfers
+	appAuth
+	appUnlock
+	appTerminals
 }
 
 func Run(dir string) error {
@@ -252,7 +100,7 @@ func Run(dir string) error {
 }
 
 func RunWithOptions(dir string, opts Options) error {
-	a := &app{dir: dir, client: client.Client{Dir: dir}, remotePath: "/", port: "22", form: vault.Profile{Port: 22, Auth: "password"}, edit: &editor.State{Buffer: editor.NewBuffer("")}}
+	a := &app{dir: dir, client: client.Client{Dir: dir}, appConnections: appConnections{port: "22", form: vault.Profile{Port: 22, Auth: "password"}}, appFiles: appFiles{remotePath: "/"}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}}
 	defer a.destroyPresence()
 	a.pollWake = make(chan struct{}, 1)
 	a.startup = newStartup(opts.Background)
@@ -346,11 +194,11 @@ func (a *app) refreshLanguage() {
 		a.win.SetTitle(applicationName)
 		a.installMenu()
 	}
-	if a.toolsWin != nil {
-		a.toolsWin.SetTitle(a.toolsWindowTitle())
+	if a.toolsWin.handle != nil {
+		a.toolsWin.handle.SetTitle(a.toolsWindowTitle())
 	}
-	if a.settingsWin != nil {
-		a.settingsWin.SetTitle(tr(nil, "设置"))
+	if a.settingsWin.handle != nil {
+		a.settingsWin.handle.SetTitle(tr(nil, "设置"))
 	}
 	a.refreshEditorWindowTitle()
 	if a.approvalWin != nil {
@@ -380,7 +228,7 @@ func (a *app) shutdown() {
 	a.stopSnippetHistoryWrites()
 	a.disposeUnlockState()
 	a.closeApprovalAuthentication()
-	a.generation++
+	a.epoch.Add(1)
 	a.clearApprovalHistory()
 	a.clearServerStatuses()
 	a.closeServerNotes()
@@ -423,13 +271,9 @@ func (a *app) isActive() bool {
 func (a *app) lock() {
 	a.closeVNCs()
 	a.closeTunnels()
-	a.idleUnlockedAt = time.Time{}
-	a.approvalTerms, a.approvalAutoAttempted = nil, nil
 	a.cancelEditorRead()
 	a.closeEditorWindow()
 	a.closeSettingsWindow()
-	a.filesTabOpen, a.filesTabSelected = false, false
-	a.workspaceTools, a.renderingWorkspaceTool = nil, nil
 	a.stopSnippetHistoryWrites()
 	a.queryOwner.Store(nil)
 	a.disposeUnlockState()
@@ -438,13 +282,8 @@ func (a *app) lock() {
 	a.cancelFileProperties()
 	a.cancelDockerWork()
 	a.closeToolsWindow()
-	a.toolsDetached = false
 	a.moveToolDialogsToMain()
-	for _, cancel := range a.connecting {
-		cancel()
-	}
-	a.connecting = nil
-	a.pendingShellOpens = nil
+	a.cancelConnecting()
 	if a.sessionCancel != nil {
 		a.sessionCancel()
 		a.sessionCancel = nil
@@ -459,61 +298,11 @@ func (a *app) lock() {
 	if a.transfers != nil {
 		a.transfers.PauseAll()
 	}
-	a.connections = nil
-	a.routes = nil
-	a.routeError = ""
-	a.connectionRailCache = connectionRailModel{}
-	a.connectionRailList = ui.ListState{}
-	a.details = nil
-	a.generation++
+	a.resetGroupsOnLock()
 	a.epoch.Add(1)
 	a.online = false
-	a.pass = ""
-	a.ownerPass = ""
-	a.confirm = ""
-	a.unlockError = ""
-	a.form.Password = ""
-	a.form.PrivateKey = ""
-	a.form.KeyPassphrase = ""
-	a.requests = nil
 	a.clearApprovalHistory()
-	a.hosts = nil
-	a.files = nil
-	a.edit = &editor.State{Buffer: editor.NewBuffer("")}
-	a.editPath = ""
-	a.editHash = ""
-	a.editHost = ""
-	a.editShown = false
-	a.editorSaving = nil
-	a.contentFocus = false
-	a.fileLayout = nil
-	a.activeFilePane = nil
-	a.filePaneSequence = 0
-	a.localFilePane = nil
-	a.primaryFilePane = nil
-	a.snippets = nil
-	a.snippetLoad++
-	a.snippetSelected = -1
-	a.snippetGrid = ui.GridState{}
-	a.snippetForm = snippet.Command{}
-	a.snippetDraft++
-	a.snippetError = ""
-	a.snippetGroup, a.snippetSearch = "", ""
-	a.snippetOpen = false
-	a.formNote, a.formNoteOriginal = vault.ServerNote{}, vault.ServerNote{}
-	a.transfersOpen = false
-	a.activityHistory = [2]int{}
-	a.transferHistoryBusy, a.transferHistoryError = false, ""
-	a.transferCancelling = nil
-	a.uploadConflicts = nil
-	a.transferJobsVersion.Add(1)
-	a.toolsLayoutOpen = false
-	a.toolsHidden = false
-	a.diagnosticTab = 0
-	a.statusMetric, a.statusNetwork, a.processSearch = "", "", ""
-	a.serviceSearch = ""
 	a.prompt = promptState{}
-	a.notified = make(map[string]bool)
 	if a.approvalWin != nil {
 		a.approvalWin.Close()
 		a.approvalWin = nil
@@ -524,25 +313,21 @@ func (a *app) lock() {
 		}
 	}
 	a.clearServerStatuses()
-	a.sessions = nil
-	a.terminalLayout, a.lastActiveTerminal = nil, nil
-	a.singleTerminalGroup, a.activeTerminalGroup, a.editorTerminalGroup = nil, nil, nil
-	a.pendingTerminalMutation = nil
-	a.terminalGroupSequence = 0
+	a.appTerminals.resetOnLock()
 	s := a.server
 	a.server = nil
 	lockStatus := tr(nil, "已锁定，连接与授权已撤销")
 	if s != nil {
 		s.revoke()
 		lockStatus = tr(nil, "正在锁定连接服务…")
-		expected, gen := lockStatus, a.generation
+		expected, gen := lockStatus, a.epoch.Load()
 		done := make(chan struct{})
 		a.unlockCleanup = done
 		go func() {
 			defer close(done)
 			err := s.Lock()
 			a.postUI(func() {
-				if !a.online && a.generation == gen && a.status == expected {
+				if !a.online && a.epoch.Load() == gen && a.status == expected {
 					if err == nil {
 						a.status = tr(nil, "已锁定，连接与授权已撤销")
 					} else {
@@ -552,7 +337,7 @@ func (a *app) lock() {
 				}
 				// The lock screen offers quick unlock only if the service
 				// still holds this executable's envelope.
-				if !a.online && a.generation == gen {
+				if !a.online && a.epoch.Load() == gen {
 					a.refreshAuth()
 				}
 			})
@@ -570,11 +355,11 @@ func (a *app) work(fn func() (func(), error)) {
 		return
 	}
 	a.busy = true
-	gen, wasOnline := a.generation, a.online
+	gen, wasOnline := a.epoch.Load(), a.online
 	go func() {
 		done, e := fn()
 		a.postUI(func() {
-			if gen != a.generation {
+			if gen != a.epoch.Load() {
 				// An obsolete unlock result owns a broker that its guarded callback closes.
 				if !wasOnline && done != nil {
 					done()
@@ -602,7 +387,7 @@ func (a *app) unlock() {
 	pass := []byte(a.pass)
 	confirm := a.confirm
 	create := a.create
-	gen := a.generation
+	gen := a.epoch.Load()
 	dir := a.dir
 	seal := a.quickUnlockSealer() // a new vault is opened with its password
 	a.pass = ""
@@ -636,7 +421,7 @@ func (a *app) unlock() {
 			return nil, e
 		}
 		return func() {
-			if gen != a.generation || a.ctx.Err() != nil {
+			if gen != a.epoch.Load() || a.ctx.Err() != nil {
 				go s.Abandon()
 				return
 			}
@@ -645,7 +430,6 @@ func (a *app) unlock() {
 			a.online = true
 			a.page = 1
 			a.create = false
-			a.generation++
 			a.epoch.Add(1)
 			a.startUnlockedSession()
 			a.status = ""
@@ -759,12 +543,20 @@ func (a *app) view(c *ui.Context) {
 		return
 	}
 	t := c.Theme()
-	ui.Column(c).Fill().Background(t.Background).Draw(func(p *ui.Painter, r ui.Rect) {
-		if a.online && a.workspaceNavigationPage() == 1 {
-			inset := components.WorkspaceInset
-			p.Fill(ui.Rect{X: r.X + inset, Y: r.Y + inset, W: components.SidebarWidth(c, a.sidebarWidth, a.sidebarHidden), H: max(0, r.H-2*inset)}, t.Surface, components.PanelRadius)
+	frame := ui.Column(c).Fill().Background(t.Background)
+	if a.online && a.workspaceNavigationPage() == 1 {
+		inset := components.WorkspaceInset
+		targetTop := inset
+		if a.sidebarHidden {
+			_, targetTop = workspaceHeaderMetrics(c)
 		}
-	}).Children(func() {
+		top := frame.AnimateWith("connection-sidebar-top", targetTop, 180*time.Millisecond, ui.EaseInOut)
+		frame.Draw(func(p *ui.Painter, r ui.Rect) {
+			width := components.SidebarWidth(c, a.sidebarWidth, a.sidebarHidden)
+			p.Fill(ui.Rect{X: r.X + inset, Y: r.Y + top, W: width, H: max(0, r.H-top-inset)}, t.Surface, components.PanelRadius)
+		})
+	}
+	frame.Children(func() {
 
 		if !a.online {
 			lockedWindowChrome(c)
@@ -824,7 +616,7 @@ func (a *app) startUnlockedSession() {
 	}
 	a.sessionCtx, a.sessionCancel = context.WithCancel(a.ctx)
 	if server := a.server; server != nil && server.done != nil {
-		ctx, gen := a.sessionCtx, a.generation
+		ctx, gen := a.sessionCtx, a.epoch.Load()
 		go func() {
 			select {
 			case <-ctx.Done():
@@ -832,7 +624,7 @@ func (a *app) startUnlockedSession() {
 			case <-server.done:
 			}
 			a.postUI(func() {
-				if a.server == server && a.generation == gen {
+				if a.server == server && a.epoch.Load() == gen {
 					a.lock()
 					a.status = tr(nil, "连接服务会话已结束，请重新解锁")
 					a.unlockError = a.status
@@ -862,12 +654,12 @@ func (a *app) beginContext(ctx context.Context, op approval.Operation, execute f
 		report(errors.New(tr(nil, "请先选择连接")))
 		return
 	}
-	cli, gen := a.client, a.generation
+	cli, gen := a.client, a.epoch.Load()
 	go func() {
 		stream, err := cli.StartWithOwner(ctx, op, owner)
 		if err != nil {
 			a.postUI(func() {
-				if gen == a.generation && ctx.Err() == nil {
+				if gen == a.epoch.Load() && ctx.Err() == nil {
 					report(err)
 				}
 			})
@@ -876,7 +668,7 @@ func (a *app) beginContext(ctx context.Context, op approval.Operation, execute f
 		done, err := execute(stream)
 		stream.Close()
 		a.postUI(func() {
-			if gen != a.generation || ctx.Err() != nil {
+			if gen != a.epoch.Load() || ctx.Err() != nil {
 				return
 			}
 			if err != nil {
@@ -968,7 +760,7 @@ func (a *app) openShellInGroup(host string, force bool, targetGroup *terminalGro
 	pending.connectionState, pending.connectionError, pending.closed = "connecting", "", false
 	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), host, pending.target.Route))
 	pending.connectionCancel = cancel
-	gen, cli := a.generation, a.client
+	gen, cli := a.epoch.Load(), a.client
 	if a.connecting == nil {
 		a.connecting = map[string]context.CancelFunc{}
 	}
@@ -994,10 +786,10 @@ func (a *app) openShellInGroup(host string, force bool, targetGroup *terminalGro
 	go func() {
 		stream, err := cli.ConnectWithOwner(ctx, host, owner)
 		a.postUI(func() {
-			if gen == a.generation {
+			if gen == a.epoch.Load() {
 				delete(a.connecting, host)
 			}
-			if gen != a.generation || !a.online || ctx.Err() != nil || !a.hasSession(pending) {
+			if gen != a.epoch.Load() || !a.online || ctx.Err() != nil || !a.hasSession(pending) {
 				cancel()
 				if a.hasSession(pending) {
 					pending.closed = true
@@ -1010,7 +802,7 @@ func (a *app) openShellInGroup(host string, force bool, targetGroup *terminalGro
 				if stream != nil {
 					stream.Close()
 				}
-				if gen == a.generation {
+				if gen == a.epoch.Load() {
 					if a.online {
 						// Cancel cleared earlier requests. Any remaining request
 						// arrived after cancellation and still needs its own PTY.
@@ -1075,7 +867,7 @@ func (a *app) attachTerminal(stream *client.Stream, host string, finish context.
 }
 
 func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish context.CancelFunc, activate bool, targetGroup *terminalGroup, reserved ...*session) *session {
-	gen := a.generation
+	gen := a.epoch.Load()
 	if a.notified == nil {
 		a.notified = map[string]bool{}
 	}
@@ -1134,7 +926,9 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 		sess.name = name
 	}
 	previousTerm := sess.term
-	sess.term, sess.closed = term, false
+	sess.monitor.close()
+	monitor := newMonitorSender(stream.SetMonitorActive)
+	sess.term, sess.closed, sess.monitor = term, false, monitor
 	sess.connectionState, sess.connectionError, sess.connectionCancel = "", "", nil
 	if previousTerm != nil {
 		previousTerm.Close()
@@ -1154,11 +948,12 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 	}
 	go func() {
 		<-term.Done()
+		monitor.close()
 		if finish != nil {
 			finish()
 		}
 		a.postUI(func() {
-			if gen == a.generation && a.hasSession(sess) && sess.term == term {
+			if gen == a.epoch.Load() && a.hasSession(sess) && sess.term == term {
 				a.detachServerStatus(sess)
 				sess.closed = true
 				sess.monitorStatus = "已断开，保留最后状态"
@@ -1270,7 +1065,6 @@ func (a *app) upload(fromEditor bool) {
 		a.addTransfer("upload", a.localFile, a.remotePath)
 		return
 	}
-	cliPath, remote, host := a.localFile, a.remotePath, a.selected
 	document := a.edit
 	if document == nil || a.editorSaving == document {
 		return
@@ -1281,64 +1075,21 @@ func (a *app) upload(fromEditor bool) {
 			a.editorSaving = nil
 		}
 	}
-	gen := a.generation
-	ctx := a.operationContext()
-	var content []byte
-	if fromEditor {
-		content = []byte(editorBufferText(a.edit.Buffer))
-		remote = a.saveAs
-		host = a.editHost
-		ctx = client.WithRoute(ctx, host, a.editRoute)
-	}
+	gen := a.epoch.Load()
+	content := []byte(editorBufferText(a.edit.Buffer))
+	remote, host := a.saveAs, a.editHost
+	ctx := client.WithRoute(a.operationContext(), host, a.editRoute)
 	go func() {
-		var source io.ReadSeeker
-		var f *os.File
-		var e error
-		if fromEditor {
-			source = bytes.NewReader(content)
-		} else {
-			f, e = os.Open(cliPath)
-			if e != nil {
-				a.postUI(func() { clearSaving(); a.status = e.Error() })
-				return
-			}
-			st, e := f.Stat()
-			if e != nil || !st.Mode().IsRegular() {
-				f.Close()
-				a.postUI(func() { a.status = tr(nil, "请选择普通文件") })
-				return
-			}
-			source = f
-		}
-		hash := sha256.New()
-		if _, e = io.Copy(hash, source); e != nil {
-			if f != nil {
-				f.Close()
-			}
-			a.postUI(func() { clearSaving(); a.status = e.Error() })
-			return
-		}
-		if f != nil {
-			f.Close()
-		}
-		fingerprint := hex.EncodeToString(hash.Sum(nil))
+		sum := sha256.Sum256(content)
+		fingerprint := hex.EncodeToString(sum[:])
 		a.postUI(func() {
-			if gen != a.generation || ctx.Err() != nil || !a.online {
+			if gen != a.epoch.Load() || ctx.Err() != nil || !a.online {
 				clearSaving()
 				return
 			}
 			a.beginContext(ctx, approval.Operation{Host: host, Kind: "put", Path: remote, ContentHash: fingerprint}, func(s *client.Stream) (func(), error) {
 				defer s.Close()
-				var source io.Reader = bytes.NewReader(content)
-				if !fromEditor {
-					input, e := os.Open(cliPath)
-					if e != nil {
-						return nil, e
-					}
-					defer input.Close()
-					source = input
-				}
-				if _, e := io.Copy(s, source); e != nil {
+				if _, e := io.Copy(s, bytes.NewReader(content)); e != nil {
 					return nil, e
 				}
 				if e := s.End(); e != nil {
@@ -1347,7 +1098,7 @@ func (a *app) upload(fromEditor bool) {
 				_, _, e := s.Copy(io.Discard, io.Discard)
 				return func() {
 					clearSaving()
-					if fromEditor && a.edit == document && a.editHost == host {
+					if a.edit == document && a.editHost == host {
 						a.editPath = remote
 						a.refreshEditorWindowTitle()
 						a.editHash = fingerprint

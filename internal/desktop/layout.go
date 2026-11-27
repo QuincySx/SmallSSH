@@ -16,68 +16,14 @@ func (a *app) deleteConnection(d vault.Summary) {
 			a.status = err.Error()
 			return
 		}
-		cli, gen, ctx := a.client, a.generation, a.operationContext()
+		cli, gen, ctx := a.client, a.epoch.Load(), a.operationContext()
 		a.work(func() (func(), error) {
 			e := cli.DeleteProfile(ctx, d.ID, owner)
 			return func() {
-				if gen != a.generation {
+				if gen != a.epoch.Load() {
 					return
 				}
-				if cancel := a.connecting[d.ID]; cancel != nil {
-					cancel()
-				}
-				a.connections = filterConnections(a.connections, d.ID)
-				var active *session
-				if a.active >= 0 && a.active < len(a.sessions) {
-					active = a.sessions[a.active]
-				}
-				kept := []*session{}
-				for _, s := range a.sessions {
-					if s.host == d.ID {
-						if s.term != nil {
-							s.term.Close()
-						}
-					} else {
-						kept = append(kept, s)
-					}
-				}
-				a.sessions = kept
-				a.active = max(0, min(a.active, len(kept)-1))
-				for i, s := range kept {
-					if s == active {
-						a.active = i
-						break
-					}
-				}
-				if a.editHost == d.ID {
-					a.editPath = ""
-					a.editHash = ""
-					a.editHost = ""
-					a.editShown = false
-					a.cancelEditorRead()
-					a.closeEditorWindow()
-					a.edit = &editor.State{Buffer: editor.NewBuffer("")}
-				}
-				if a.selected == d.ID {
-					a.selected = ""
-					if len(kept) > 0 {
-						a.selected = kept[a.active].host
-					}
-				}
-				if a.details != nil && a.details.ID == d.ID {
-					a.cancelConnectionEditor()
-					a.details = nil
-				}
-				for _, pane := range a.allFilePanes() {
-					if pane != nil {
-						cancelPaneLoads(pane)
-						delete(pane.states, d.ID)
-						if pane.endpoint == d.ID {
-							pane.endpoint = localEndpoint
-						}
-					}
-				}
-				a.syncFollowingFilePanes()
+				a.forgetConnection(d)
 				a.status = tr(nil, "本机连接已删除")
 			}, e
 		})
@@ -110,7 +56,7 @@ type promptState struct {
 	connectionIdentity                           bool
 	danger                                       bool
 	error                                        string
-	generation                                   int
+	generation                                   uint64
 	validate                                     func(string) error
 	confirm                                      func(string)
 	cancel                                       func()
@@ -123,7 +69,7 @@ func (a *app) ask(title, target, message, field, value, accept string, fn func(s
 	}
 	a.cancelFileProperties()
 	a.cancelDockerDialog()
-	a.prompt = promptState{open: true, host: a.currentDialogHost(), detached: a.toolsWindowFocused(), title: title, target: target, message: message, field: field, value: value, accept: accept, confirm: fn, generation: a.generation}
+	a.prompt = promptState{open: true, host: a.currentDialogHost(), detached: a.toolsWindowFocused(), title: title, target: target, message: message, field: field, value: value, accept: accept, confirm: fn, generation: a.epoch.Load()}
 	a.invalidateWindows()
 }
 
@@ -179,7 +125,7 @@ func (a *app) promptView(c *ui.Context) {
 		}
 		button := components.Button(c, a.prompt.accept, components.ButtonOptions{Variant: variant, Disabled: a.busy}).Height(components.FormHeight)
 		if button.Clicked() || submit && !a.busy {
-			if a.prompt.generation != a.generation || !a.online {
+			if a.prompt.generation != a.epoch.Load() || !a.online {
 				a.prompt = promptState{}
 				return
 			}
@@ -592,7 +538,7 @@ func (a *app) closeEditor() {
 		a.status = tr(nil, "正在保存，请稍后关闭")
 		return
 	}
-	standalone := a.editorWin != nil || a.editorWindowPending
+	standalone := a.editorWin.handle != nil || a.editorWin.pending
 	close := func(string) {
 		a.cancelEditorRead()
 		a.editorSequence++

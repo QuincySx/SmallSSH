@@ -30,7 +30,7 @@ func TestLoadingAndDirectoryTransferSnapshotsWithoutWindows(t *testing.T) {
 	for _, variant := range []string{"server-loading", "server-error", "file-loading", "file-error", "directory-scanning", "directory-downloading"} {
 		for _, width := range []int{560, 1100} {
 			t.Run(variant+"-"+fmt.Sprint(width), func(t *testing.T) {
-				a := &app{ctx: context.Background(), online: true, page: 1, sidebarHidden: true, toolsHidden: true, connections: []vault.Summary{{ID: "demo", Name: "演示服务器", User: "demo", Host: "192.0.2.10"}}}
+				a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{sidebarHidden: true, connections: []vault.Summary{{ID: "demo", Name: "演示服务器", User: "demo", Host: "192.0.2.10"}}}, appLayout: appLayout{toolsHidden: true}}
 				view, height := a.view, 760
 				var want string
 				switch variant {

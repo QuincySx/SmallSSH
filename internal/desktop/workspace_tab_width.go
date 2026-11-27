@@ -1,14 +1,21 @@
 package desktop
 
-import "sshclient/internal/desktop/components"
+import "sshclient/docs/design"
 
 const (
 	workspaceTabMaxWidth = 210
 	// About four CJK characters or eight Latin ones stay readable.
 	workspaceTabMinWidth = 72
-	// Each tab also carries its row padding, the gap before its close
-	// button, the button itself and the strip gap.
-	workspaceTabChrome = 2*2 + 2 + components.IconSize + 3
+)
+
+var (
+	workspaceTabInset      = design.Length("spacing-space-sm")
+	workspaceTabGap        = design.Length("spacing-space-xs")
+	workspaceTabCloseWidth = design.Length("size-panel-tab")
+	workspaceTabStripGap   = design.Length("spacing-workspace-tabs")
+	// The title width includes its left inset. The strip also needs room for
+	// the close target and the gaps on either side of it.
+	workspaceTabChrome = workspaceTabCloseWidth + workspaceTabGap + workspaceTabStripGap
 )
 
 // workspaceTabWidth shares the strip between the open tabs, as browsers do,

@@ -19,7 +19,7 @@ func (a *app) refreshAuth() {
 		return
 	}
 	a.migrateLegacyDeviceUnlock()
-	auth, ctx, dir, gen, store, preferred := a.auth, a.ctx, a.dir, a.generation, a.quickStore(), a.quickUnlockPreferred()
+	auth, ctx, dir, gen, store, preferred := a.auth, a.ctx, a.dir, a.epoch.Load(), a.quickStore(), a.quickUnlockPreferred()
 	go func() {
 		st := auth.Status(ctx, dir)
 		// Enabled now means the local service holds an envelope this
@@ -30,7 +30,7 @@ func (a *app) refreshAuth() {
 			}
 		}
 		a.postUI(func() {
-			if a.auth == auth && a.generation == gen {
+			if a.auth == auth && a.epoch.Load() == gen {
 				a.authStatus = st
 			}
 		})
@@ -57,7 +57,7 @@ func (a *app) runFileTransfer(id string, confirmed *uploadConflict) {
 		return
 	}
 	a.status = ""
-	gen, manager, ctx := a.generation, a.transfers, a.operationContext()
+	gen, manager, ctx := a.epoch.Load(), a.transfers, a.operationContext()
 	cli, dialog := a.client, a.currentDialogHost()
 	go func() {
 		var e error
@@ -76,7 +76,7 @@ func (a *app) runFileTransfer(id string, confirmed *uploadConflict) {
 			}
 		}
 		a.postUI(func() {
-			if gen != a.generation {
+			if gen != a.epoch.Load() {
 				return
 			}
 			a.jobs = a.transfers.List()

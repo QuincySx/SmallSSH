@@ -82,7 +82,7 @@ func dockerUIFixture(t *testing.T) (*app, *testdocker.Fixture, chan func()) {
 	t.Cleanup(server.Close)
 	updates := make(chan func(), 256)
 	a := managementApp()
-	a.ctx, a.dir, a.server, a.client = ctx, dir, testDesktopSession(server), client.Client{Dir: dir, Owner: server.Vault}
+	a.ctx, a.dir, a.server, a.client = ctx, dir, testDesktopSession(server), client.Client{Dir: dir, Owner: server.OwnerVault()}
 	a.dispatch = func(fn func()) { updates <- fn }
 	a.dock, a.diagnosticTab = toolDiagnostics, 4
 	p := ssh.Profile()
@@ -325,10 +325,10 @@ func TestDockerDialogDockMigrationAndLockReleaseLogReceiver(t *testing.T) {
 	a.dock, a.diagnosticTab = toolDiagnostics, 4
 	windows := fakeToolsFactory(a)
 	a.detachTools()
-	a.renderingToolsWindow = true
+	a.toolsWin.rendering = true
 	d := a.sessions[0].stats.Inventory.Docker
 	a.openContainerDetails(d.Containers[0], d)
-	a.renderingToolsWindow = false
+	a.toolsWin.rendering = false
 	s := a.sessions[0].management.containerDetails
 	s.log.buffer.Write([]byte("retained line\n"))
 	s.log.query = "retained"

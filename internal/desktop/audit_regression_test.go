@@ -52,7 +52,7 @@ func TestReunlockBetweenIdleTicksStartsAFreshIdleClock(t *testing.T) {
 	previous := idleTime
 	t.Cleanup(func() { idleTime = previous })
 	idleTime = func() time.Duration { return 6 * time.Hour }
-	a := &app{ctx: context.Background(), online: true, idleUnlockedAt: time.Now().Add(-time.Hour)}
+	a := &app{ctx: context.Background(), online: true, appShell: appShell{idleUnlockedAt: time.Now().Add(-time.Hour)}}
 	a.lock()
 	// No watcher tick observes the locked state before this unlock.
 	a.online = true

@@ -368,13 +368,13 @@ func (a *app) workspaceToolSource(tool *workspaceToolTab) *session {
 // Native menus execute after the rendering scope has ended. Keep the originating
 // tool and generation attached to that callback, even if focus changes meanwhile.
 func (a *app) workspaceBoundMenu(build func(*ui.Menu)) func(*ui.Menu) {
-	tool, generation := a.renderingWorkspaceTool, a.generation
+	tool, generation := a.renderingWorkspaceTool, a.epoch.Load()
 	if tool == nil {
 		return build
 	}
 	source := tool.source
 	return func(menu *ui.Menu) {
-		if !a.online || a.generation != generation || a.workspaceTools[tool.kind] != tool || tool.source != source {
+		if !a.online || a.epoch.Load() != generation || a.workspaceTools[tool.kind] != tool || tool.source != source {
 			return
 		}
 		previous := a.renderingWorkspaceTool

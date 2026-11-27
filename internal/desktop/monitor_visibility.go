@@ -1,5 +1,7 @@
 package desktop
 
+import "sync"
+
 // Server status is sampled over SSH, so it follows the screen: the broker probes
 // a server only while some subscriber still shows the samples. One collector per
 // connection is shared by every terminal on that connection, so pausing here also
@@ -19,7 +21,7 @@ func (a *app) monitorWanted(sess *session) bool {
 	}
 	// A detached tools window shows the same session, so it counts as visible
 	// even while the main window is hidden.
-	if a.toolsDetached && a.toolsWin != nil {
+	if a.toolsDetached && a.toolsWin.handle != nil {
 		return sess == a.serverStateSession()
 	}
 	if !mainVisible {
@@ -38,10 +40,62 @@ func (a *app) syncMonitorVisibility() {
 	}
 }
 
+// setMonitorActive runs at the end of every frame, so it only hands the state
+// to the session's sender; the socket write may block on the stream's lock.
 func (a *app) setMonitorActive(sess *session, active bool) {
-	if sess == nil || sess.stream == nil || sess.monitorActive == active {
+	if sess == nil || sess.stream == nil || sess.monitor == nil || sess.monitorActive == active {
 		return
 	}
 	sess.monitorActive = active
-	_ = sess.stream.SetMonitorActive(active)
+	sess.monitor.post(active)
+}
+
+// monitorSender delivers a session's latest visibility off the UI thread. Only
+// the newest value matters: a pending one is replaced, never queued behind.
+type monitorSender struct {
+	latest chan bool
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newMonitorSender(send func(bool) error) *monitorSender {
+	m := &monitorSender{latest: make(chan bool, 1), done: make(chan struct{})}
+	go func() {
+		for {
+			select {
+			case <-m.done:
+				return
+			case active := <-m.latest:
+				select {
+				case <-m.done:
+					return
+				default:
+				}
+				_ = send(active)
+			}
+		}
+	}()
+	return m
+}
+
+// post never blocks. It has a single caller, the UI thread, so replacing the
+// buffered value always leaves room for the new one.
+func (m *monitorSender) post(active bool) {
+	for {
+		select {
+		case m.latest <- active:
+			return
+		default:
+		}
+		select {
+		case <-m.latest:
+		default:
+		}
+	}
+}
+
+func (m *monitorSender) close() {
+	if m != nil {
+		m.once.Do(func() { close(m.done) })
+	}
 }

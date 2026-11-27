@@ -40,7 +40,7 @@ func TestWorkspaceEmptySnapshotsWithoutWindows(t *testing.T) {
 		{"choose-canvas-dark", "zh-Hans", "", 1280, true, false, true, true},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
-			a := &app{ctx: context.Background(), online: true, page: 1, workspaceCanvas: variant.canvas, toolsHidden: variant.canvas, selected: variant.selected, sidebarWidth: 190, sidebarHidden: variant.compact}
+			a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: variant.selected, sidebarWidth: 190, sidebarHidden: variant.compact}, appLayout: appLayout{workspaceCanvas: variant.canvas, toolsHidden: variant.canvas}}
 			fixtureDir := filepath.Join(string(filepath.Separator), "SmallSSH-QA")
 			a.localFilePane = newFilePane(localEndpoint, false)
 			a.primaryFilePane = newFilePane(localEndpoint, true)

@@ -48,8 +48,21 @@ func TestIdentityConfirmationFitsSmallDialogWithoutHidingTrustActions(t *testing
 
 func TestConnectionModalKeepsWorkspaceAndProtectsDraft(t *testing.T) {
 	for _, dark := range []bool{false, true} {
-		a := &app{ctx: context.Background(), online: true, page: 1, toolsHidden: true, sidebarWidth: 190,
-			groups: map[string]*bool{}, sessions: []*session{{name: "当前终端", host: "current"}}}
+		a := &app{
+			ctx:    context.Background(),
+			online: true,
+			page:   1,
+			appConnections: appConnections{
+				sidebarWidth: 190,
+				groups:       map[string]*bool{},
+			},
+			appLayout: appLayout{
+				toolsHidden: true,
+			},
+			appTerminals: appTerminals{
+				sessions: []*session{{name: "当前终端", host: "current"}},
+			},
+		}
 		a.newConnection()
 		tt := ui.NewTester(a.view, 1000, 760)
 		tt.SetDark(dark)
@@ -98,7 +111,7 @@ func TestConnectionModalKeepsWorkspaceAndProtectsDraft(t *testing.T) {
 }
 
 func TestConnectionCloseFocusDoesNotConsumeEscapeBeforeDraftGuard(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, toolsHidden: true, groups: map[string]*bool{}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}}
 	a.newConnection()
 	tt := ui.NewTester(a.view, 1000, 760)
 	tt.Type("未保存的服务器")
@@ -117,7 +130,7 @@ func TestConnectionCloseFocusDoesNotConsumeEscapeBeforeDraftGuard(t *testing.T) 
 }
 
 func TestConnectionModalAtomicSaveCannotBeDismissed(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 4, toolsHidden: true, groups: map[string]*bool{}}
+	a := &app{ctx: context.Background(), online: true, page: 4, appConnections: appConnections{groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}}
 	a.newConnection()
 	a.form.Name, a.form.Password = "保存中", "synthetic draft secret"
 	a.connection.phase = "save"
@@ -183,7 +196,7 @@ func TestUnlockedSessionSavesWithoutPasswordAndCannotApproveOtherRequests(t *tes
 	// An unrelated external request must not inherit the desktop session.
 	other := h.fixture.Profile()
 	other.ID = "unrelated"
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: other}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: other}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	pending, _, err := h.a.client.Request(h.ctx, approval.Operation{Host: other.ID, Kind: "exec", Command: "printf external", Client: "desktop spoof"}, time.Minute)
@@ -224,17 +237,18 @@ func TestUnlockedSessionSavesWithoutPasswordAndCannotApproveOtherRequests(t *tes
 	h.server.Close()
 }
 
-func TestEveryTabHasAdjacentCloseAndClosingInactivePreservesSelection(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, edit: &editor.State{Buffer: editor.NewBuffer("")}, sessions: []*session{{name: "生产", host: "prod"}, {name: "测试", host: "test"}, {name: "开发", host: "dev"}}, active: 1, selected: "sidebar-only"}
+func TestEveryTabContainsCloseAndClosingInactivePreservesSelection(t *testing.T) {
+	a := &app{ctx: context.Background(), online: true, appConnections: appConnections{selected: "sidebar-only"}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}, appTerminals: appTerminals{sessions: []*session{{name: "生产", host: "prod"}, {name: "测试", host: "test"}, {name: "开发", host: "dev"}}, active: 1}}
 	tt := ui.NewTester(a.workspaceHeader, 900, 450)
 	for _, name := range []string{"生产", "测试", "开发"} {
-		label, ok := tt.Find(name)
+		tab, ok := tt.Find(name)
 		if !ok {
 			t.Fatal("missing tab", name)
 		}
 		close, ok := tt.Find("关闭标签：" + name)
-		if !ok || close.X < label.X+label.W || close.X-(label.X+label.W) > 6 || close.W < 24 || close.H < 24 {
-			t.Fatal("close is not adjacent", name, label, close)
+		rightInset := tab.X + tab.W - (close.X + close.W)
+		if !ok || close.X <= tab.X || rightInset < -.1 || rightInset > .1 || close.Y != tab.Y || close.H != tab.H || close.W < 24 || close.H < 24 {
+			t.Fatal("close target is outside the tab surface", name, tab, close)
 		}
 	}
 	if err := tt.Click("测试"); err != nil {

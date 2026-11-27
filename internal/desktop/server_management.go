@@ -227,7 +227,7 @@ func (a *app) runServerActionWithTimeout(sess *session, title, command string, t
 	}
 	state.busy = true
 	state.message = tr(nil, "正在") + title + "…"
-	cli, gen, host := a.client, a.generation, sess.host
+	cli, gen, host := a.client, a.epoch.Load(), sess.host
 	ctx, cancel := context.WithTimeout(client.WithRoute(a.operationContext(), sess.host, sess.target.Route), timeout)
 	state.stop = cancel
 	if sess.term != nil {
@@ -261,7 +261,7 @@ func (a *app) runServerActionWithTimeout(sess *session, title, command string, t
 		completed := strings.Contains(output.String(), "\n"+marker+"\n")
 		info := monitor.ParseInventory(output.String())
 		if output.truncated && info.Docker != nil {
-			info.Docker.Note = tr(nil, "Docker 清单超出显示上限，已截断")
+			info.Docker.Note, info.Docker.ContainersIncomplete = tr(nil, "Docker 清单超出显示上限，已截断"), true
 			if info.Docker.Status == "checking" {
 				info.Docker.Status = "unavailable"
 			}
@@ -269,7 +269,7 @@ func (a *app) runServerActionWithTimeout(sess *session, title, command string, t
 		// Read before the deferred cancel runs: only a user stop counts here.
 		stopped := errors.Is(ctx.Err(), context.Canceled)
 		a.postUI(func() {
-			if gen != a.generation || !a.hasSession(sess) || sess.closed {
+			if gen != a.epoch.Load() || !a.hasSession(sess) || sess.closed {
 				return
 			}
 			state.busy, state.stop = false, nil

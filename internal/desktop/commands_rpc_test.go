@@ -33,7 +33,7 @@ func snippetWithID(commands []snippet.Command, id string) (snippet.Command, bool
 func TestSnippetLoadReturnsStoredContentWithoutBusy(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	command := snippet.Command{ID: "load-marker-id", Name: "load-marker-name", Group: "acceptance", Body: "printf load-marker-body"}
-	if err := h.server.Vault.SaveSnippet(broker.VaultPath(h.dir), command, false); err != nil {
+	if err := h.server.OwnerVault().SaveSnippet(broker.VaultPath(h.dir), command, false); err != nil {
 		t.Fatal(err)
 	}
 	h.resetApp()
@@ -78,9 +78,9 @@ func TestSnippetSaveAndDeleteRefreshRealBroker(t *testing.T) {
 	if !ok || got.Name != saved.Name || got.Body != saved.Body {
 		t.Fatalf("snippet save did not refresh the list from the broker: %#v", a.snippets)
 	}
-	stored, ok := snippetWithID(h.server.Vault.Snippets(), saved.ID)
+	stored, ok := snippetWithID(h.server.OwnerVault().Snippets(), saved.ID)
 	if !ok || stored.Body != saved.Body {
-		t.Fatalf("snippet save did not reach the broker vault: %#v", h.server.Vault.Snippets())
+		t.Fatalf("snippet save did not reach the broker vault: %#v", h.server.OwnerVault().Snippets())
 	}
 
 	a.newSnippet()
@@ -98,8 +98,8 @@ func TestSnippetSaveAndDeleteRefreshRealBroker(t *testing.T) {
 	if got, ok = snippetWithID(a.snippets, saved.ID); !ok || !got.SkipConfirm {
 		t.Fatal("confirmation toggle did not refresh the list", a.snippets)
 	}
-	if stored, ok = snippetWithID(h.server.Vault.Snippets(), saved.ID); !ok || !stored.SkipConfirm {
-		t.Fatal("confirmation toggle did not reach the broker vault", h.server.Vault.Snippets())
+	if stored, ok = snippetWithID(h.server.OwnerVault().Snippets(), saved.ID); !ok || !stored.SkipConfirm {
+		t.Fatal("confirmation toggle did not reach the broker vault", h.server.OwnerVault().Snippets())
 	}
 
 	a.persistSnippet(saved, true, nil)
@@ -110,8 +110,8 @@ func TestSnippetSaveAndDeleteRefreshRealBroker(t *testing.T) {
 	if _, ok = snippetWithID(a.snippets, saved.ID); ok {
 		t.Fatal("delete did not refresh the list", a.snippets)
 	}
-	if _, ok = snippetWithID(h.server.Vault.Snippets(), saved.ID); ok {
-		t.Fatal("delete did not reach the broker vault", h.server.Vault.Snippets())
+	if _, ok = snippetWithID(h.server.OwnerVault().Snippets(), saved.ID); ok {
+		t.Fatal("delete did not reach the broker vault", h.server.OwnerVault().Snippets())
 	}
 }
 
@@ -132,7 +132,7 @@ func TestSnippetEditorSavesConfirmationBothDirections(t *testing.T) {
 			t.Fatal(err)
 		}
 		queuedSnippetUpdate(t, h)()
-		stored, ok := snippetWithID(h.server.Vault.Snippets(), id)
+		stored, ok := snippetWithID(h.server.OwnerVault().Snippets(), id)
 		if !ok || stored.SkipConfirm != wantSkip {
 			t.Fatal("editor confirmation did not reach the broker", stored, wantSkip)
 		}
@@ -205,8 +205,8 @@ func TestQueuedSnippetSaveCompletionPreservesNewerDraft(t *testing.T) {
 			if got, ok := snippetWithID(a.snippets, saved.ID); !ok || got.Body != saved.Body {
 				t.Fatalf("the saved command is missing from the refreshed list: %#v", a.snippets)
 			}
-			if stored, ok := snippetWithID(h.server.Vault.Snippets(), saved.ID); !ok || stored.Body != saved.Body {
-				t.Fatalf("the saved command is missing from the broker vault: %#v", h.server.Vault.Snippets())
+			if stored, ok := snippetWithID(h.server.OwnerVault().Snippets(), saved.ID); !ok || stored.Body != saved.Body {
+				t.Fatalf("the saved command is missing from the broker vault: %#v", h.server.OwnerVault().Snippets())
 			}
 		})
 	}
@@ -215,7 +215,7 @@ func TestQueuedSnippetSaveCompletionPreservesNewerDraft(t *testing.T) {
 func TestQueuedSnippetListCannotRepopulateALockedWorkspace(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	command := snippet.Command{ID: "stale-list", Name: "stale list", Body: "uptime"}
-	if err := h.server.Vault.SaveSnippet(broker.VaultPath(h.dir), command, false); err != nil {
+	if err := h.server.OwnerVault().SaveSnippet(broker.VaultPath(h.dir), command, false); err != nil {
 		t.Fatal(err)
 	}
 	h.resetApp()

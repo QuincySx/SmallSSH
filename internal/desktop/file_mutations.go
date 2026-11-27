@@ -1,11 +1,13 @@
 package desktop
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"sshclient/internal/approval"
 	"sshclient/internal/client"
@@ -125,7 +127,7 @@ func (a *app) confirmRemoveFiles(endpoint string, browser *directoryBrowser, dir
 		if a.busy {
 			return
 		}
-		ctx, gen := client.WithRoute(a.operationContext(), endpoint, browser.route), a.generation
+		ctx, gen := client.WithRoute(a.operationContext(), endpoint, browser.route), a.epoch.Load()
 		var owner client.OwnerProof
 		if !local {
 			var err error
@@ -160,7 +162,7 @@ func (a *app) confirmRemoveFiles(endpoint string, browser *directoryBrowser, dir
 				results = append(results, result{file, err})
 			}
 			return func() {
-				if a.generation != gen {
+				if a.epoch.Load() != gen {
 					return
 				}
 				var failures []string
@@ -194,13 +196,11 @@ func (a *app) confirmRemoveFiles(endpoint string, browser *directoryBrowser, dir
 }
 
 func fileMutationError(err error) string {
-	text := err.Error()
-	lower := strings.ToLower(text)
-	if strings.Contains(lower, "directory not empty") || strings.Contains(lower, "directory is not empty") || strings.Contains(text, "目录不是空的") {
+	switch {
+	case errors.Is(err, sshdata.ErrDirectoryNotEmpty), errors.Is(err, syscall.ENOTEMPTY):
 		return tr(nil, "目录不是空的")
-	}
-	if strings.Contains(text, "无法删除目录，请检查目录是否为空及权限") {
+	case errors.Is(err, sshdata.ErrDirectoryNotRemovable):
 		return tr(nil, "无法删除目录，请检查目录是否为空及权限")
 	}
-	return text
+	return err.Error()
 }

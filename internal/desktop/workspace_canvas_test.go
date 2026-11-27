@@ -197,7 +197,7 @@ func TestCanvasLayoutResetRetilesCardsWithTheToolAreaHidden(t *testing.T) {
 }
 
 func TestContainerTerminalTitlesStayDistinct(t *testing.T) {
-	a := &app{sessions: []*session{{name: "容器 · web"}}}
+	a := &app{appTerminals: appTerminals{sessions: []*session{{name: "容器 · web"}}}}
 	first := &session{}
 	a.sessions = append(a.sessions, first)
 	first.name = a.containerTerminalName("web", first)

@@ -212,7 +212,7 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 	}
 	ctx, cancel := context.WithCancel(base)
 	s.sequence++
-	seq, gen := s.sequence, a.generation
+	seq, gen := s.sequence, a.epoch.Load()
 	u := newUnlockAttempt()
 	stopCancellation := context.AfterFunc(ctx, u.reject)
 	s.cancel, s.attempt, s.busy, s.systemAttempt = cancel, u, true, system
@@ -241,7 +241,7 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 		}
 	}
 	valid := func() bool {
-		return a.unlockState == s && !s.closed && s.sequence == seq && a.generation == gen && !a.online && !a.create && ctx.Err() == nil &&
+		return a.unlockState == s && !s.closed && s.sequence == seq && a.epoch.Load() == gen && !a.online && !a.create && ctx.Err() == nil &&
 			(a.win == nil || !a.win.IsDestroyed() && a.win.IsVisible())
 	}
 	finishError := func(err error) {
@@ -326,7 +326,6 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 						}
 						a.server, a.online, a.page, a.create = server, true, 1, false
 						a.client.BrokerKey = server.PublicKeyPin()
-						a.generation++
 						a.epoch.Add(1)
 						a.startUnlockedSession()
 						a.status, a.unlockError, a.busy = "", "", false

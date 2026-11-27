@@ -24,7 +24,7 @@ import (
 func managementApp() *app {
 	info := &monitor.Inventory{Time: time.Now(), Manager: "systemd", Services: []monitor.Service{{Name: "nginx.service", Enabled: "enabled", Active: "active", Sub: "running"}, {Name: "worker.service", Enabled: "disabled", Active: "inactive"}}, Docker: &monitor.DockerInfo{Status: "ready", Version: "28.0", EngineID: "fixture-engine", Socket: "/var/run/docker.sock", Containers: []monitor.Container{{ID: strings.Repeat("a", 64), Names: "web", Image: "nginx:latest", State: "running", Status: "Up 1 hour", Ports: "8080->80/tcp"}, {ID: strings.Repeat("b", 64), Names: "stopped", State: "exited", Status: "Exited"}}, Images: []monitor.Image{{ID: "sha256:a", Repository: "large", Tag: "latest", Size: "1GB", CreatedAt: "2026-10-19 00:00:00 +0000 UTC"}, {ID: "sha256:b", Repository: "small", Tag: "latest", Size: "20MB", CreatedAt: "2026-10-20 00:00:00 +0000 UTC"}}}}
 	stats := &monitor.Stats{Time: time.Now(), BootID: "00000000-0000-0000-0000-000000000000", Processes: []monitor.Process{{PID: 42, StartTicks: 1234, Name: "worker", CPU: 90}, {PID: 43, StartTicks: 4567, Name: "other", CPU: 10}}, Inventory: info}
-	return &app{online: true, ctx: context.Background(), page: 1, selected: "fixture", sessions: []*session{{host: "fixture", name: "Fixture", stats: stats, target: approval.Operation{Endpoint: "fixture@127.0.0.1:22", HostFingerprint: "SHA256:fixture"}}, {host: "second", name: "Second", stats: &monitor.Stats{Time: time.Now(), Inventory: info}, target: approval.Operation{Endpoint: "fixture@127.0.0.2:22", HostFingerprint: "SHA256:second"}}}}
+	return &app{online: true, ctx: context.Background(), page: 1, appConnections: appConnections{selected: "fixture"}, appTerminals: appTerminals{sessions: []*session{{host: "fixture", name: "Fixture", stats: stats, target: approval.Operation{Endpoint: "fixture@127.0.0.1:22", HostFingerprint: "SHA256:fixture"}}, {host: "second", name: "Second", stats: &monitor.Stats{Time: time.Now(), Inventory: info}, target: approval.Operation{Endpoint: "fixture@127.0.0.2:22", HostFingerprint: "SHA256:second"}}}}}
 }
 
 func TestManagementMenusUseStableSelectionAndExplicitConfirm(t *testing.T) {
@@ -149,7 +149,7 @@ func TestNewInventorySurvivesOlderMonitorDelivery(t *testing.T) {
 	fresh := *s.stats.Inventory
 	fresh.Time = time.Now().Add(time.Minute)
 	s.stats.Inventory = &fresh
-	a.updateServerStatus(s, a.generation, &monitor.Stats{CPU: 22, Inventory: &monitor.Inventory{Time: time.Now().Add(-time.Minute)}}, "更新")
+	a.updateServerStatus(s, a.epoch.Load(), &monitor.Stats{CPU: 22, Inventory: &monitor.Inventory{Time: time.Now().Add(-time.Minute)}}, "更新")
 	(<-updates)()
 	if s.stats.Inventory != &fresh || s.stats.CPU != 22 {
 		t.Fatal("late inventory undid completed action")
@@ -248,7 +248,7 @@ esac
 	a := managementApp()
 	a.ctx = ctx
 	a.dir = dir
-	a.client = client.Client{Dir: dir, Owner: server.Vault}
+	a.client = client.Client{Dir: dir, Owner: server.OwnerVault()}
 	a.server = testDesktopSession(server)
 	a.dispatch = func(fn func()) { updates <- fn }
 	profile := fixture.Profile()

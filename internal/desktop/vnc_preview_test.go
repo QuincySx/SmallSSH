@@ -33,7 +33,7 @@ func TestVNCSnapshotsWithoutWindows(t *testing.T) {
 			{"light", "zh-Hans", 680, 720, false}, {"dark", "zh-Hans", 680, 720, true}, {"english", "en", 560, 760, false},
 		} {
 			t.Run(mode+"-"+style.name, func(t *testing.T) {
-				a := &app{online: true, connections: []vault.Summary{{ID: "fixture", Name: "示例服务器", Host: "192.0.2.10", User: "demo", Port: 22}}}
+				a := &app{online: true, appConnections: appConnections{connections: []vault.Summary{{ID: "fixture", Name: "示例服务器", Host: "192.0.2.10", User: "demo", Port: 22}}}}
 				a.openVNC("fixture")
 				a.vnc.mode = mode
 				tt := ui.NewTester(func(c *ui.Context) { components.ApplyTheme(c, false); a.vncDialog(c) }, style.width, style.height)

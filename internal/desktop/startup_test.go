@@ -53,7 +53,7 @@ func TestBackgroundStartupOnlyExplicitShowRevealsAndRestartResetsIt(t *testing.T
 }
 
 func TestHiddenDevelopmentNeverCreatesApprovalWindow(t *testing.T) {
-	a := &app{startup: newStartup(true)}
+	a := &app{appShell: appShell{startup: newStartup(true)}}
 	// With no native application initialized, opening any real window would
 	// panic. A pending authorization must remain in its queue instead.
 	a.showApproval(approval.Request{ID: "pending-development-request", Status: "pending"})

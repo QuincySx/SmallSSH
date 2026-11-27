@@ -30,7 +30,7 @@ func newParameterHistoryFixture(t *testing.T) (*connectionFlowHarness, snippet.C
 		ID: "parameter-history-fixture", Name: "parameter history fixture", Body: "echo $1 $2",
 		Args: []snippet.Arg{{Name: "first"}, {Name: "second"}},
 	}
-	if err := h.server.Vault.SaveSnippet(broker.VaultPath(h.dir), command, false); err != nil {
+	if err := h.server.OwnerVault().SaveSnippet(broker.VaultPath(h.dir), command, false); err != nil {
 		t.Fatal(err)
 	}
 	return h, command, &session{host: "parameter-history-host"}
@@ -38,7 +38,7 @@ func newParameterHistoryFixture(t *testing.T) (*connectionFlowHarness, snippet.C
 
 func saveParameterHistoryFixture(t *testing.T, h *connectionFlowHarness, command snippet.Command, target *session, values []string) {
 	t.Helper()
-	if err := h.server.Vault.SaveParameterHistory(broker.VaultPath(h.dir), command, snippetHistoryTarget(target), snippet.OSDefault, values, -1); err != nil {
+	if err := h.server.OwnerVault().SaveParameterHistory(broker.VaultPath(h.dir), command, snippetHistoryTarget(target), snippet.OSDefault, values, -1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -117,8 +117,8 @@ func TestParameterHistoryWritesAndClearAreFIFO(t *testing.T) {
 	key := snippetHistoryTarget(target)
 	h.wait(func() bool {
 		return reflect.DeepEqual(state.histories, [][]string{{"fifo-first"}, {"fifo-second"}}) &&
-			reflect.DeepEqual(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0), []string{"fifo-first"}) &&
-			reflect.DeepEqual(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"fifo-second"})
+			reflect.DeepEqual(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0), []string{"fifo-first"}) &&
+			reflect.DeepEqual(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"fifo-second"})
 	})
 	if !a.queueSnippetHistory(func() error {
 		close(secondStarted)
@@ -139,10 +139,10 @@ func TestParameterHistoryWritesAndClearAreFIFO(t *testing.T) {
 	h.wait(func() bool {
 		return len(state.histories[0]) == 0 &&
 			reflect.DeepEqual(state.histories[1], []string{"fifo-new-second", "fifo-second"}) &&
-			len(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0)) == 0 &&
-			reflect.DeepEqual(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"fifo-new-second", "fifo-second"})
+			len(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0)) == 0 &&
+			reflect.DeepEqual(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"fifo-new-second", "fifo-second"})
 	})
-	if len(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0)) != 0 || len(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 1)) != 2 {
+	if len(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0)) != 0 || len(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 1)) != 2 {
 		t.Fatal("a queued old write restored cleared history or cleared another input")
 	}
 	if len(state.histories[0]) != 0 || !reflect.DeepEqual(state.histories[1], []string{"fifo-new-second", "fifo-second"}) {
@@ -249,17 +249,17 @@ func TestClearParameterHistoryRejectsLateLoadCompletion(t *testing.T) {
 	if len(state.histories[0]) != 0 || !reflect.DeepEqual(state.histories[1], []string{"clear-second"}) {
 		t.Fatal("clear completion did not update only the requested UI parameter", state.histories)
 	}
-	if len(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0)) != 0 ||
-		!reflect.DeepEqual(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"clear-second"}) {
-		t.Fatal("clear completion did not update only the requested broker parameter", h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0))
+	if len(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0)) != 0 ||
+		!reflect.DeepEqual(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"clear-second"}) {
+		t.Fatal("clear completion did not update only the requested broker parameter", h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0))
 	}
 	lateLoad()
 	if len(state.histories[0]) != 0 || !reflect.DeepEqual(state.histories[1], []string{"clear-second"}) {
 		t.Fatal("a late load completion restored cleared UI history", state.histories)
 	}
-	if len(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0)) != 0 ||
-		!reflect.DeepEqual(h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"clear-second"}) {
-		t.Fatal("a late load completion changed broker history", h.server.Vault.ParameterHistory(command.ID, key, snippet.OSDefault, 0))
+	if len(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0)) != 0 ||
+		!reflect.DeepEqual(h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 1), []string{"clear-second"}) {
+		t.Fatal("a late load completion changed broker history", h.server.OwnerVault().ParameterHistory(command.ID, key, snippet.OSDefault, 0))
 	}
 	if !reflect.DeepEqual(state.values, []string{"typed-first", "typed-second"}) {
 		t.Fatal("history clear changed user input", state.values)

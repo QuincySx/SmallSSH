@@ -87,12 +87,12 @@ func (a *app) transferActivity(c *ui.Context) {
 			a.showTransfers()
 			return
 		}
-		if a.transfersDetached != a.renderingToolsWindow {
+		if a.transfersDetached != a.toolsWin.rendering {
 			a.transfersOpen = true
 		} else {
 			a.transfersOpen = !a.transfersOpen
 		}
-		a.setTransferWindow(a.renderingToolsWindow)
+		a.setTransferWindow(a.toolsWin.rendering)
 		if a.transfersOpen {
 			a.activityHistory = [2]int{}
 		}
@@ -101,7 +101,7 @@ func (a *app) transferActivity(c *ui.Context) {
 		a.transfersOpen = false
 		return
 	}
-	if a.transfersDetached != a.renderingToolsWindow {
+	if a.transfersDetached != a.toolsWin.rendering {
 		return
 	}
 	w, h := c.Size()
@@ -202,11 +202,11 @@ func (a *app) transferMaintenance(run func(*transfer.Manager) error) {
 		return
 	}
 	a.transferHistoryBusy, a.transferHistoryError = true, ""
-	manager, gen := a.transfers, a.generation
+	manager, gen := a.transfers, a.epoch.Load()
 	go func() {
 		err := run(manager)
 		a.postUI(func() {
-			if a.generation != gen || a.transfers != manager {
+			if a.epoch.Load() != gen || a.transfers != manager {
 				return
 			}
 			a.transferHistoryBusy = false
@@ -230,13 +230,13 @@ func (a *app) cancelTransfer(id string) {
 		a.transferCancelling = map[string]bool{}
 	}
 	a.transferCancelling[id], a.transferHistoryError = true, ""
-	manager, gen := a.transfers, a.generation
+	manager, gen := a.transfers, a.epoch.Load()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := manager.Cancel(ctx, id)
 		a.postUI(func() {
-			if a.generation != gen || a.transfers != manager {
+			if a.epoch.Load() != gen || a.transfers != manager {
 				return
 			}
 			delete(a.transferCancelling, id)

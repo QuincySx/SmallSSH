@@ -79,7 +79,7 @@ func (a *app) loadApprovalHistory(older bool) {
 	state.cancel = cancel
 	state.loading, state.lastAttempt = true, now
 	state.sequence++
-	seq, gen, cli := state.sequence, a.generation, a.client
+	seq, gen, cli := state.sequence, a.epoch.Load(), a.client
 	query := state.query
 	query.Limit = 50
 	query.Before = before
@@ -89,7 +89,7 @@ func (a *app) loadApprovalHistory(older bool) {
 		page, err := cli.History(ctx, query, owner)
 		a.postUI(func() {
 			state := &a.approvalHistory
-			if a.generation != gen || state.sequence != seq || !a.online {
+			if a.epoch.Load() != gen || state.sequence != seq || !a.online {
 				return
 			}
 			resetScroll := !state.loaded || state.before != before
@@ -525,6 +525,8 @@ func (a *app) historyLiveGuardedGrant(e auditlog.Event) (approval.Request, bool)
 
 func signingAuditAuthorization(value string) string {
 	switch value {
+	case "hardware_touch", "touch":
+		return tr(nil, "已触碰安全密钥")
 	case "verified":
 		return tr(nil, "本次系统验证")
 	case "lease":

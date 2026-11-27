@@ -36,11 +36,11 @@ func TestSettingsWindowLifecyclePreservesWorkspaceAndCancelsSecurity(t *testing.
 	a.closeSettingsWindow()
 	a.openSettingsWindow(settingsWorkspace)
 	old.finishPendingUpdates()
-	if len(windows) != 2 || a.settingsWin != windows[1] || !a.settingsOpen {
+	if len(windows) != 2 || a.settingsWin.handle != windows[1] || !a.settingsOpen {
 		t.Fatal("late settings close destroyed replacement")
 	}
 	a.lock()
-	if a.settingsWin != nil || a.settingsOpen {
+	if a.settingsWin.handle != nil || a.settingsOpen {
 		t.Fatal("locked settings retained unlocked content")
 	}
 }
@@ -62,9 +62,9 @@ func TestSettingsDeferredCreationAndPromptOwnership(t *testing.T) {
 	if made != 0 {
 		t.Fatal("late creation opened closed settings")
 	}
-	a.renderingSettingsWindow = true
+	a.settingsWin.rendering = true
 	a.ask("confirm", "target", "message", "", "", "accept", func(string) {})
-	a.renderingSettingsWindow = false
+	a.settingsWin.rendering = false
 	a.settingsOpen = true
 	main := ui.NewTester(func(c *ui.Context) { a.promptForHost(c, dialogHostMain) }, 700, 500)
 	settings := ui.NewTester(func(c *ui.Context) { a.promptForHost(c, dialogHostSettings) }, 700, 500)
@@ -77,7 +77,7 @@ func TestQueuedEditorCloseNeverClosesSSHAfterFocusChanges(t *testing.T) {
 	a := fileFollowDemo()
 	a.installEditor(localEndpoint, "/synthetic/document.conf", "unchanged", "")
 	w := &fakeToolsWindow{focused: true, onClosed: func() {}}
-	a.editorWin = w
+	a.editorWin.handle = w
 	origin := a.captureWindowMenuOrigin()
 	w.focused = false
 	sessions := append([]*session(nil), a.sessions...)

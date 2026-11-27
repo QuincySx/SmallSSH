@@ -57,14 +57,14 @@ func (a *app) setGrantPolicy(r approval.Request, change approval.GrantPolicyChan
 		return
 	}
 	ctx, cancel := context.WithTimeout(a.operationContext(), 5*time.Second)
-	cli, gen := a.client, a.generation
+	cli, gen := a.client, a.epoch.Load()
 	change.ID, change.Nonce = r.ID, r.Nonce
 	a.busy = true
 	go func() {
 		defer cancel()
 		err := cli.SetGrantPolicy(ctx, change, owner)
 		a.postUI(func() {
-			if a.generation != gen {
+			if a.epoch.Load() != gen {
 				return
 			}
 			a.busy = false
@@ -94,13 +94,13 @@ func (a *app) refreshAuthorizationRequests() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(a.operationContext(), 5*time.Second)
-	gen, cli := a.generation, a.client
+	gen, cli := a.epoch.Load(), a.client
 	a.busy = true
 	go func() {
 		defer cancel()
 		page, err := cli.CallWithOwner(ctx, protocol.Message{Action: "pending"}, owner)
 		a.postUI(func() {
-			if a.generation != gen || !a.online {
+			if a.epoch.Load() != gen || !a.online {
 				return
 			}
 			a.busy = false

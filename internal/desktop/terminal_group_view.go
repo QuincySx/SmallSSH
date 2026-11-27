@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
+	"sshclient/docs/design"
 	"sshclient/internal/desktop/components"
 	"sshclient/internal/vault"
 )
@@ -83,7 +84,7 @@ func (a *app) workspaceTabStrip(c *ui.Context, g *terminalGroup, entries []works
 	active := max(0, slices.Index(entries, selected))
 	ui.ScrollHorizontal(c).Grow(1).MinWidth(0).Height(height).Children(func() {
 		tabs := ui.TabsBase(c, &active, len(entries))
-		tabs.List.Gap(3).AlignItems(ui.Center).Children(func() {
+		tabs.List.Gap(workspaceTabStripGap).AlignItems(ui.Center).Children(func() {
 			for i, entry := range entries {
 				label := a.workspaceTabTitle(c, entry)
 				display := a.workspaceTabDisplayTitle(c, entry)
@@ -91,35 +92,33 @@ func (a *app) workspaceTabStrip(c *ui.Context, g *terminalGroup, entries []works
 				if owner == nil {
 					owner = a.workspaceTabGroup(entry)
 				}
-				row := ui.Row(c).Key(entry.key()).Gap(2).Padding(2).Radius(8).AlignItems(ui.Center).Border(1, c.Theme().Border.Alpha(0))
+				target := label
+				if g == nil {
+					target = tr(c, "顶部标签：") + label
+				}
+				c.Key(entry.key())
+				tab := tabs.Tab(i).Height(height).Padding(0, 0, 0, workspaceTabInset).Gap(workspaceTabGap).
+					Radius(design.Length("radius-control")).AlignItems(ui.Center).MinWidth(0).
+					MaxWidth(tabWidth + workspaceTabGap + workspaceTabCloseWidth).Label(target).Tooltip(display)
+				theme := c.Theme()
+				fill := ui.Transparent
 				if entry == selected {
 					if g == nil || a.activeTerminalGroup == g {
-						row.Background(c.Theme().Accent.Alpha(.06)).TextColor(c.Theme().Accent)
+						fill = ui.Hex(design.Color(theme.Dark, "color-workspace-selected"))
+						tab.TextColor(theme.Accent)
 					} else {
-						row.Background(c.Theme().SurfaceHover.Alpha(.6)).TextColor(c.Theme().TextMuted)
+						fill = theme.SurfaceHover.Alpha(.6)
+						tab.TextColor(theme.TextMuted)
 					}
 					if reveal {
-						row.ScrollIntoView()
+						tab.ScrollIntoView()
 					}
+				} else if tab.Hovered() {
+					fill = theme.SurfaceHover
 				}
-				row.Children(func() {
-					target := label
-					if g == nil {
-						target = tr(c, "顶部标签：") + label
-					}
-					tab := tabs.Tab(i).Height(28).Padding(4, 10).Radius(8).MinWidth(0).MaxWidth(tabWidth).Label(target).Tooltip(display)
-					if tab.Pressed() {
-						tab.Background(c.Theme().SurfacePressed)
-					} else if tab.Hovered() {
-						tab.Background(c.Theme().SurfaceHover)
-					}
-					tab.Children(func() { components.HeaderLabel(c, display).MaxWidth(max(0, tabWidth-20)) })
-					tab.Drag(a.workspaceTabPayload(entry))
-					a.workspaceGroupDrop(c, tab, owner, entry, false, groupBounds...)
-					tab.ContextMenu(func(m *ui.Menu) { a.workspaceTabMenu(m, entry) })
-					if tab.Clicked() {
-						a.activateWorkspaceTab(owner, entry)
-					}
+				pressed := tab.Pressed()
+				tab.Children(func() {
+					components.HeaderLabel(c, display).MinWidth(0).MaxWidth(max(0, tabWidth-workspaceTabInset))
 					closeLabel := tr(c, "关闭标签：") + label
 					if entry.tool != nil && entry.tool.kind == toolFiles {
 						closeLabel = tr(c, "关闭文件标签")
@@ -127,10 +126,27 @@ func (a *app) workspaceTabStrip(c *ui.Context, g *terminalGroup, entries []works
 					if g == nil {
 						closeLabel = tr(c, "关闭顶部标签：") + label
 					}
-					if components.IconButton(c, "×", closeLabel).Tooltip(tr(c, "关闭 ") + label).Clicked() {
+					closeButton := ui.ButtonBase(c).Role(ui.RoleButton).Size(workspaceTabCloseWidth, height).Padding(0).
+						Label(closeLabel).Tooltip(tr(c, "关闭 ") + label).TextColor(theme.Text)
+					closeButton.Children(func() {
+						size := design.Length("text-icon-compact")
+						ui.Icon(c, components.CloseIcon).Size(size, size)
+					})
+					pressed = closeButton.Pressed() || pressed
+					if closeButton.Clicked() {
 						a.closeWorkspaceTab(entry)
 					}
 				})
+				if pressed {
+					fill = theme.SurfacePressed
+				}
+				tab.Background(fill)
+				tab.Drag(a.workspaceTabPayload(entry))
+				a.workspaceGroupDrop(c, tab, owner, entry, false, groupBounds...)
+				tab.ContextMenu(func(m *ui.Menu) { a.workspaceTabMenu(m, entry) })
+				if tab.Clicked() {
+					a.activateWorkspaceTab(owner, entry)
+				}
 			}
 		})
 		if tabs.List.Changed() && active >= 0 && active < len(entries) {

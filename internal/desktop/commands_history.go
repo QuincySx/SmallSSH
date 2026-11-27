@@ -77,14 +77,14 @@ func (a *app) queueSnippetHistory(write func() error, done func(error)) bool {
 			}
 		}()
 	}
-	ctx, gen := a.operationContext(), a.generation
+	ctx, gen := a.operationContext(), a.epoch.Load()
 	job := func() {
 		if ctx.Err() != nil {
 			return
 		}
 		err := write()
 		a.postUI(func() {
-			if gen == a.generation {
+			if gen == a.epoch.Load() {
 				done(err)
 			}
 		})

@@ -33,10 +33,10 @@ func TestLiveTerminalTabsShareServerCollectionAndDesktopHistory(t *testing.T) {
 		}
 	})
 	p := fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.page, h.a.selected = 1, p.ID
 	h.a.toolsHidden = true
 	h.ui = ui.NewTester(h.a.view, 1100, 760)

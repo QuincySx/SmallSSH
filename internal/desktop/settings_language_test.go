@@ -49,7 +49,7 @@ func TestLanguageChoicePersistsWithoutNativePreferenceAccess(t *testing.T) {
 			if err := os.Chmod(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
-			a := &app{dir: dir, languageChoice: choice, sidebarWidth: 220, terminalShare: 65}
+			a := &app{dir: dir, appShell: appShell{languageChoice: choice}, appConnections: appConnections{sidebarWidth: 220}, appLayout: appLayout{terminalShare: 65}}
 			if err := a.saveLayout(); err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +77,7 @@ func TestLanguageChoicePersistsWithoutNativePreferenceAccess(t *testing.T) {
 }
 
 func TestLanguageSettingsRendersInContextLocaleWithoutWritingOnRender(t *testing.T) {
-	a := &app{dir: t.TempDir(), languageChoice: "en"}
+	a := &app{dir: t.TempDir(), appShell: appShell{languageChoice: "en"}}
 	if err := os.Chmod(a.dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestLanguageSettingsRendersInContextLocaleWithoutWritingOnRender(t *testing
 	if called != 1 || a.languageChoice != "" {
 		t.Fatal("user selection did not apply follow-system mode", called, a.languageChoice)
 	}
-	restored := &app{dir: a.dir, languageChoice: "en"}
+	restored := &app{dir: a.dir, appShell: appShell{languageChoice: "en"}}
 	restored.loadLayout()
 	if restored.languageChoice != "" {
 		t.Fatal("follow-system mode was not persisted")

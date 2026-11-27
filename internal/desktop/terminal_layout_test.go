@@ -182,7 +182,7 @@ func TestExistingTerminalTabMovesBetweenGroupsWithoutNewConnections(t *testing.T
 func TestNewTerminalSplitAuthenticatesThroughBrokerAndCreatesSeparatePTY(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.a.page, h.a.selected = 1, p.ID
@@ -414,7 +414,7 @@ func TestTerminalTabContextMenuTargetsClickedSessionAndKeepsLocalScope(t *testin
 func TestNewTerminalTabCompletionRespectsLaterTerminalEditorAndPageSelection(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.a.page, h.a.selected = 1, p.ID

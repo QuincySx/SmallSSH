@@ -49,7 +49,7 @@ func (a *app) cancelEditorRead() {
 func (a *app) readEditor(endpoint, name string, selectedRoute ...connectcfg.RouteSelection) {
 	a.cancelEditorRead()
 	a.editorSequence++
-	seq, gen := a.editorSequence, a.generation
+	seq, gen := a.editorSequence, a.epoch.Load()
 	a.installEditor(endpoint, name, "", "")
 	route := a.fileRoute(endpoint, selectedRoute...)
 	a.editRoute = route
@@ -57,7 +57,7 @@ func (a *app) readEditor(endpoint, name string, selectedRoute ...connectcfg.Rout
 	load := &fileReadState{endpoint: endpoint, name: name, route: route, loading: true, cancel: cancel, editor: a.edit}
 	a.editorRead = load
 	current := func() bool {
-		return a.editorRead == load && a.editorSequence == seq && a.generation == gen && a.edit == load.editor
+		return a.editorRead == load && a.editorSequence == seq && a.epoch.Load() == gen && a.edit == load.editor
 	}
 	finish := func(data []byte, err error) {
 		if !current() || !load.loading {

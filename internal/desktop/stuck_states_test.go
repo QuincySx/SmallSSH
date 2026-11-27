@@ -15,7 +15,7 @@ import (
 func TestSlowFolderCanBeCancelledOrLeft(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{ctx: ctx, dispatch: func(func()) {}, directorySlots: make(chan struct{}, 1)}
+	a := &app{ctx: ctx, dispatch: func(func()) {}, appFiles: appFiles{directorySlots: make(chan struct{}, 1)}}
 	a.directorySlots <- struct{}{} // Hold the listing so it stays in progress.
 	a.ensureFileLayout()
 	p := a.localFilePane
@@ -51,7 +51,7 @@ func TestSlowFolderCanBeCancelledOrLeft(t *testing.T) {
 
 func TestConnectingTabSaysCancelAndFailedTabSaysClose(t *testing.T) {
 	s := &session{host: "a", name: "连接 A", connectionState: "connecting", target: approval.Operation{Host: "a", Kind: "shell"}}
-	a := &app{ctx: context.Background(), online: true, page: 1, sessions: []*session{s}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appTerminals: appTerminals{sessions: []*session{s}}}
 	a.ensureTerminalGroups()
 	tt := ui.NewTester(func(c *ui.Context) { a.pendingTerminalView(c, s) }, 640, 400)
 	if !tt.HasText("取消连接") || tt.HasText("关闭此标签") {

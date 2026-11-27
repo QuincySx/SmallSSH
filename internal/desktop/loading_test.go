@@ -166,10 +166,10 @@ func TestServerAndRemoteFileExposeLoadingBeforeNetworkAndCloseCancels(t *testing
 	h := newConnectionFlowHarness(t)
 	stalled := testserver.NewWithSessionGate(t, func() bool { return false })
 	p := stalled.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected, h.a.page = p.ID, 1
 	h.a.toolsHidden = true
 	h.ui = ui.NewTester(h.a.view, 1000, 760)
@@ -210,7 +210,7 @@ func TestServerAndRemoteFileExposeLoadingBeforeNetworkAndCloseCancels(t *testing
 		t.Fatal("canceled read did not report completion")
 	}
 	(*windows)[0].finishPendingUpdates()
-	if h.a.editPath != "" || h.a.editorRead != nil || h.a.editorWin != nil {
+	if h.a.editPath != "" || h.a.editorRead != nil || h.a.editorWin.handle != nil {
 		t.Fatal("late cancellation revived the closed editor")
 	}
 }
@@ -218,10 +218,10 @@ func TestServerAndRemoteFileExposeLoadingBeforeNetworkAndCloseCancels(t *testing
 func TestRemoteFolderMenuDownloadsWithoutALocalPane(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.transfers = transfer.New(h.dir)
 	t.Cleanup(h.a.transfers.PauseAll)
 	source := t.TempDir()

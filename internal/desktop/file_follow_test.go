@@ -9,9 +9,22 @@ import (
 )
 
 func fileFollowDemo() *app {
-	a := &app{ctx: context.Background(), online: true, page: 1, selected: "a", groups: map[string]*bool{}, sidebarWidth: 190, terminalShare: 65,
-		connections: []vault.Summary{{ID: "a", Name: "连接 A", Host: "192.0.2.1"}, {ID: "b", Name: "连接 B", Host: "192.0.2.2"}, {ID: "c", Name: "连接 C", Host: "192.0.2.3"}},
-		sessions:    []*session{{host: "a", name: "终端 A"}, {host: "b", name: "终端 B"}},
+	a := &app{
+		ctx:    context.Background(),
+		online: true,
+		page:   1,
+		appConnections: appConnections{
+			selected:     "a",
+			groups:       map[string]*bool{},
+			sidebarWidth: 190,
+			connections:  []vault.Summary{{ID: "a", Name: "连接 A", Host: "192.0.2.1"}, {ID: "b", Name: "连接 B", Host: "192.0.2.2"}, {ID: "c", Name: "连接 C", Host: "192.0.2.3"}},
+		},
+		appLayout: appLayout{
+			terminalShare: 65,
+		},
+		appTerminals: appTerminals{
+			sessions: []*session{{host: "a", name: "终端 A"}, {host: "b", name: "终端 B"}},
+		},
 	}
 	a.ensurePanes()
 	for _, p := range []*filePane{a.localFilePane, a.primaryFilePane} {

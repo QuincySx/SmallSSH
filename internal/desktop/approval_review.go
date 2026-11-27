@@ -244,7 +244,7 @@ func requestReviewWithTerms(c *ui.Context, r approval.Request, lifetime, idle in
 				}
 				reviewRow(c, tr(c, "有效期"), lifetime)
 			}
-			requestOperationReview(c, r)
+			requestOperationReview(c, r, true)
 		})
 		ui.Collapsible(c, tr(c, "技术详情"), details, func() {
 			requestTechnicalReview(c, r)
@@ -290,7 +290,7 @@ func (a *app) reviewedApproval(id string) (approval.Request, bool) {
 }
 
 // Security-relevant operation data is shared by compact prompts and the review center.
-func requestOperationReview(c *ui.Context, r approval.Request) {
+func requestOperationReview(c *ui.Context, r approval.Request, showHashes bool) {
 	op := r.Operation
 	if operationReview(r) {
 		assessment := operationrisk.Assess(op.Kind, op.Command, op.Path, op.Destination)
@@ -316,7 +316,7 @@ func requestOperationReview(c *ui.Context, r approval.Request) {
 	}
 	reviewRow(c, tr(c, "路径"), op.Path)
 	reviewRow(c, tr(c, "目标路径"), op.Destination)
-	if operationReview(r) {
+	if showHashes && operationReview(r) {
 		reviewRow(c, tr(c, "内容摘要"), op.ContentHash)
 		reviewRow(c, tr(c, "原内容摘要"), op.OriginalHash)
 	}

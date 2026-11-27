@@ -199,7 +199,7 @@ func TestClickingTerminalTabImmediatelyRoutesTypingToThatSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer two.Close()
-	a := &app{online: true, page: 1, toolsHidden: true, sidebarWidth: 190, groups: map[string]*bool{}, sessions: []*session{{name: "First", host: "one", term: one}, {name: "Second", host: "two", term: two}}}
+	a := &app{online: true, page: 1, appConnections: appConnections{sidebarWidth: 190, groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}, appTerminals: appTerminals{sessions: []*session{{name: "First", host: "one", term: one}, {name: "Second", host: "two", term: two}}}}
 	tt := ui.NewTester(a.view, 1000, 760)
 	if err = tt.Click("Second"); err != nil {
 		t.Fatal(err)
@@ -223,7 +223,7 @@ func TestSidebarToggleKeepsLiveTerminalBufferAndTyping(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer term.Close()
-	a := &app{online: true, page: 1, toolsHidden: true, sidebarWidth: 190, groups: map[string]*bool{}, sessions: []*session{{name: "Shell", host: "one", term: term}}}
+	a := &app{online: true, page: 1, appConnections: appConnections{sidebarWidth: 190, groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}, appTerminals: appTerminals{sessions: []*session{{name: "Shell", host: "one", term: term}}}}
 	tt := ui.NewTester(a.view, 1000, 760)
 	term.Feed([]byte("preserved terminal output\r\n$ "))
 	tt.Frame()
@@ -288,7 +288,7 @@ func TestWorkspaceNavigationAndMenusLeaveOrdinaryTerminalKeysAlone(t *testing.T)
 		t.Fatal(err)
 	}
 	defer term.Close()
-	a := &app{online: true, page: 1, toolsHidden: true, sidebarWidth: 190, groups: map[string]*bool{}, sessions: []*session{{name: "Shell", host: "one", term: term}}}
+	a := &app{online: true, page: 1, appConnections: appConnections{sidebarWidth: 190, groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}, appTerminals: appTerminals{sessions: []*session{{name: "Shell", host: "one", term: term}}}}
 	tt := ui.NewTester(a.view, 560, 760)
 	if err := tt.Click("设置"); err != nil {
 		t.Fatal(err)

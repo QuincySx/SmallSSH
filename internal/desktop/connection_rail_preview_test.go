@@ -30,7 +30,7 @@ func TestConnectionRailSnapshotsWithoutWindows(t *testing.T) {
 	}
 	for _, variant := range []string{"light", "dark", "scrolled", "loading-light", "loading-dark"} {
 		t.Run(variant, func(t *testing.T) {
-			a := &app{ctx: context.Background(), online: true, page: 1, selected: "prod-web"}
+			a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "prod-web"}}
 			a.connections = []vault.Summary{
 				{ID: "prod-web", Name: "生产 Web", Group: "生产环境", User: "ops", Host: "192.0.2.10"},
 				{ID: "prod-db", Name: "生产数据库", Group: "生产环境", User: "ops", Host: "192.0.2.11"},

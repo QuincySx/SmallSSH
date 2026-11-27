@@ -13,7 +13,7 @@ import (
 )
 
 func TestNativeViewsRenderAndAuthorizationNeverAutoApproves(t *testing.T) {
-	a := &app{ctx: context.Background(), create: true, port: "22", edit: &editor.State{Buffer: editor.NewBuffer("")}, form: vault.Profile{Auth: "password"}}
+	a := &app{ctx: context.Background(), create: true, appConnections: appConnections{port: "22", form: vault.Profile{Auth: "password"}}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}}
 	tt := ui.NewTester(a.view, 1180, 800)
 	if !tt.HasText("创建本机保险库") {
 		t.Fatal(tt.Texts())
@@ -34,7 +34,7 @@ func TestNativeViewsRenderAndAuthorizationNeverAutoApproves(t *testing.T) {
 }
 
 func TestWorkspaceGroupsMonitorAndQueueRender(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, selected: "fixture", groups: map[string]*bool{}, sidebarWidth: 250, terminalShare: 72, port: "22", fileSelected: -1, edit: &editor.State{Buffer: editor.NewBuffer("")}, connections: []vault.Summary{{ID: "fixture", Name: "Test server", Host: "127.0.0.1", Group: "Production"}}, sessions: []*session{{host: "fixture", stats: &monitor.Stats{Time: time.Now(), CPU: 42, MemoryTotal: 1024, MemoryUsed: 512, Processes: []monitor.Process{{PID: 1, Name: "sshd", CPU: 3, Memory: 1}}, Disks: []monitor.Disk{{Mount: "/", Total: 1000, Used: 500}}}}}, jobs: []transfer.Job{{ID: "test", Host: "fixture", Direction: "download", Local: "/tmp/local", Remote: "/srv/file", Size: 100, Bytes: 50, State: "paused"}}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "fixture", groups: map[string]*bool{}, sidebarWidth: 250, port: "22", connections: []vault.Summary{{ID: "fixture", Name: "Test server", Host: "127.0.0.1", Group: "Production"}}}, appLayout: appLayout{terminalShare: 72}, appFiles: appFiles{fileSelected: -1}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}, appTransfers: appTransfers{jobs: []transfer.Job{{ID: "test", Host: "fixture", Direction: "download", Local: "/tmp/local", Remote: "/srv/file", Size: 100, Bytes: 50, State: "paused"}}}, appTerminals: appTerminals{sessions: []*session{{host: "fixture", stats: &monitor.Stats{Time: time.Now(), CPU: 42, MemoryTotal: 1024, MemoryUsed: 512, Processes: []monitor.Process{{PID: 1, Name: "sshd", CPU: 3, Memory: 1}}, Disks: []monitor.Disk{{Mount: "/", Total: 1000, Used: 500}}}}}}}
 	tt := ui.NewTester(a.view, 1180, 800)
 	for _, s := range []string{"Production", "Test server", "目录路径", "文件窗口菜单", "工具面板布局"} {
 		if !tt.HasText(s) {

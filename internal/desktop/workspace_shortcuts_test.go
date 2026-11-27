@@ -125,7 +125,7 @@ func TestWorkspaceTabWidthSharesNarrowStrips(t *testing.T) {
 }
 
 func TestNarrowTopStripShowsMoreThanOneLongTab(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, toolsHidden: true, sidebarHidden: true}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{sidebarHidden: true}, appLayout: appLayout{toolsHidden: true}}
 	for i := 0; i < 4; i++ {
 		a.sessions = append(a.sessions, &session{name: fmt.Sprintf("production-database-%d-primary", i), host: fmt.Sprint(i)})
 	}
@@ -152,7 +152,7 @@ func TestNarrowTopStripShowsMoreThanOneLongTab(t *testing.T) {
 }
 
 func TestEmptyCommandsOfferTheirNextStep(t *testing.T) {
-	a := &app{snippetSelected: -1}
+	a := &app{appSnippets: appSnippets{snippetSelected: -1}}
 	tt := ui.NewTester(a.commandsView, 760, 360)
 	if !tt.HasText("暂无常用命令") {
 		t.Fatal("empty state missing", tt.Texts())
@@ -160,7 +160,7 @@ func TestEmptyCommandsOfferTheirNextStep(t *testing.T) {
 	if err := tt.Click("新建命令"); err != nil || !a.snippetOpen {
 		t.Fatal("empty state did not start a new command", err)
 	}
-	b := &app{snippets: commandFixture(), snippetSelected: -1, snippetSearch: "no-such-command"}
+	b := &app{appSnippets: appSnippets{snippets: commandFixture(), snippetSelected: -1, snippetSearch: "no-such-command"}}
 	tt = ui.NewTester(b.commandsView, 760, 360)
 	if !tt.HasText("没有符合条件的命令") {
 		t.Fatal("filtered empty state missing", tt.Texts())

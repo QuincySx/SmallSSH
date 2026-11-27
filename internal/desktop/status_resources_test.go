@@ -12,7 +12,7 @@ import (
 )
 
 func statusDemo() *app {
-	a := &app{ctx: context.Background(), online: true, page: 1, groups: map[string]*bool{}, selected: "demo", sidebarWidth: 190, terminalShare: 65, dock: toolDiagnostics, statusRange: "5 分钟"}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{groups: map[string]*bool{}, selected: "demo", sidebarWidth: 190}, appDiagnostics: appDiagnostics{statusRange: "5 分钟"}, appLayout: appLayout{terminalShare: 65, dock: toolDiagnostics}}
 	a.connections = []vault.Summary{{ID: "demo", Name: "演示服务器", Host: "192.0.2.10", User: "root", Port: 22, Group: "个人服务"}}
 	sess := &session{host: "demo", name: "演示服务器", monitorStatus: "自动更新 · 每 2 秒"}
 	now := time.Now().Truncate(time.Second)
@@ -188,7 +188,7 @@ func TestStatusHistoryIsBoundedAndSessionIsolated(t *testing.T) {
 	}
 	old := len(sess.history.points)
 	a.dispatch = func(fn func()) { fn() }
-	a.generation = 3
+	a.epoch.Store(3)
 	a.updateServerStatus(sess, 2, &monitor.Stats{Time: now.Add(time.Hour)}, "late")
 	if len(sess.history.points) != old || sess.monitorStatus == "late" {
 		t.Fatal("stale generation polluted history")

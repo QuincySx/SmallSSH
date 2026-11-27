@@ -7,11 +7,13 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/ui"
+	"sshclient/docs/design"
 )
+
+var RailWidth = design.Length("size-workspace-rail")
 
 // Navigation geometry is shared by full sidebars and their compact rails.
 const (
-	RailWidth              float32 = 48
 	NavigationItemHeight   float32 = 40
 	NavigationItemGap      float32 = 4
 	NavigationIconSlotSize float32 = 36

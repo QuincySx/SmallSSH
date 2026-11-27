@@ -52,7 +52,7 @@ func TestRuntimeSettingsSnapshotsWithoutWindows(t *testing.T) {
 		for _, size := range []struct{ width, height int }{{1280, 900}, {560, 760}} {
 			name := fmt.Sprintf("runtime-%s-%dx%d", variant.name, size.width, size.height)
 			t.Run(name, func(t *testing.T) {
-				a := &app{page: 4, settingsSection: variant.section, behavior: variant.behavior}
+				a := &app{page: 4, appShell: appShell{settingsSection: variant.section, behavior: variant.behavior}}
 				var events []string
 				fakePresence(a, &events)
 				tt := settingsTester(a, size.width, size.height)
@@ -73,7 +73,7 @@ func TestRuntimeSettingsSnapshotsWithoutWindows(t *testing.T) {
 		{"light", "zh-Hans", false}, {"dark", "zh-Hans", true}, {"english", "en", false},
 	} {
 		t.Run("presence-minimum-"+style.name, func(t *testing.T) {
-			a := &app{page: 4, settingsSection: settingsPresence, behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}
+			a := &app{page: 4, appShell: appShell{settingsSection: settingsPresence, behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}}
 			var events []string
 			fakePresence(a, &events)
 			tt := settingsTester(a, 720, 640)
@@ -94,6 +94,9 @@ func TestRuntimeSettingsSnapshotsWithoutWindows(t *testing.T) {
 	a.behavior.SessionIdleEnabled = &no
 	state := &approvalPromptState{}
 	tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {}) }, 420, 620)
+	if err := tt.Click("更改"); err != nil {
+		t.Fatal(err)
+	}
 	for _, label := range []string{"会话闲置自动断开开关", "闲置不断开"} {
 		bounds, ok := tt.Find(label)
 		if !ok || bounds.X < 0 || bounds.X+bounds.W > 420 {

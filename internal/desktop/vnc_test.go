@@ -24,7 +24,7 @@ import (
 )
 
 func TestVNCDialogPrefillsHostSeparatesPortAndOffersDirectOrSSH(t *testing.T) {
-	a := &app{online: true, connections: []vault.Summary{{ID: "a", Host: "192.0.2.10"}, {ID: "b", Host: "2001:db8::10"}}}
+	a := &app{online: true, appConnections: appConnections{connections: []vault.Summary{{ID: "a", Host: "192.0.2.10"}, {ID: "b", Host: "2001:db8::10"}}}}
 	a.openVNC("a")
 	if a.vnc.address != "192.0.2.10" || a.vnc.port != "5900" || a.vnc.mode != "direct" {
 		t.Fatal("VNC defaults did not use the selected server", a.vnc)
@@ -234,7 +234,7 @@ func vncUIFixture(t *testing.T) (*app, chan func(), *[]*fakeToolsWindow) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	updates := make(chan func(), 32)
-	a := &app{ctx: ctx, dir: dir, online: true, server: testDesktopSession(server), client: client.Client{Dir: dir, Owner: server.Vault}, connections: []vault.Summary{{ID: p.ID, Name: "VNC 测试服务器", Host: p.Host, Port: p.Port}}, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{ctx: ctx, dir: dir, online: true, server: testDesktopSession(server), client: client.Client{Dir: dir, Owner: server.OwnerVault()}, dispatch: func(fn func()) { updates <- fn }, appConnections: appConnections{connections: []vault.Summary{{ID: p.ID, Name: "VNC 测试服务器", Host: p.Host, Port: p.Port}}}}
 	var windows []*fakeToolsWindow
 	a.newVNCWindow = func(options mygo.WindowOptions, closed func()) toolsWindow {
 		w := &fakeToolsWindow{options: options, onClosed: closed, title: options.Title}
@@ -348,7 +348,8 @@ func TestVNCCancelPendingOpenRejectsLateViewer(t *testing.T) {
 
 func TestVNCDisconnectedViewerReleasesSlotAndRetainsReconnectTarget(t *testing.T) {
 	updates := make(chan func(), 2)
-	a := &app{online: true, generation: 3, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{online: true, dispatch: func(fn func()) { updates <- fn }}
+	a.epoch.Store(3)
 	a.vnc.host, a.vnc.address, a.vnc.port, a.vnc.mode = "server", "127.0.0.1", "5901", "ssh"
 	var ended *vncRun
 	for range 8 {
@@ -362,7 +363,7 @@ func TestVNCDisconnectedViewerReleasesSlotAndRetainsReconnectTarget(t *testing.T
 	}
 	window := &fakeToolsWindow{onClosed: func() { a.stopVNC(ended) }}
 	ended.window = window
-	a.finishVNC(ended, a.generation, context.Background(), errors.New("synthetic tunnel disconnect"))
+	a.finishVNC(ended, a.epoch.Load(), context.Background(), errors.New("synthetic tunnel disconnect"))
 	select {
 	case fn := <-updates:
 		fn()
@@ -381,7 +382,7 @@ func TestVNCDisconnectedViewerReleasesSlotAndRetainsReconnectTarget(t *testing.T
 		t.Fatal("existing reconnect entry lost the selected target")
 	}
 	// The queued native close callback and a repeated transport completion are harmless.
-	a.finishVNC(ended, a.generation, context.Background(), errors.New("late completion"))
+	a.finishVNC(ended, a.epoch.Load(), context.Background(), errors.New("late completion"))
 	(<-updates)()
 	if len(a.vnc.runs) != 7 || window.closed != 1 {
 		t.Fatal("repeated completion closed another viewer")
@@ -390,7 +391,8 @@ func TestVNCDisconnectedViewerReleasesSlotAndRetainsReconnectTarget(t *testing.T
 
 func TestVNCOldGenerationCannotCloseCurrentViewer(t *testing.T) {
 	updates := make(chan func(), 1)
-	a := &app{online: true, generation: 4, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{online: true, dispatch: func(fn func()) { updates <- fn }}
+	a.epoch.Store(4)
 	_, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	run := &vncRun{cancel: cancel}
@@ -408,7 +410,8 @@ func TestVNCNativeControlsRejectStaleQueuedActions(t *testing.T) {
 	for _, kind := range []string{"live", "locked", "generation", "closed", "cancelled"} {
 		t.Run(kind, func(t *testing.T) {
 			updates := make(chan func(), 1)
-			a := &app{online: true, generation: 7, dispatch: func(fn func()) { updates <- fn }}
+			a := &app{online: true, dispatch: func(fn func()) { updates <- fn }}
+			a.epoch.Store(7)
 			run := &vncRun{}
 			a.vnc.runs = []*vncRun{run}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -433,7 +436,7 @@ func TestVNCNativeControlsRejectStaleQueuedActions(t *testing.T) {
 			case "locked":
 				a.online = false
 			case "generation":
-				a.generation++
+				a.epoch.Add(1)
 			case "closed":
 				a.vnc.runs = nil
 			case "cancelled":

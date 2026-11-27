@@ -15,7 +15,7 @@ import (
 func TestRemoteSaveAsProtectsNativeCloseAndPreservesLaterEdits(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	profile := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	var requestClose func()

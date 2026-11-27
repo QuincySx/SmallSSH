@@ -120,7 +120,7 @@ func (a *app) editSavedRoute(summary *vault.RouteSummary, selectAfter bool) {
 	}
 	a.cancelFileProperties()
 	a.cancelDockerDialog()
-	a.prompt = promptState{open: true, host: a.currentDialogHost(), route: s, generation: a.generation}
+	a.prompt = promptState{open: true, host: a.currentDialogHost(), route: s, generation: a.epoch.Load()}
 	a.invalidateWindows()
 }
 
@@ -208,7 +208,7 @@ func (a *app) savedRouteDialog(c *ui.Context) {
 }
 
 func (a *app) saveRouteEditor(s *savedRouteEditor) {
-	if !a.online || a.prompt.generation != a.generation || s.saving {
+	if !a.online || a.prompt.generation != a.epoch.Load() || s.saving {
 		return
 	}
 	value := s.value

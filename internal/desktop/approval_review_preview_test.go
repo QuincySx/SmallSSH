@@ -24,7 +24,7 @@ func TestApprovalPromptSnapshotsWithoutWindows(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, variant := range []string{"read", "protected-read", "scoped", "scoped-details", "full", "full-protected", "details", "peer", "long-session", "no-idle-renewal", "full-dark", "full-narrow", "full-english", "command", "renewal", "renewal-narrow", "password", "password-dark", "password-waiting", "password-only", "busy", "error", "guarded", "guarded-dark", "guarded-scoped", "guarded-medium-auto", "operation-review", "operation-review-dark", "operation-review-english", "operation-review-write", "maintenance"} {
+	for _, variant := range []string{"read", "protected-read", "scoped", "scoped-details", "full", "full-protected", "details", "peer", "long-session", "no-idle-renewal", "full-dark", "full-narrow", "full-english", "command", "renewal", "renewal-narrow", "password", "password-dark", "password-waiting", "password-only", "busy", "error", "guarded", "guarded-edit-duration", "guarded-dark", "guarded-scoped", "guarded-medium-auto", "operation-review", "operation-review-dark", "operation-review-english", "operation-review-write", "maintenance"} {
 		t.Run(variant, func(t *testing.T) {
 			if variant == "full-english" || variant == "operation-review-english" {
 				t.Setenv("MYGO_LOCALE", "en")
@@ -53,7 +53,7 @@ func TestApprovalPromptSnapshotsWithoutWindows(t *testing.T) {
 				r.Operation.Kind = "exec"
 				r.Operation.Command = "docker compose -p website restart --timeout 10 web"
 			}
-			if variant == "guarded" || variant == "guarded-dark" || variant == "guarded-scoped" || variant == "guarded-medium-auto" {
+			if variant == "guarded-edit-duration" || variant == "guarded" || variant == "guarded-dark" || variant == "guarded-scoped" || variant == "guarded-medium-auto" {
 				r.Operation.Grant.Permission = "guarded"
 				if variant == "guarded-scoped" {
 					r.Operation.Grant.ReadRoot, r.Operation.Grant.WriteRoot = "/srv/project", "/srv/project"
@@ -83,6 +83,7 @@ func TestApprovalPromptSnapshotsWithoutWindows(t *testing.T) {
 				state.skipMediumReview = true
 			}
 			if variant == "long-session" {
+				a.initializeApprovalGrant(r, state)
 				state.lifetime = 24 * 3600
 			}
 			if variant == "no-idle-renewal" {
@@ -108,9 +109,9 @@ func TestApprovalPromptSnapshotsWithoutWindows(t *testing.T) {
 			tt.SetDark(variant == "full-dark" || variant == "renewal-narrow" || variant == "guarded-dark" || variant == "operation-review-dark" || variant == "password-dark")
 			if variant == "full-english" || variant == "operation-review-english" {
 				tt.SetLocale("en")
-				labels := []string{"Server actions", "Deny", "15 minutes", "Use Password", "Touch ID"}
+				labels := []string{"Give 我的 AI 助手 full control of this server?", "Deny", "Change", "Use Password", "Touch ID"}
 				if variant == "operation-review-english" {
-					labels = []string{"Server actions", "Deny", "Review operation · Review this command", "systemctl restart nginx", "Use Password", "Touch ID"}
+					labels = []string{"Allow 我的 AI 助手 to run this command?", "Deny", "Review operation · Review this command", "systemctl restart nginx", "Use Password", "Touch ID"}
 				}
 				for _, label := range labels {
 					r, ok := tt.Find(label)
@@ -124,8 +125,13 @@ func TestApprovalPromptSnapshotsWithoutWindows(t *testing.T) {
 					t.Fatal("English approval shrank the Touch ID slot", fingerprint)
 				}
 				deny, _ := tt.Find("Deny")
-				if password.Y+password.H <= deny.Y || deny.Y+deny.H <= password.Y {
+				if deny.X+deny.W > password.X || password.X+password.W > fingerprint.X || password.Y+password.H <= deny.Y || deny.Y+deny.H <= password.Y {
 					t.Fatal("English authentication and decisions wrapped onto separate rows", password, deny)
+				}
+			}
+			if variant == "guarded-edit-duration" {
+				if err := tt.Click("更改"); err != nil {
+					t.Fatal(err)
 				}
 			}
 			if variant == "peer" {

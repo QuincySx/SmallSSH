@@ -21,7 +21,7 @@ import (
 func TestOwnerFileActionsDoNotApproveExternalRequests(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	request, _, err := h.a.client.Request(h.ctx, approval.Operation{Host: p.ID, Kind: "exec", Command: "external", Client: "desktop spoof"}, time.Minute)
@@ -194,7 +194,7 @@ func TestRequestReviewShowsRelevantScopeAndEscapesInvisibleText(t *testing.T) {
 }
 
 func TestAuxiliaryScreensAndFileFooterFitSmallWindow(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 4, settingsSection: settingsSecurity, sidebarWidth: 190, groups: map[string]*bool{}}
+	a := &app{ctx: context.Background(), online: true, page: 4, appShell: appShell{settingsSection: settingsSecurity}, appConnections: appConnections{sidebarWidth: 190, groups: map[string]*bool{}}}
 	a.authStatus = systemauth.Status{Available: true, Enabled: true, Name: "Touch ID"}
 	a.settingsOpen = true
 	tt := ui.NewTester(a.settingsWindowView, 1000, 760)
@@ -230,7 +230,7 @@ func TestEditorSaveShortcutWritesOnlyFocusedDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	updates := make(chan func(), 8)
-	a := &app{ctx: context.Background(), online: true, page: 1, toolsHidden: true, sidebarWidth: 190, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{ctx: context.Background(), online: true, page: 1, dispatch: func(fn func()) { updates <- fn }, appConnections: appConnections{sidebarWidth: 190}, appLayout: appLayout{toolsHidden: true}}
 	windows := fakeEditorFactory(a)
 	a.installEditor(localEndpoint, name, original, textHash([]byte(original)))
 	select {
@@ -263,16 +263,16 @@ func TestEditorSaveShortcutWritesOnlyFocusedDocument(t *testing.T) {
 func TestDeletingBackgroundConnectionPreservesActiveSessionAndNewDraft(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	other := p
 	other.ID = "other"
 	other.Name = "other"
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: other}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: other}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.page = 1
 	h.a.selected = other.ID
 	keep := &session{host: other.ID, name: other.Name}

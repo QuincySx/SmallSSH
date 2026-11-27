@@ -36,7 +36,7 @@ func TestLockedRequestRestoresExistingUnlockViewOnce(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{dir: dir, ctx: ctx, dispatch: func(fn func()) { fn() }, startup: newStartup(false), unlockService: client.ServiceClient{Dir: dir, Executable: executable}}
+	a := &app{dir: dir, ctx: ctx, dispatch: func(fn func()) { fn() }, appShell: appShell{startup: newStartup(false)}, appUnlock: appUnlock{unlockService: client.ServiceClient{Dir: dir, Executable: executable}}}
 	var events []string
 	fakePresence(a, &events)
 	a.presence.backgrounded = true

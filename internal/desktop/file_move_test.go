@@ -31,7 +31,7 @@ func dragFile(t *testing.T, tt *ui.Tester, source, target string) {
 func TestFileDragMovesSelectionIntoFolderAndBackThroughTree(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	profile := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	for _, local := range []bool{true, false} {

@@ -24,10 +24,10 @@ func TestEmptyPasswordConnectionDraftAndEditorUI(t *testing.T) {
 	p.ID = "existing-empty-password"
 	p.Name = "Existing connection"
 	p.Password = "synthetic saved server password"
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.editConnection()
 	h.ui.Frame()

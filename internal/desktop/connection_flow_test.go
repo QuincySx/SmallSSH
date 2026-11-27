@@ -48,7 +48,7 @@ func TestConnectionUIValidatesTrustSavesEncryptedAndEditsWithoutSecretReadback(t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	updates := make(chan func(), 64)
-	a := &app{ctx: ctx, dir: dir, client: client.Client{Dir: dir, Owner: server.Vault}, online: true, server: testDesktopSession(server), dispatch: func(fn func()) { updates <- fn }}
+	a := &app{ctx: ctx, dir: dir, client: client.Client{Dir: dir, Owner: server.OwnerVault()}, online: true, server: testDesktopSession(server), dispatch: func(fn func()) { updates <- fn }}
 	a.newConnection()
 	tt := ui.NewTester(a.connectionView, 820, 1400)
 	if tt.HasText("连接 ID") || tt.HasText("已核对的主机指纹") {

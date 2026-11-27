@@ -12,7 +12,7 @@ func TestRetryWithoutAnUnlockedVaultKeepsTheCardRetryable(t *testing.T) {
 	for _, kind := range []string{"shell", "docker-terminal"} {
 		s := &session{host: "a", name: "连接 A", closed: true, connectionState: "error", connectionError: "earlier failure", connectionMismatch: true,
 			target: approval.Operation{Host: "a", Kind: kind}}
-		a := &app{ctx: context.Background(), online: true, page: 1, sessions: []*session{s}}
+		a := &app{ctx: context.Background(), online: true, page: 1, appTerminals: appTerminals{sessions: []*session{s}}}
 		a.ensureTerminalGroups()
 		a.retryPendingTerminal(s)
 		tt := ui.NewTester(func(c *ui.Context) { a.pendingTerminalView(c, s) }, 640, 400)

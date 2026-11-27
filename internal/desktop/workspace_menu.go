@@ -19,8 +19,7 @@ func (a *app) workspaceNavigationPage() int {
 // The title bar owns the real terminal tabs, leaving the workbench with one navigation row.
 func (a *app) workspaceHeader(c *ui.Context) {
 	a.ensureTerminalGroups()
-	bar, height := windowChromeMetrics(c)
-	height = max(height, 48)
+	bar, height := workspaceHeaderMetrics(c)
 	sidebarWidth := components.SidebarWidth(c, a.sidebarWidth, a.sidebarHidden)
 	// Keep the first tab inside the content edge. The single-group strip
 	// already adds its own header inset; canvas strips start at their edge.

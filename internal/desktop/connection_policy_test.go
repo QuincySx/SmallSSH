@@ -58,7 +58,7 @@ func TestConnectionPolicyPreservedAcrossCredentialFormsAndMetadataEdits(t *testi
 		t.Run(auth, func(t *testing.T) {
 			policy := accesspolicy.Policy{Disabled: true, Unrestricted: true, ProtectedPaths: []string{"/srv/private"}}
 			d := vault.Summary{ID: "example", Name: "Example", Host: "192.0.2.1", Port: 22, User: "deploy", Auth: auth, Fingerprint: "SHA256:FIXTURE", Policy: policy}
-			a := &app{online: true, selected: d.ID, connections: []vault.Summary{d}}
+			a := &app{online: true, appConnections: appConnections{selected: d.ID, connections: []vault.Summary{d}}}
 			a.editConnection()
 			if a.connectionHasChanges() || !reflect.DeepEqual(a.form.Policy, policy) {
 				t.Fatal("loading a saved connection changed its policy")
@@ -183,8 +183,19 @@ func TestInlineProtectedPathErrorsCannotHideBehindDisabledAccess(t *testing.T) {
 }
 
 func TestConnectionPolicyShortcutScrollsToServerAccessSettings(t *testing.T) {
-	a := &app{online: true, page: 1, selected: "example", sidebarWidth: 190, toolsHidden: true, groups: map[string]*bool{},
-		connections: []vault.Summary{{ID: "example", Name: "Example", Host: "192.0.2.1", Port: 22, User: "deploy", Auth: "password"}}}
+	a := &app{
+		online: true,
+		page:   1,
+		appConnections: appConnections{
+			selected:     "example",
+			sidebarWidth: 190,
+			groups:       map[string]*bool{},
+			connections:  []vault.Summary{{ID: "example", Name: "Example", Host: "192.0.2.1", Port: 22, User: "deploy", Auth: "password"}},
+		},
+		appLayout: appLayout{
+			toolsHidden: true,
+		},
+	}
 	tt := ui.NewTester(a.view, 1000, 760)
 	if err := tt.RightClick("Example"); err != nil {
 		t.Fatal(err)

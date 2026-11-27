@@ -7,7 +7,7 @@ import (
 )
 
 func (a *app) workspaceTabPayload(tab workspaceTab) terminalTabDrag {
-	return terminalTabDrag{owner: a, generation: a.generation, session: tab.session, document: tab.document, tool: tab.tool}
+	return terminalTabDrag{owner: a, generation: a.epoch.Load(), session: tab.session, document: tab.document, tool: tab.tool}
 }
 
 func (a *app) workspaceGroupDrop(c *ui.Context, panel ui.Element, g *terminalGroup, before workspaceTab, edges bool, groupBounds ...ui.Rect) {

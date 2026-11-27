@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"sshclient/internal/desktop/components"
 	"sshclient/internal/sshkey"
@@ -244,6 +245,9 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 						a.keyFile = ""
 						e.keyInfo = nil
 						e.replace = true
+						if a.form.Auth == "managed" && runtime.GOOS != "darwin" {
+							a.readManagedConnectionKeys(nil)
+						}
 					}
 				})
 				// Authentication-specific labels vary substantially by method and
@@ -538,7 +542,7 @@ func loadPrivateKey(file, raw, phrase string) (string, *sshdata.KeyInfo, error) 
 	}
 	return raw, &info, nil
 }
-func (a *app) editorOperation(phase string) (context.Context, uint64, int) {
+func (a *app) editorOperation(phase string) (context.Context, uint64, uint64) {
 	if a.connection.cancel != nil {
 		a.connection.cancel()
 	}
@@ -547,10 +551,10 @@ func (a *app) editorOperation(phase string) (context.Context, uint64, int) {
 	ctx, cancel := context.WithCancel(a.operationContext())
 	a.connection.cancel = cancel
 	a.connection.phase = phase
-	return ctx, seq, a.generation
+	return ctx, seq, a.epoch.Load()
 }
-func (a *app) editorCurrent(seq uint64, gen int) bool {
-	return a.generation == gen && a.connection.sequence == seq && a.page == 0 && a.online
+func (a *app) editorCurrent(seq uint64, gen uint64) bool {
+	return a.epoch.Load() == gen && a.connection.sequence == seq && a.page == 0 && a.online
 }
 
 // Native dialogs must not wait inside a render callback: nested native events
@@ -757,7 +761,7 @@ func (a *app) connectionDraft() (vault.ProfileChange, bool) {
 }
 
 func connectionSummary(p vault.Profile) vault.Summary {
-	return vault.Summary{ID: p.ID, Name: p.Name, Group: p.Group, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy, Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()}
+	return vault.Summary{ID: p.ID, Name: p.Name, Group: p.Group, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, HostKeyAlgorithm: p.HostKeyAlgorithm, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy, Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()}
 }
 
 func (a *app) rememberConnection(summary vault.Summary) {
@@ -925,7 +929,7 @@ func (a *app) retryPendingNote() {
 	}()
 }
 
-func (a *app) completeSavedConnection(ctx context.Context, seq uint64, gen int, summary vault.Summary) {
+func (a *app) completeSavedConnection(ctx context.Context, seq uint64, gen uint64, summary vault.Summary) {
 	a.postUI(func() {
 		if !a.editorCurrent(seq, gen) || ctx.Err() != nil {
 			return
@@ -942,7 +946,7 @@ func (a *app) completeSavedConnection(ctx context.Context, seq uint64, gen int, 
 // isHostKeyMismatch reports the one failure the owner can resolve by storing
 // the server's new key. Everything else stays an ordinary error.
 func isHostKeyMismatch(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "主机指纹与已确认记录不一致")
+	return errors.Is(err, sshdata.ErrHostKeyMismatch)
 }
 
 // offerHostKeyUpdate reads the new identity and asks the owner whether to
@@ -957,7 +961,7 @@ func (a *app) offerHostKeyUpdate(host string, route connectcfg.RouteSelection, r
 		}
 	}
 	if summary.ID == "" {
-		a.status = connectionError(errors.New("服务器主机指纹与已确认记录不一致"))
+		a.status = connectionError(sshdata.ErrHostKeyMismatch)
 		return
 	}
 	owner, err := a.unlockedOwner()
@@ -966,32 +970,33 @@ func (a *app) offerHostKeyUpdate(host string, route connectcfg.RouteSelection, r
 		return
 	}
 	ctx, cancel := context.WithCancel(a.operationContext())
-	cli, old, gen := a.client, summary.Fingerprint, a.generation
+	cli, old, gen := a.client, summary.Fingerprint, a.epoch.Load()
 	go func() {
 		result, err := cli.CallWithOwner(ctx, hostIdentityQuery(summary, route), owner)
 		a.postUI(func() {
 			cancel()
-			if !a.online || gen != a.generation {
+			if !a.online || gen != a.epoch.Load() {
 				return
 			}
 			if err != nil || result.HostIdentity == nil {
-				a.status = connectionError(errors.New("服务器主机指纹与已确认记录不一致"))
+				a.status = connectionError(sshdata.ErrHostKeyMismatch)
 				return
 			}
-			next := result.HostIdentity.Fingerprint
+			next, algorithm := result.HostIdentity.Fingerprint, result.HostIdentity.Algorithm
 			message := tr(nil, "服务器返回的指纹与已保存的不同，已阻止登录。\n\n旧：") + old +
 				tr(nil, "\n新：") + next + tr(nil, "\n\n保存新指纹会替换这条服务器的旧记录；只有确认服务器确实换过密钥时才保存。")
 			a.ask(tr(nil, "服务器指纹已变化"), a.hostName(host), message, "", "", tr(nil, "保存新指纹并连接"), func(string) {
-				if !a.online || gen != a.generation {
+				if !a.online || gen != a.epoch.Load() {
 					return
 				}
-				trust := vault.HostTrustChange{ID: summary.ID, Host: summary.Host, Port: summary.Port, Previous: old, Fingerprint: next}
+				trust := vault.HostTrustChange{ID: summary.ID, Host: summary.Host, Port: summary.Port, Previous: old, Fingerprint: next, Algorithm: algorithm}
+				opCtx := a.operationContext()
 				go func() {
-					saveCtx, saveCancel := context.WithTimeout(a.operationContext(), 30*time.Second)
+					saveCtx, saveCancel := context.WithTimeout(opCtx, 30*time.Second)
 					defer saveCancel()
 					err := cli.SaveHostTrust(saveCtx, trust, owner)
 					a.postUI(func() {
-						if !a.online || gen != a.generation {
+						if !a.online || gen != a.epoch.Load() {
 							return
 						}
 						if err != nil {
@@ -1001,6 +1006,7 @@ func (a *app) offerHostKeyUpdate(host string, route connectcfg.RouteSelection, r
 						for i := range a.connections {
 							if a.connections[i].ID == summary.ID {
 								a.connections[i].Fingerprint = next
+								a.connections[i].HostKeyAlgorithm = algorithm
 							}
 						}
 						a.status = tr(nil, "已保存新指纹")
@@ -1021,7 +1027,7 @@ func connectionError(err error) string {
 	switch {
 	case errors.Is(err, io.EOF):
 		return tr(nil, "SSH 连接提前关闭，请检查服务器或代理线路后重试")
-	case strings.Contains(message, "主机指纹与已确认记录不一致"):
+	case errors.Is(err, sshdata.ErrHostKeyMismatch):
 		return tr(nil, "服务器身份与已保存记录不同，已阻止登录。请先重新核对服务器身份")
 	case strings.Contains(message, "unable to authenticate"):
 		return tr(nil, "服务器未接受登录凭据，请检查用户名、密码或密钥")

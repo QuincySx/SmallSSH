@@ -88,7 +88,7 @@ func TestVaultLandingCenteredAndControlsFitAcrossStates(t *testing.T) {
 }
 
 func TestVaultLandingEnterExpandsPasswordWithoutAuthentication(t *testing.T) {
-	a := &app{ctx: context.Background(), authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}
+	a := &app{ctx: context.Background(), appAuth: appAuth{authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}}
 	tt := ui.NewTester(a.view, 1000, 760)
 	if a.busy || a.unlockState.busy || a.unlockState.systemAttempt {
 		t.Fatal("offline rendering started authentication")
@@ -166,7 +166,7 @@ func TestVaultLandingPasswordChoiceSurvivesSystemStatusArrival(t *testing.T) {
 }
 
 func TestVaultLandingCancelStopsVerificationAndLeavesVaultLocked(t *testing.T) {
-	a := &app{ctx: context.Background(), authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}
+	a := &app{ctx: context.Background(), appAuth: appAuth{authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}}
 	state := a.ensureUnlockState()
 	cancelled := 0
 	state.busy, state.systemAttempt, a.busy = true, true, true
@@ -181,7 +181,7 @@ func TestVaultLandingCancelStopsVerificationAndLeavesVaultLocked(t *testing.T) {
 }
 
 func TestVaultLandingTypingCancelsEmbeddedTouchIDInPlace(t *testing.T) {
-	a := &app{ctx: context.Background(), authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}
+	a := &app{ctx: context.Background(), appAuth: appAuth{authStatus: systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}}}
 	state := a.ensureUnlockState()
 	cancelled := 0
 	state.passwordMode, state.busy, state.systemAttempt = true, true, true

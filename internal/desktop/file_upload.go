@@ -15,7 +15,7 @@ func (a *app) canUploadTo(p *filePane) bool {
 func (a *app) promptPaneUpload(p *filePane) {
 	parent := a.win
 	if a.toolsWindowFocused() {
-		if window, ok := a.toolsWin.(*mygo.Window); ok {
+		if window, ok := a.toolsWin.handle.(*mygo.Window); ok {
 			parent = window
 		}
 	}

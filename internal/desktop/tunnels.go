@@ -229,10 +229,10 @@ func (a *app) startTunnel() {
 	s.active = append(kept, row)
 	s.latest = row
 	s.message = ""
-	gen, cli := a.generation, a.client
+	gen, cli := a.epoch.Load(), a.client
 	fail := func(err error) {
 		cancel()
-		if gen != a.generation {
+		if gen != a.epoch.Load() {
 			return
 		}
 		row.running = false
@@ -263,7 +263,7 @@ func (a *app) startTunnel() {
 	go func() {
 		err := cli.SaveRoute(ctx, *local, false, false, owner)
 		a.postUI(func() {
-			if gen != a.generation || !a.online {
+			if gen != a.epoch.Load() || !a.online {
 				return
 			}
 			if err != nil {
@@ -280,14 +280,14 @@ func (a *app) startTunnel() {
 	}()
 }
 
-func (a *app) runTunnel(ctx context.Context, row *tunnelRun, cli client.Client, owner client.OwnerProof, gen int) {
+func (a *app) runTunnel(ctx context.Context, row *tunnelRun, cli client.Client, owner client.OwnerProof, gen uint64) {
 	defer row.cancel()
 	ctx = client.WithRoute(ctx, row.host, row.route)
 	stream, err := cli.StartWithOwner(ctx, approval.Operation{Host: row.host, Kind: "tunnel", Tunnel: row.spec}, owner)
 	if err == nil {
 		defer stream.Close()
 		a.postUI(func() {
-			if gen == a.generation && ctx.Err() == nil {
+			if gen == a.epoch.Load() && ctx.Err() == nil {
 				row.address = stream.ListenAddress
 				row.requestID = stream.RequestID
 				row.status = tr(nil, "运行中")
@@ -318,7 +318,7 @@ func (a *app) runTunnel(ctx context.Context, row *tunnelRun, cli client.Client, 
 	}
 	wasCanceled := ctx.Err() != nil
 	a.postUI(func() {
-		if gen != a.generation {
+		if gen != a.epoch.Load() {
 			return
 		}
 		row.running = false

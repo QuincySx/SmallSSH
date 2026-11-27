@@ -22,10 +22,10 @@ func firstTunnelFixture(t *testing.T) *connectionFlowHarness {
 	h.fixture = testserver.NewWithForwarding(t)
 	p := h.fixture.Profile()
 	p.Fingerprint = ""
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.page = 1
 	h.a.openTunnels(p.ID)
 	h.a.tunnels.listen = "127.0.0.1:0"
@@ -122,22 +122,22 @@ func TestFirstTunnelTrustsUnseenRelayThenDestinationOnSelectedRoute(t *testing.T
 	hop := relay.Profile()
 	hop.ID = "new-relay"
 	hop.Fingerprint = ""
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), hop); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), hop); err != nil {
 		t.Fatal(err)
 	}
 	route := vault.SavedRoute{ID: "hop-route", Name: "Relay", Relay: hop.ID}
-	if err := h.server.Vault.SaveRoute(broker.VaultPath(h.dir), route, false, false); err != nil {
+	if err := h.server.OwnerVault().SaveRoute(broker.VaultPath(h.dir), route, false, false); err != nil {
 		t.Fatal(err)
 	}
 	// Saved default is broken, so both the probe and the first operation must use
 	// the temporary route. There must never be a direct-dial retry.
-	p, _ := h.server.Vault.Profile(h.fixture.Profile().ID)
+	p, _ := h.server.OwnerVault().Profile(h.fixture.Profile().ID)
 	p.Network.Proxy = connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
-	h.a.routes = h.server.Vault.Routes()
+	h.a.connections = h.server.OwnerVault().Summaries()
+	h.a.routes = h.server.OwnerVault().Routes()
 	h.a.tunnels.routeChoice = "saved:" + route.ID
 	h.a.tunnels.target = tunnelEchoTarget(t)
 	h.a.startTunnel()
@@ -228,7 +228,7 @@ func TestFirstTunnelUsesExistingLocalSOCKSForProbeAndOperation(t *testing.T) {
 		t.Fatal("local SOCKS tunnel failed", run.status)
 	}
 	assertTunnelEcho(t, run.address)
-	if connections.Load() < 2 || len(h.server.Vault.Routes()) != 1 {
+	if connections.Load() < 2 || len(h.server.OwnerVault().Routes()) != 1 {
 		t.Fatal("probe or operation bypassed selected local SOCKS route", connections.Load())
 	}
 	if p := h.stored(h.fixture.Profile().ID); p.Network.RouteID != "" || p.Network.Proxy.Mode != "" {

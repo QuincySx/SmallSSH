@@ -12,7 +12,7 @@ import (
 )
 
 // Trust is completed before creating the terminal's approved SSH request.
-func (a *app) readFirstHostIdentity(ctx context.Context, target vault.Summary, pending *session, opened func(*session), gen int) {
+func (a *app) readFirstHostIdentity(ctx context.Context, target vault.Summary, pending *session, opened func(*session), gen uint64) {
 	cleanup := func() {
 		delete(a.connecting, target.ID)
 		if cancel := pending.connectionCancel; cancel != nil {
@@ -22,13 +22,13 @@ func (a *app) readFirstHostIdentity(ctx context.Context, target vault.Summary, p
 	}
 	a.ensureConnectionTrusted(ctx, target.ID, pending.target.Route, func() {
 		cleanup()
-		if gen != a.generation || !a.online || !a.hasSession(pending) {
+		if gen != a.epoch.Load() || !a.online || !a.hasSession(pending) {
 			return
 		}
 		a.openShellInGroup(target.ID, true, pending.group, opened, pending)
 	}, func(err error) {
 		cleanup()
-		if gen != a.generation || !a.online || !a.hasSession(pending) {
+		if gen != a.epoch.Load() || !a.online || !a.hasSession(pending) {
 			return
 		}
 		pending.closed = true

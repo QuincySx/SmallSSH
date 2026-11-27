@@ -45,11 +45,7 @@ func ApplyTheme(c *ui.Context, spacious bool) {
 	t.Success = color("color-success")
 	t.Warning = color("color-warning")
 	t.Danger = color("color-danger")
-	if t.Dark {
-		t.SurfaceHover, t.SurfacePressed = ui.Hex("#2C313C"), ui.Hex("#333947")
-	} else {
-		t.SurfaceHover, t.SurfacePressed = ui.Hex("#E9EBF0"), ui.Hex("#DFE2E9")
-	}
+	t.SurfaceHover, t.SurfacePressed = color("color-surface-hover"), color("color-surface-pressed")
 	t.Focus, t.Selection = t.Accent, t.Accent.Alpha(.18)
 	t.AccentHover, t.AccentPressed = t.Accent.Mix(t.Text, .12), t.Accent.Mix(t.Text, .22)
 	t.FontSize, t.Spacing, t.Radius = 13, 4, 8

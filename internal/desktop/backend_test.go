@@ -7,7 +7,7 @@ func testDesktopSession(s *broker.Server) *desktopSession {
 	if s == nil {
 		return nil
 	}
-	return &desktopSession{owner: s.Vault, pin: s.PublicKeyPin(), seal: s.SealAudit, close: s.Close, abandon: s.Close}
+	return &desktopSession{owner: s.OwnerVault(), pin: s.PublicKeyPin(), seal: s.SealAudit, close: s.Close, abandon: s.Close}
 }
 func testDesktopOpen(s *broker.Server, err error) (*desktopSession, error) {
 	return testDesktopSession(s), err

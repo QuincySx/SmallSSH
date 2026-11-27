@@ -96,7 +96,7 @@ func TestLocalPropertiesSaveUsesOriginalFileAndClosesOnlyOnSuccess(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	updates := make(chan func(), 64)
-	a := &app{ctx: ctx, online: true, page: 1, groups: map[string]*bool{}, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{ctx: ctx, online: true, page: 1, dispatch: func(fn func()) { updates <- fn }, appConnections: appConnections{groups: map[string]*bool{}}}
 	a.ensurePanes()
 	p := a.primaryFilePane
 	dir := t.TempDir()
@@ -153,7 +153,7 @@ func TestTreeDeleteEmptyLocalDirectoryThroughConfirmation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	updates := make(chan func(), 64)
-	a := &app{ctx: ctx, online: true, page: 1, groups: map[string]*bool{}, dispatch: func(fn func()) { updates <- fn }}
+	a := &app{ctx: ctx, online: true, page: 1, dispatch: func(fn func()) { updates <- fn }, appConnections: appConnections{groups: map[string]*bool{}}}
 	a.ensurePanes()
 	p := a.primaryFilePane
 	dir := t.TempDir()
@@ -224,9 +224,9 @@ func TestPropertyDialogSurvivesDockingAndLockCancelsWithoutShowingWindows(t *tes
 	a := fileFollowDemo()
 	windows := fakeToolsFactory(a)
 	a.detachTools()
-	a.renderingToolsWindow = true
+	a.toolsWin.rendering = true
 	a.openFileProperties(a.primaryFilePane, "/srv/a")
-	a.renderingToolsWindow = false
+	a.toolsWin.rendering = false
 	s := a.prompt.properties
 	s.loaded(testPropertiesInfo())
 	s.checks = components.PermissionChecks(0770)

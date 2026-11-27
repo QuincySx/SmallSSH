@@ -21,11 +21,11 @@ func newServerNotesConnection(t *testing.T, execute func(string) (string, string
 	if execute != nil {
 		h.fixture = testserver.NewWithExec(t, execute)
 	}
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.a.page = 1
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = h.fixture.Profile().ID
 	t.Cleanup(func() {
 		if h.a.serverNotes != nil {
@@ -90,7 +90,7 @@ func TestServerNotesSaveWithoutConnectingAndDiscardRequiresChoice(t *testing.T) 
 	h.ui.Type("用途：静态网站、Sub-Store。\n维护：留意证书续期。")
 	h.click("保存备注")
 	h.wait(func() bool { return h.a.serverNotes == nil })
-	note, err := h.server.Vault.ServerNote(h.a.selected)
+	note, err := h.server.OwnerVault().ServerNote(h.a.selected)
 	if err != nil || !strings.Contains(note.Manual, "Sub-Store") {
 		t.Fatal("manual note did not persist", note, err)
 	}
@@ -182,12 +182,12 @@ func TestServerNotesScanThroughLoopbackSSHAndKeepsManualDraft(t *testing.T) {
 	if !strings.Contains(s.draft.Discovered, "服务：Sub-Store、Nginx") || s.expanded || strings.Contains(s.draft.Discovered, "TCP 0.0.0.0") {
 		t.Fatal("scan did not show concise purpose with collapsed technical details", s.draft)
 	}
-	if stored, _ := h.server.Vault.ServerNote(s.target.ID); stored.Manual != "" || stored.Discovered != "" {
+	if stored, _ := h.server.OwnerVault().ServerNote(s.target.ID); stored.Manual != "" || stored.Discovered != "" {
 		t.Fatal("scan silently saved an unfinished manual draft")
 	}
 	h.click("保存备注")
 	h.wait(func() bool { return h.a.serverNotes == nil })
-	stored, _ := h.server.Vault.ServerNote(s.target.ID)
+	stored, _ := h.server.OwnerVault().ServerNote(s.target.ID)
 	if stored.Manual != "my handwritten reminder" || stored.Discovered == "" || stored.Details == "" || stored.Target != vault.NoteTarget(s.target) || stored.CheckedAt.IsZero() {
 		t.Fatal("note and scan did not persist together", stored)
 	}
@@ -209,7 +209,7 @@ func TestServerNotesCloseShortcutAndNavigationPreserveUnsavedDraft(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := &serverNotesState{ctx: ctx, cancel: cancel, draft: vault.ServerNote{Manual: "unsaved"}}
-	a := &app{online: true, page: 1, serverNotes: s}
+	a := &app{online: true, page: 1, appConnections: appConnections{serverNotes: s}}
 	ran := false
 	a.runWindowMenuAction(menuAction{shortcut: "Cmd+W", run: func() { ran = true }}, false, 0)
 	if ran || !s.discard || s.draft.Manual != "unsaved" {
@@ -463,7 +463,7 @@ func TestServerNotesFailedSaveKeepsDialogThenSucceedsAfterRecovery(t *testing.T)
 	if _, visible := h.ui.Find(reviewText(s.error)); !visible {
 		t.Fatal("save failure was not visible", s.error)
 	}
-	stored, err := h.server.Vault.ServerNote(s.target.ID)
+	stored, err := h.server.OwnerVault().ServerNote(s.target.ID)
 	if err != nil || stored.Manual != marker {
 		t.Fatal("failed save changed broker storage", stored, err)
 	}
@@ -474,7 +474,7 @@ func TestServerNotesFailedSaveKeepsDialogThenSucceedsAfterRecovery(t *testing.T)
 		t.Fatal("recovered save did not start")
 	}
 	h.wait(func() bool { return h.a.serverNotes == nil })
-	stored, err = h.server.Vault.ServerNote(s.target.ID)
+	stored, err = h.server.OwnerVault().ServerNote(s.target.ID)
 	if err != nil || stored.Manual != edited.Manual {
 		t.Fatal("recovered save did not persist and close", stored, err)
 	}
@@ -510,7 +510,7 @@ func TestServerNotesLoadFailureBlocksActionsAndRetryLoadsMarker(t *testing.T) {
 	if h.fixture.Auths.Load() != beforeAuths {
 		t.Fatal("failed metadata load started an SSH discovery scan")
 	}
-	if stored, err := h.server.Vault.ServerNote(s.target.ID); err != nil || stored.Manual != marker {
+	if stored, err := h.server.OwnerVault().ServerNote(s.target.ID); err != nil || stored.Manual != marker {
 		t.Fatal("blocked actions changed the broker note", stored, err)
 	}
 

@@ -28,15 +28,25 @@ type managedConnectionKeys struct {
 	creating    bool
 	loaded      bool
 	unsupported bool
+	reason      string
+	usb         bool
 }
 
 func (a *app) managedConnectionForm(c *ui.Context) {
 	s := &a.connection.managed
-	if runtime.GOOS != "darwin" || s.unsupported {
+	usb := s.usb || runtime.GOOS != "darwin"
+	if !usb && s.unsupported {
 		ui.Text(c, tr(c, "此设备不支持安全隔区 SSH 密钥。")).FillWidth()
 		return
 	}
-	ui.Text(c, tr(c, "选择或新建一把 Mac 安全隔区密钥，再把公钥添加到服务器。")).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+	hint := "选择或新建一把 Mac 安全隔区密钥，再把公钥添加到服务器。"
+	if usb {
+		hint = usbKeyHint
+		if s.reason != "" {
+			hint = s.reason
+		}
+	}
+	ui.Text(c, tr(c, hint)).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
 	if len(s.keys) != 0 {
 		options := []connectionOption{{"", "选择密钥"}}
 		names := map[string]int{}
@@ -51,34 +61,36 @@ func (a *app) managedConnectionForm(c *ui.Context) {
 			options = append(options, connectionOption{key.Fingerprint, label})
 		}
 		optionSelect(c, "SmallSSH 密钥", &a.form.AgentFingerprint, options)
-	} else if s.loaded {
+	} else if s.loaded && s.reason == "" && !(usb && s.creating) {
 		ui.Text(c, tr(c, "暂无 SSH 密钥")).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
 	}
-	ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-		if components.Button(c, tr(c, "读取密钥")).Clicked() {
-			a.readManagedConnectionKeys(nil)
-		}
-		if !s.creating && components.Button(c, tr(c, "新建密钥")).Clicked() {
-			s.creating = true
-		}
-		for _, key := range s.keys {
-			if key.Fingerprint == a.form.AgentFingerprint {
-				if components.Button(c, tr(c, "复制公钥")).Clicked() {
-					c.WriteClipboard(strings.TrimSpace(key.PublicKey) + " " + key.Name)
-				}
-				break
+	if !usb || !s.creating || s.reason != "" {
+		ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
+			if components.Button(c, tr(c, "读取密钥")).Clicked() {
+				a.readManagedConnectionKeys(nil)
 			}
-		}
-	})
-	if s.creating {
-		identityCreationFields(c, &s.name, &s.auth, a.connection.phase != "", func(change identitymodel.Change) {
+			if !s.creating && components.Button(c, tr(c, "新建密钥")).Disabled(usb && s.reason != "").Clicked() {
+				s.creating = true
+			}
+			for _, key := range s.keys {
+				if key.Fingerprint == a.form.AgentFingerprint {
+					if components.Button(c, tr(c, "复制公钥")).Clicked() {
+						c.WriteClipboard(strings.TrimSpace(key.PublicKey) + " " + key.Name)
+					}
+					break
+				}
+			}
+		})
+	}
+	if s.creating && (!usb || s.reason == "") {
+		identityCreationFields(c, &s.name, &s.auth, a.connection.phase != "", usb, func(change identitymodel.Change) {
 			a.readManagedConnectionKeys(&change)
 		}, func() {
 			s.creating = false
 		})
 	}
 	if err := a.connection.errors["agent"]; err != "" {
-		ui.Text(c, err).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().Danger)
+		ui.Text(c, tr(c, err)).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().Danger)
 	}
 }
 
@@ -125,6 +137,7 @@ func (a *app) readManagedConnectionKeys(change *identitymodel.Change) {
 			}
 			delete(a.connection.errors, "agent")
 			s.keys, s.loaded, s.unsupported = state.Keys, true, !state.Supported
+			s.usb, s.reason = state.Provider == "usb", state.UnavailableReason
 			if created {
 				var matching string
 				for _, key := range s.keys {
@@ -162,7 +175,7 @@ func (a *app) refreshIdentities(change *identitymodel.Change) {
 	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
 	a.identities.lastAttempt = time.Now()
 	a.identities.sequence++
-	seq, gen, cli := a.identities.sequence, a.generation, a.client
+	seq, gen, cli := a.identities.sequence, a.epoch.Load(), a.client
 	a.identities.busy, a.identities.error, a.identities.cancel = true, "", cancel
 	go func() {
 		defer cancel()
@@ -174,7 +187,7 @@ func (a *app) refreshIdentities(change *identitymodel.Change) {
 			state, err = cli.Identities(ctx, owner)
 		}
 		a.postUI(func() {
-			if seq != a.identities.sequence || gen != a.generation {
+			if seq != a.identities.sequence || gen != a.epoch.Load() {
 				return
 			}
 			a.identities.busy, a.identities.cancel = false, nil
@@ -199,6 +212,9 @@ func (a *app) identitySettings(c *ui.Context) {
 		if components.Button(c, tr(c, "刷新密钥")).Disabled(s.busy).Clicked() {
 			a.refreshIdentities(nil)
 		}
+		if s.state.Provider == "usb" || (!s.loaded && runtime.GOOS != "darwin") {
+			return
+		}
 		if components.Button(c, tr(c, "查看待处理请求")).Disabled(s.busy || !s.loaded || !s.state.Supported).Clicked() {
 			a.refreshIdentities(&identitymodel.Change{Action: "pending"})
 		}
@@ -212,13 +228,24 @@ func (a *app) identitySettings(c *ui.Context) {
 		}
 		return
 	}
-	if !s.state.Supported {
+	usb := s.state.Provider == "usb"
+	if usb {
+		hint := s.state.UnavailableReason
+		if hint == "" {
+			hint = usbKeyHint
+		}
+		ui.Text(c, tr(c, hint)).FillWidth().Wrap().FontSize(12).TextColor(c.Theme().TextMuted)
+	}
+	if !s.state.Supported && !(usb && len(s.state.Keys) > 0) {
+		if usb {
+			return
+		}
 		ui.Text(c, tr(c, "此设备不支持安全隔区 SSH 密钥。")).FillWidth()
 		return
 	}
 	ui.Column(c).FillWidth().Padding(12).Gap(8).Radius(8).Border(1, c.Theme().Border).Label(tr(c, "创建 SSH 密钥")).Children(func() {
 		ui.Text(c, tr(c, "新建密钥")).FontSize(14).Bold()
-		identityCreationFields(c, &s.name, &s.authentication, s.busy, func(change identitymodel.Change) {
+		identityCreationFields(c, &s.name, &s.authentication, s.busy || s.state.UnavailableReason != "", usb, func(change identitymodel.Change) {
 			a.refreshIdentities(&change)
 		}, nil)
 	})
@@ -232,7 +259,7 @@ func (a *app) identitySettings(c *ui.Context) {
 				if components.Button(c, tr(c, "复制公钥")).Label(tr(c, "复制公钥：") + key.Name).Clicked() {
 					c.WriteClipboard(strings.TrimSpace(key.PublicKey) + " " + key.Name)
 				}
-				if key.Authentication != "none" {
+				if !usb && key.Authentication != "none" {
 					components.Button(c, tr(c, "限时授权")).Disabled(s.busy).Label(tr(c, "密钥限时授权：") + key.Name).Menu(func(menu *ui.Menu) {
 						for _, duration := range []struct {
 							seconds int
@@ -273,6 +300,9 @@ func (a *app) identitySettings(c *ui.Context) {
 				c.WriteClipboard(s.state.Socket)
 			}
 		})
+		if usb {
+			return
+		}
 		label := "开启签名通知"
 		if s.state.Notifications == "enabled" {
 			label = "签名通知已开启"
@@ -288,16 +318,21 @@ func (a *app) identitySettings(c *ui.Context) {
 	})
 }
 
+const usbKeyHint = "插入支持 U2F 的 YubiKey。创建和签名时请触碰设备。"
 const identitySystemAuthentication = "macOS 验证（指纹或 Mac 登录密码）"
 
-func identityCreationFields(c *ui.Context, name, authentication *string, busy bool, create func(identitymodel.Change), cancel func()) {
+func identityCreationFields(c *ui.Context, name, authentication *string, busy, usb bool, create func(identitymodel.Change), cancel func()) {
 	if *authentication == "" {
 		*authentication = "presence"
 	}
 	ui.TextInput(c, name).FillWidth().Height(components.FormHeight).Placeholder(tr(c, "密钥名称")).Label(tr(c, "SSH 密钥名称"))
-	optionSelectHint(c, "签名验证", authentication,
-		[]connectionOption{{"presence", identitySystemAuthentication}, {"biometry", "仅当前指纹"}, {"none", "无需验证"}}, "",
-		identityAuthenticationMenu)
+	if usb {
+		*authentication = "touch"
+	} else {
+		optionSelectHint(c, "签名验证", authentication,
+			[]connectionOption{{"presence", identitySystemAuthentication}, {"biometry", "仅当前指纹"}, {"none", "无需验证"}}, "",
+			identityAuthenticationMenu)
+	}
 	row := ui.Row(c).FillWidth().Gap(8).Wrap()
 	if cancel != nil {
 		row.Justify(ui.End)
@@ -320,6 +355,8 @@ var identityAuthenticationMenu = optionMenuStyle{
 
 func identityAuthenticationLabel(policy string) string {
 	switch policy {
+	case "touch":
+		return "每次签名时触碰安全密钥"
 	case "presence":
 		return "签名前系统验证"
 	case "biometry":

@@ -16,7 +16,7 @@ import (
 
 func reviewFixture(permission string) (*app, approval.Request) {
 	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)
-	a := &app{connections: []vault.Summary{{ID: "fixture", Name: "个人服务器"}}}
+	a := &app{appConnections: appConnections{connections: []vault.Summary{{ID: "fixture", Name: "个人服务器"}}}}
 	r := approval.Request{ID: "offline-review-fixture", Status: "pending", Expires: time.Date(2026, 10, 21, 12, 5, 0, 0, time.UTC), Operation: approval.Operation{Host: "fixture", Endpoint: "deploy@192.0.2.10:22", HostFingerprint: "SHA256:OFFLINE_FIXTURE", Client: "我的 AI 助手", Kind: "grant", Grant: approval.GrantScope{PublicKey: base64.RawURLEncoding.EncodeToString(key), Permission: permission, LifetimeSeconds: 7200, IdleSeconds: 900}}}
 	return a, r
 }
@@ -69,7 +69,7 @@ func TestApprovalPromptKeepsFourFactsAndDecisionsVisible(t *testing.T) {
 					state := &approvalPromptState{}
 					tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {}) }, width, height)
 					tt.SetDark(dark)
-					for _, label := range []string{"服务器操作授权", "我的 AI 助手", "个人服务器 · deploy@192.0.2.10:22", "2 小时", r.Operation.Grant.PairingCode(), "拒绝"} {
+					for _, label := range []string{approvalQuestion(nil, r, r.Operation.Client), "个人服务器", r.Operation.Endpoint, "最长 2 小时 · 闲置 15 分钟 后失效", r.Operation.Grant.PairingCode(), "拒绝"} {
 						bounds, ok := tt.Find(label)
 						if !ok || bounds.X < 0 || bounds.Y < 0 || bounds.X+bounds.W > float32(width)+1 || bounds.Y+bounds.H > float32(height) {
 							t.Fatal("key decision is clipped", permission, width, dark, label, bounds)
@@ -86,8 +86,8 @@ func TestApprovalPromptKeepsFourFactsAndDecisionsVisible(t *testing.T) {
 					if tt.HasText(r.Operation.HostFingerprint) || tt.HasText(r.ID) {
 						t.Fatal("protocol diagnostics cluttered the initial decision")
 					}
-					if _, ok := tt.Find("名称由申请端提供，请核对配对码"); ok {
-						t.Fatal("note text was kept in the compact header")
+					if _, ok := tt.Find("名称由申请端提供，请核对配对码"); !ok {
+						t.Fatal("self-reported caller lacked a pairing cue")
 					}
 					if permission == "read" && !tt.HasText("只读访问") || permission == "full" && !tt.HasText("完整控制") {
 						t.Fatal("scope boundary was hidden")
@@ -187,7 +187,7 @@ func TestApprovalPromptSwitchesAuthenticationWithoutRetainingPassword(t *testing
 		if systemAttempts != 0 || passwordAttempts != 0 || !state.passwordMode || state.busy || cancelled != 1 {
 			t.Fatal("default action did not expand password and cancel system attempt", enter, cancelled)
 		}
-		for _, label := range []string{"保险库主密码", "触控 ID", r.Operation.Grant.PairingCode(), "只读访问"} {
+		for _, label := range []string{"保险库主密码", "触控 ID", r.Operation.Grant.PairingCode(), "允许「我的 AI 助手」只读访问这台服务器？"} {
 			b, ok := tt.Find(label)
 			if !ok || b.Y < 0 || b.Y+b.H > 620 {
 				t.Fatal("fallback hid a decision or pairing code", label, b)
@@ -404,6 +404,12 @@ func TestOwnerChoosesSessionDurationInThePrompt(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {})
 	}, 420, 620)
+	if tt.HasText("授权时长") {
+		t.Fatal("duration editor started expanded")
+	}
+	if err := tt.Click("更改"); err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := tt.Find("授权时长"); !ok {
 		t.Fatal("duration choice missing", tt.Texts())
 	}
@@ -416,7 +422,10 @@ func TestOwnerChoosesSessionDurationInThePrompt(t *testing.T) {
 	}
 	state.lifetime = 24 * 3600
 	tt.Frame()
-	if !tt.HasText("24 小时") {
+	if err := tt.Click("收起"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("授权时长") || !tt.HasText("最长 24 小时") {
 		t.Fatal("the review did not follow the chosen duration", tt.Texts())
 	}
 	// The owner's own choice needs no second confirmation.

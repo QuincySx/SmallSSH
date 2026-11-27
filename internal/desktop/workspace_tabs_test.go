@@ -118,7 +118,7 @@ func TestWorkspaceRejectsStaleAndForeignDragsAndDoesNotSplitOnlyTab(t *testing.T
 func TestWorkspaceDockDragChoosesSidesOrPromotesAtCenter(t *testing.T) {
 	a := workspaceModelFixture(1)
 	g := a.singleTerminalGroup
-	drag := terminalTabDrag{owner: a, generation: a.generation, fromDock: true, dockKind: toolCommands, toolSource: a.currentTerminal()}
+	drag := terminalTabDrag{owner: a, generation: a.epoch.Load(), fromDock: true, dockKind: toolCommands, toolSource: a.currentTerminal()}
 	for _, side := range []string{"right", "bottom"} {
 		a.dropWorkspaceTab(drag, g, workspaceTab{}, side)
 		if a.savedToolsDockSide() != side || a.workspaceTools[toolCommands] != nil {

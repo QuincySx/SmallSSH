@@ -38,7 +38,7 @@ func TestConnectionProbeFailureShowsCauseAndKeepsDraft(t *testing.T) {
 	if !strings.Contains(message, "服务器拒绝连接") {
 		t.Fatal("explicit connect hid network failure", message)
 	}
-	if len(h.server.Vault.Summaries()) != 1 || h.a.prompt.open || h.fixture.Auths.Load() != 0 {
+	if len(h.server.OwnerVault().Summaries()) != 1 || h.a.prompt.open || h.fixture.Auths.Load() != 0 {
 		t.Fatal("failed connect altered saved configuration or authenticated")
 	}
 

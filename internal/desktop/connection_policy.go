@@ -66,7 +66,7 @@ func (a *app) connectionPolicyForm(c *ui.Context) {
 }
 
 func (a *app) confirmUnrestrictedPolicy() {
-	seq, gen, id := a.connection.sequence, a.generation, a.form.ID
+	seq, gen, id := a.connection.sequence, a.epoch.Load(), a.form.ID
 	a.ask(tr(nil, "关闭关键操作保护？"), a.form.Name,
 		tr(nil, "AI 将可执行任意命令、使用交互终端并修改关键文件；破坏性命令护栏不再生效。"), "", "", tr(nil, "关闭保护"), func(string) {
 			if a.editorCurrent(seq, gen) && a.form.ID == id {

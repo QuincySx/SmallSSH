@@ -34,7 +34,7 @@ func TestSavedRouteSnapshotsWithoutWindows(t *testing.T) {
 		}{{"light", "zh-Hans", 1080, false}, {"dark", "zh-Hans", 720, true}, {"english", "en", 560, false}} {
 			t.Run(mode+"-"+style.name, func(t *testing.T) {
 				t.Setenv("MYGO_LOCALE", style.locale)
-				a := &app{ctx: context.Background(), online: true, toolsHidden: true, settingsSection: settingsRoutes, settingsOpen: true, groups: map[string]*bool{}}
+				a := &app{ctx: context.Background(), online: true, appShell: appShell{settingsSection: settingsRoutes, settingsOpen: true}, appConnections: appConnections{groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}}
 				a.routes = []vault.RouteSummary{{ID: "shared", Name: "日常工作代理", Proxy: connectcfg.Proxy{Mode: "socks5", Address: "127.0.0.1:1080", User: "example"}, HasPassword: true, References: 3}, {ID: "relay-route", Name: "自有中转", Relay: "relay"}}
 				a.connections = []vault.Summary{{ID: "relay", Name: "跳板机"}}
 				a.newConnection()

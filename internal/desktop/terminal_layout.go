@@ -108,7 +108,7 @@ func (a *app) ensureTerminalGroups() {
 			}
 		}
 	}
-	if a.editPath == "" || a.editorWin != nil || a.editorWindowPending {
+	if a.editPath == "" || a.editorWin.handle != nil || a.editorWin.pending {
 		a.editorTerminalGroup = nil
 		for _, g := range groups {
 			g.editorSelected = false
@@ -455,7 +455,7 @@ func (a *app) reconnectTerminal(source *session) {
 
 type terminalTabDrag struct {
 	owner      *app
-	generation int
+	generation uint64
 	session    *session
 	document   *editor.State
 	tool       *workspaceToolTab
@@ -467,7 +467,7 @@ type terminalTabDrag struct {
 func (a *app) validTerminalDrag(d terminalTabDrag) bool {
 	if d.fromDock {
 		kind := d.dockKind == toolFiles || d.dockKind == toolCommands || d.dockKind == toolDiagnostics || d.dockKind == toolTransfers
-		return d.owner == a && d.generation == a.generation && kind && a.workspaceTools[d.dockKind] == nil &&
+		return d.owner == a && d.generation == a.epoch.Load() && kind && a.workspaceTools[d.dockKind] == nil &&
 			d.session == nil && d.document == nil && d.tool == nil && (d.toolSource == nil || a.hasSession(d.toolSource))
 	}
 	count := 0
@@ -479,7 +479,7 @@ func (a *app) validTerminalDrag(d terminalTabDrag) bool {
 	if count != 1 {
 		return false
 	}
-	return d.owner == a && d.generation == a.generation && (d.session != nil && a.hasSession(d.session) || d.document != nil && d.document == a.edit && a.editPath != "" || d.tool != nil && a.workspaceTools[d.tool.kind] == d.tool)
+	return d.owner == a && d.generation == a.epoch.Load() && (d.session != nil && a.hasSession(d.session) || d.document != nil && d.document == a.edit && a.editPath != "" || d.tool != nil && a.workspaceTools[d.tool.kind] == d.tool)
 }
 
 func (a *app) dropTerminalTab(d terminalTabDrag, destination *terminalGroup, before *session, createRight bool) {

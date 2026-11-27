@@ -12,7 +12,7 @@ import (
 
 func TestActiveGrantIdleEditAndRevokeUseOwnerRPCAndPersistAudit(t *testing.T) {
 	h := newConnectionFlowHarness(t)
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	r, delegation, err := h.a.client.RequestSession(h.ctx, "fixture", "offline audit actor", "read", time.Hour, 15*time.Minute)
@@ -23,7 +23,7 @@ func TestActiveGrantIdleEditAndRevokeUseOwnerRPCAndPersistAudit(t *testing.T) {
 	if err := h.a.client.Decide(h.ctx, r.ID, true, false, h.pass); err != nil {
 		t.Fatal(err)
 	}
-	approved, err := h.server.Approvals.Get(r.ID)
+	approved, err := h.server.ApprovalManager().Get(r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,11 +36,11 @@ func TestActiveGrantIdleEditAndRevokeUseOwnerRPCAndPersistAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wait(func() bool { return !h.a.busy })
-	current, err := h.server.Approvals.Get(r.ID)
+	current, err := h.server.ApprovalManager().Get(r.ID)
 	if err != nil || current.Activity == nil || current.Activity.IdleSeconds != 0 || current.Expires != approved.Expires {
 		t.Fatal("UI changed total deadline or did not apply idle rule", err, h.a.status)
 	}
-	page, err := h.a.client.History(h.ctx, auditlog.Query{Related: r.ID}, h.server.Vault)
+	page, err := h.a.client.History(h.ctx, auditlog.Query{Related: r.ID}, h.server.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestActiveGrantIdleEditAndRevokeUseOwnerRPCAndPersistAudit(t *testing.T) {
 	}
 	h.click("撤销授权：" + r.ID)
 	h.wait(func() bool { return !h.a.busy })
-	current, err = h.server.Approvals.Get(r.ID)
+	current, err = h.server.ApprovalManager().Get(r.ID)
 	if err != nil || current.Status != "revoked" {
 		t.Fatal("UI did not revoke current authority", err)
 	}
@@ -63,7 +63,7 @@ func TestActiveGrantIdleEditAndRevokeUseOwnerRPCAndPersistAudit(t *testing.T) {
 
 func TestLiveMediumReviewSwitchInActiveAndAuditDetails(t *testing.T) {
 	h := newConnectionFlowHarness(t)
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	r, delegation, err := h.a.client.RequestSession(h.ctx, "fixture", "audit switch fixture", "guarded", time.Hour, 15*time.Minute)
@@ -74,7 +74,7 @@ func TestLiveMediumReviewSwitchInActiveAndAuditDetails(t *testing.T) {
 	if err := h.a.client.Decide(h.ctx, r.ID, true, false, h.pass); err != nil {
 		t.Fatal(err)
 	}
-	approved, err := h.server.Approvals.Get(r.ID)
+	approved, err := h.server.ApprovalManager().Get(r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,11 +86,11 @@ func TestLiveMediumReviewSwitchInActiveAndAuditDetails(t *testing.T) {
 	}
 	h.click("中风险文件操作确认开关")
 	h.wait(func() bool { return !h.a.busy && h.ui.HasText(mediumReviewOffNotice) })
-	current, err := h.server.Approvals.Get(r.ID)
+	current, err := h.server.ApprovalManager().Get(r.ID)
 	if err != nil || current.ConfirmsMediumReview() {
 		t.Fatal("live toggle stayed on", err, h.a.status)
 	}
-	page, err := h.a.client.History(h.ctx, auditlog.Query{Related: r.ID}, h.server.Vault)
+	page, err := h.a.client.History(h.ctx, auditlog.Query{Related: r.ID}, h.server.OwnerVault())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestLiveMediumReviewSwitchInActiveAndAuditDetails(t *testing.T) {
 	}
 	h.click("中风险文件操作确认开关")
 	h.wait(func() bool { return !h.a.busy && !h.ui.HasText(mediumReviewOffNotice) })
-	current, err = h.server.Approvals.Get(r.ID)
+	current, err = h.server.ApprovalManager().Get(r.ID)
 	if err != nil || !current.ConfirmsMediumReview() || *record.MediumReview {
 		t.Fatal("re-enabling review rewrote historical state or did not take effect", err, h.a.status)
 	}

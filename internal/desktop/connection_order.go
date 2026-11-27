@@ -152,13 +152,13 @@ func (a *app) saveConnectionOrder(change vault.ConnectionOrder) bool {
 		return false
 	}
 	a.connectionRailCache.pending = next
-	gen, cli := a.generation, a.client
+	gen, cli := a.epoch.Load(), a.client
 	ctx, cancel := context.WithTimeout(a.operationContext(), 5*time.Second)
 	go func() {
 		defer cancel()
 		err := cli.SaveConnectionOrder(ctx, change, owner)
 		a.postUI(func() {
-			if a.generation != gen {
+			if a.epoch.Load() != gen {
 				return
 			}
 			// Ignore snapshots requested before this write completed, even if

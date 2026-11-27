@@ -16,7 +16,7 @@ import (
 )
 
 func TestToolsCollapseMoveAndDiagnosticsPreserveTerminalSpace(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, selected: "web", groups: map[string]*bool{}, sidebarWidth: 190, connections: []vault.Summary{{ID: "web", Name: "Web", Host: "127.0.0.1"}}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "web", groups: map[string]*bool{}, sidebarWidth: 190, connections: []vault.Summary{{ID: "web", Name: "Web", Host: "127.0.0.1"}}}}
 	tt := ui.NewTester(a.view, 1280, 900)
 	before, ok := tt.Find("终端区域")
 	if !ok || before.H < 500 {
@@ -66,7 +66,7 @@ func TestToolsCollapseMoveAndDiagnosticsPreserveTerminalSpace(t *testing.T) {
 }
 
 func TestLayoutRestoreContainsNoConnectionDataAndRejectsInvalidSizes(t *testing.T) {
-	a := &app{dir: t.TempDir(), toolsHidden: true, toolsRight: true, dock: toolCommands, terminalShare: 73, terminalWidthShare: 61, sidebarWidth: 180, sidebarHidden: true, selected: "private-server"}
+	a := &app{dir: t.TempDir(), appConnections: appConnections{sidebarWidth: 180, sidebarHidden: true, selected: "private-server"}, appLayout: appLayout{toolsHidden: true, toolsRight: true, dock: toolCommands, terminalShare: 73, terminalWidthShare: 61}}
 	if e := os.Chmod(a.dir, 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -88,7 +88,7 @@ func TestLayoutRestoreContainsNoConnectionDataAndRejectsInvalidSizes(t *testing.
 		t.Fatal("layout was not restored")
 	}
 	os.WriteFile(filepath.Join(a.dir, "layout.json"), []byte(`{"version":1,"sidebar":9999999,"terminalShare":-1,"tab":99}`), 0600)
-	b = &app{dir: a.dir, sidebarWidth: 190, terminalShare: 72}
+	b = &app{dir: a.dir, appConnections: appConnections{sidebarWidth: 190}, appLayout: appLayout{terminalShare: 72}}
 	b.loadLayout()
 	if b.sidebarWidth != 190 || b.terminalShare != 72 || b.dock != toolFiles || b.sidebarHidden {
 		t.Fatal("corrupt preferences broke layout")
@@ -243,7 +243,7 @@ func TestLayoutIgnoresRetiredPageSidebarPreferences(t *testing.T) {
 			{"omitted", `"approvalSidebarHidden":true,"settingsSidebarHidden":true`, false},
 		} {
 			t.Run(fmt.Sprintf("v%d/%s", version, preference.name), func(t *testing.T) {
-				a := &app{dir: t.TempDir(), sidebarHidden: true}
+				a := &app{dir: t.TempDir(), appConnections: appConnections{sidebarHidden: true}}
 				if err := os.Chmod(a.dir, 0700); err != nil {
 					t.Fatal(err)
 				}
@@ -258,7 +258,7 @@ func TestLayoutIgnoresRetiredPageSidebarPreferences(t *testing.T) {
 				if err := a.saveLayout(); err != nil {
 					t.Fatal(err)
 				}
-				b := &app{dir: a.dir, sidebarHidden: !preference.hidden}
+				b := &app{dir: a.dir, appConnections: appConnections{sidebarHidden: !preference.hidden}}
 				b.loadLayout()
 				if b.sidebarHidden != preference.hidden {
 					t.Fatal("saving and reloading lost the shared sidebar state", b.sidebarHidden)
@@ -269,7 +269,7 @@ func TestLayoutIgnoresRetiredPageSidebarPreferences(t *testing.T) {
 }
 
 func TestPreviousLayoutMigratesToStackedWorkspaceOnce(t *testing.T) {
-	a := &app{dir: t.TempDir(), sidebarWidth: 190}
+	a := &app{dir: t.TempDir(), appConnections: appConnections{sidebarWidth: 190}}
 	if err := os.Chmod(a.dir, 0700); err != nil {
 		t.Fatal(err)
 	}

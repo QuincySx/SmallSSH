@@ -1,0 +1,134 @@
+package desktop
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"sshclient/internal/snippet"
+	"sshclient/internal/vault"
+)
+
+// Locking revokes every credential and authority the window holds. Each state
+// group clears its own fields here, so a field added to a group cannot be
+// forgotten by a distant list in lock(). The resets only assign: anything that
+// has to cancel work or close a window stays in lock(), where its order against
+// the other teardown steps is visible.
+
+func (s *appShell) resetOnLock() {
+	s.idleUnlockedAt = time.Time{}
+}
+
+func (s *appConnections) resetOnLock() {
+	s.connections = nil
+	s.routes = nil
+	s.routeError = ""
+	s.connectionRailCache = connectionRailModel{}
+	s.connectionRailList = ui.ListState{}
+	s.details = nil
+	s.hosts = nil
+	s.form.Password = ""
+	s.form.PrivateKey = ""
+	s.form.KeyPassphrase = ""
+	s.formNote, s.formNoteOriginal = vault.ServerNote{}, vault.ServerNote{}
+}
+
+func (s *appDiagnostics) resetOnLock() {
+	s.diagnosticTab = 0
+	s.statusMetric, s.statusNetwork, s.processSearch = "", "", ""
+	s.serviceSearch = ""
+}
+
+func (s *appLayout) resetOnLock() {
+	s.filesTabOpen, s.filesTabSelected = false, false
+	s.workspaceTools, s.renderingWorkspaceTool = nil, nil
+	s.toolsDetached = false
+	s.contentFocus = false
+	s.toolsLayoutOpen = false
+	s.toolsHidden = false
+}
+
+func (s *appFiles) resetOnLock() {
+	s.files = nil
+	s.fileLayout = nil
+	s.activeFilePane = nil
+	s.filePaneSequence = 0
+	s.localFilePane = nil
+	s.primaryFilePane = nil
+}
+
+func (s *appEditor) resetOnLock() {
+	s.edit = &editor.State{Buffer: editor.NewBuffer("")}
+	s.editPath = ""
+	s.editHash = ""
+	s.editHost = ""
+	s.editShown = false
+	s.editorSaving = nil
+}
+
+func (s *appSnippets) resetOnLock() {
+	s.snippets = nil
+	s.snippetLoad++
+	s.snippetSelected = -1
+	s.snippetGrid = ui.GridState{}
+	s.snippetForm = snippet.Command{}
+	s.snippetDraft++
+	s.snippetError = ""
+	s.snippetGroup, s.snippetSearch = "", ""
+	s.snippetOpen = false
+}
+
+func (s *appTransfers) resetOnLock() {
+	s.transfersOpen = false
+	s.activityHistory = [2]int{}
+	s.transferHistoryBusy, s.transferHistoryError = false, ""
+	s.transferCancelling = nil
+	s.uploadConflicts = nil
+	s.transferJobsVersion.Add(1)
+}
+
+func (s *appAuth) resetOnLock() {
+	s.approvalTerms, s.approvalAutoAttempted = nil, nil
+	s.requests = nil
+	s.notified = make(map[string]bool)
+}
+
+func (s *appUnlock) resetOnLock() {
+	s.pass = ""
+	s.ownerPass = ""
+	s.confirm = ""
+	s.unlockError = ""
+}
+
+// cancelConnecting cancels every connection attempt in flight and forgets the
+// terminal opens queued behind them.
+func (s *appTerminals) cancelConnecting() {
+	for _, cancel := range s.connecting {
+		cancel()
+	}
+	s.connecting = nil
+	s.pendingShellOpens = nil
+}
+
+// resetOnLock runs after the sessions' terminals are closed.
+func (s *appTerminals) resetOnLock() {
+	s.sessions = nil
+	s.terminalLayout, s.lastActiveTerminal = nil, nil
+	s.singleTerminalGroup, s.activeTerminalGroup, s.editorTerminalGroup = nil, nil, nil
+	s.pendingTerminalMutation = nil
+	s.terminalGroupSequence = 0
+}
+
+// resetGroupsOnLock clears the state groups that only need assignment.
+func (a *app) resetGroupsOnLock() {
+	a.appShell.resetOnLock()
+	a.appConnections.resetOnLock()
+	a.appDiagnostics.resetOnLock()
+	a.appLayout.resetOnLock()
+	a.appFiles.resetOnLock()
+	a.appEditor.resetOnLock()
+	a.appSnippets.resetOnLock()
+	a.appTransfers.resetOnLock()
+	a.appAuth.resetOnLock()
+	a.appUnlock.resetOnLock()
+}

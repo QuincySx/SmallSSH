@@ -105,14 +105,14 @@ func (a *app) leaveVNCFullscreen(run *vncRun) {
 }
 
 // Native viewer controls are scoped to a live run and marshalled to its UI.
-func (a *app) vncControl(requestCtx, runCtx context.Context, run *vncRun, generation int, action func() (string, error)) (string, error) {
+func (a *app) vncControl(requestCtx, runCtx context.Context, run *vncRun, generation uint64, action func() (string, error)) (string, error) {
 	type result struct {
 		text string
 		err  error
 	}
 	done := make(chan result, 1)
 	a.postUI(func() {
-		if requestCtx.Err() != nil || runCtx.Err() != nil || generation != a.generation || !a.online || !slices.Contains(a.vnc.runs, run) {
+		if requestCtx.Err() != nil || runCtx.Err() != nil || generation != a.epoch.Load() || !a.online || !slices.Contains(a.vnc.runs, run) {
 			done <- result{err: context.Canceled}
 			return
 		}

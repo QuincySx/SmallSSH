@@ -213,8 +213,9 @@ func (a *app) measureConnectionRoutes() {
 	key := a.routeMeasurementKey()
 	ctx, seq, gen := a.editorOperation("route-measure")
 	a.connection.message = tr(nil, "正在比较连接路径，尚未登录目标服务器…")
+	cli := a.client
 	go func() {
-		result, e := a.client.CallWithOwner(ctx, query, owner)
+		result, e := cli.CallWithOwner(ctx, query, owner)
 		a.postUI(func() {
 			if !a.editorCurrent(seq, gen) {
 				return

@@ -8,7 +8,7 @@ import (
 
 func TestPresenceForegroundDockIsIndependentOfBackgroundPreference(t *testing.T) {
 	no := false
-	a := &app{behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}
+	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}}
 	var events []string
 	fakePresence(a, &events)
 	a.restorePresence()
@@ -34,14 +34,14 @@ func TestPresenceForegroundDockIsIndependentOfBackgroundPreference(t *testing.T)
 
 func TestPresenceHidesOwnedWindowsAndNeverRevivesAClosedVNC(t *testing.T) {
 	no := false
-	a := &app{behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}
+	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}}
 	var events []string
 	fakePresence(a, &events)
 	a.restorePresence()
 	tools, file, hidden := &fakeToolsWindow{}, &fakeToolsWindow{}, &fakeToolsWindow{}
 	tools.Show()
 	file.Show()
-	a.toolsWin, a.editorWin, a.settingsWin = tools, file, hidden
+	a.toolsWin.handle, a.editorWin.handle, a.settingsWin.handle = tools, file, hidden
 	viewer := &fakeToolsWindow{onClosed: func() {}}
 	viewer.Show()
 	cancelled := 0
@@ -92,11 +92,11 @@ func TestVNCLateWindowCreationStaysHiddenDuringResidency(t *testing.T) {
 
 func TestPresenceVisibilityNeverRevealsHiddenDevelopmentStartup(t *testing.T) {
 	no := false
-	a := &app{startup: startupState{background: true}, behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}
+	a := &app{appShell: appShell{startup: startupState{background: true}, behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}}}
 	var events []string
 	fakePresence(a, &events)
 	window := &fakeToolsWindow{}
-	a.toolsWin = window
+	a.toolsWin.handle = window
 	if a.showPresenceWindow(window) {
 		t.Fatal("hidden startup showed a window")
 	}

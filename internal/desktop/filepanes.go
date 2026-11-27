@@ -64,7 +64,7 @@ func (a *app) fileArea(c *ui.Context) {
 			if components.SVGButton(c, components.ExpandPanelIcon, label).Disabled(len(tabs) == 0).Clicked() {
 				a.openWorkspaceTool(a.dock)
 			}
-			if a.fileExpanded && !a.renderingToolsWindow {
+			if a.fileExpanded && !a.toolsWin.rendering {
 				if components.Button(c, tr(c, "恢复分栏")).Label(tr(c, "恢复终端分栏")).Height(28).Clicked() {
 					a.fileExpanded = false
 				}
@@ -92,9 +92,9 @@ func (a *app) fileArea(c *ui.Context) {
 				a.setToolsHidden(true)
 			}
 		}, components.PanelBarOptions{Tab: func(tab ui.Element, kind int) {
-			tab.Drag(terminalTabDrag{owner: a, generation: a.generation, fromDock: true, dockKind: kind, toolSource: a.currentTerminal()})
+			tab.Drag(terminalTabDrag{owner: a, generation: a.epoch.Load(), fromDock: true, dockKind: kind, toolSource: a.currentTerminal()})
 		}})
-		if a.toolsDetached != a.renderingToolsWindow || a.toolsHidden {
+		if a.toolsDetached != a.toolsWin.rendering || a.toolsHidden {
 			return
 		}
 		if len(tabs) == 0 {
@@ -296,7 +296,7 @@ func (a *app) fileList(c *ui.Context, p *filePane, b *directoryBrowser) {
 	// The modified column follows the room the list actually has: a wide
 	// bottom dock shows it, a narrow card or right dock leaves it to the
 	// name. Before the first layout, the container's usual size decides.
-	showModified := a.fileExpanded || a.renderingToolsWindow || a.filesTabSelected || a.renderingWorkspaceTool != nil && a.renderingWorkspaceTool.kind == toolFiles
+	showModified := a.fileExpanded || a.toolsWin.rendering || a.filesTabSelected || a.renderingWorkspaceTool != nil && a.renderingWorkspaceTool.kind == toolFiles
 	if b.tableWidth > 0 {
 		showModified = b.tableWidth >= components.FileListModifiedMinWidth
 	}

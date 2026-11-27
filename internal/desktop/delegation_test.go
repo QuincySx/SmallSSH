@@ -15,7 +15,7 @@ func TestGrantApprovalShowsScopePairingAndRevokesWithoutAnotherPassword(t *testi
 	for _, permission := range []string{"read", "full"} {
 		t.Run(permission, func(t *testing.T) {
 			h := newConnectionFlowHarness(t)
-			if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.Vault); err != nil {
+			if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.OwnerVault()); err != nil {
 				t.Fatal(err)
 			}
 			r, d, err := h.a.client.RequestSession(h.ctx, "fixture", "unverified fixture client", permission, 2*time.Hour, 15*time.Minute)

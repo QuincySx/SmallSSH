@@ -25,9 +25,9 @@ func TestFilePropertiesSnapshotsWithoutWindows(t *testing.T) {
 	for _, variant := range []string{"light", "dark", "compact", "compact-scrolled", "error"} {
 		t.Run(variant, func(t *testing.T) {
 			a := filePresentationDemo()
-			a.renderingToolsWindow = true
+			a.toolsWin.rendering = true
 			a.openFileProperties(a.primaryFilePane, "/srv/site")
-			a.renderingToolsWindow = false
+			a.toolsWin.rendering = false
 			s := a.prompt.properties
 			s.loaded(testPropertiesInfo())
 			width, height := 960, 720

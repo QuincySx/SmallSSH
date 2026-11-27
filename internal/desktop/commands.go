@@ -556,7 +556,7 @@ func (a *app) runSnippetFor(command snippet.Command, target *session) {
 	}
 	state := &snippetRunState{command: command.Clone(), target: target, label: label, system: system, skip: command.SkipConfirm}
 	a.fillSnippetValues(state)
-	a.prompt = promptState{open: true, detached: a.toolsWindowFocused(), title: tr(nil, "执行常用命令"), target: state.label, generation: a.generation, snippet: state}
+	a.prompt = promptState{open: true, detached: a.toolsWindowFocused(), title: tr(nil, "执行常用命令"), target: state.label, generation: a.epoch.Load(), snippet: state}
 	a.invalidateWindows()
 }
 
@@ -661,7 +661,7 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 	if err != nil {
 		return
 	}
-	cli, gen, ctx, load := a.client, a.generation, a.operationContext(), a.snippetLoad
+	cli, gen, ctx, load := a.client, a.epoch.Load(), a.operationContext(), a.snippetLoad
 	command = command.Clone()
 	a.busy = true
 	go func() {
@@ -670,7 +670,7 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 		cancel()
 		if err != nil {
 			a.postUI(func() {
-				if a.generation != gen {
+				if a.epoch.Load() != gen {
 					return
 				}
 				a.busy = false
@@ -684,7 +684,7 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 		commands, listErr := cli.ListSnippets(listCtx, owner)
 		cancel()
 		a.postUI(func() {
-			if a.generation != gen {
+			if a.epoch.Load() != gen {
 				return
 			}
 			a.busy = false
@@ -714,7 +714,7 @@ func (a *app) loadSnippets() {
 	if err != nil {
 		return
 	}
-	cli, gen, ctx := a.client, a.generation, a.operationContext()
+	cli, gen, ctx := a.client, a.epoch.Load(), a.operationContext()
 	a.snippetLoad++
 	load := a.snippetLoad
 	go func() {
@@ -722,7 +722,7 @@ func (a *app) loadSnippets() {
 		commands, err := cli.ListSnippets(listCtx, owner)
 		cancel()
 		a.postUI(func() {
-			if a.generation != gen || load != a.snippetLoad {
+			if a.epoch.Load() != gen || load != a.snippetLoad {
 				return
 			}
 			if err != nil {

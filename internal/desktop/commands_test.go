@@ -17,11 +17,17 @@ func TestDeletingSystemVariantsKeepsRemainingBodiesAndParameters(t *testing.T) {
 		{OS: snippet.OSRedHat, Body: "echo redhat $2"},
 		{OS: snippet.OSAlpine, Body: "echo alpine $1"},
 	}
-	a := &app{online: true, snippetOpen: true, snippetForm: snippet.Command{
-		ID: "variants", Name: "variants", Body: "echo $1",
-		Variants: append([]snippet.Variant(nil), variants...),
-		Args:     []snippet.Arg{{Preset: "keep"}, {}, {}},
-	}}
+	a := &app{
+		online: true,
+		appSnippets: appSnippets{
+			snippetOpen: true,
+			snippetForm: snippet.Command{
+				ID: "variants", Name: "variants", Body: "echo $1",
+				Variants: append([]snippet.Variant(nil), variants...),
+				Args:     []snippet.Arg{{Preset: "keep"}, {}, {}},
+			},
+		},
+	}
 	tt := ui.NewTester(a.snippetDialog, 760, 900)
 	for i := range variants {
 		if err := tt.Click("删除系统命令"); err != nil {
@@ -53,7 +59,7 @@ func commandFixture() []snippet.Command {
 }
 
 func TestSavedCommandsFilterByCategoryWithoutTheDraftFooter(t *testing.T) {
-	a := &app{snippets: commandFixture(), snippetSelected: -1}
+	a := &app{appSnippets: appSnippets{snippets: commandFixture(), snippetSelected: -1}}
 	tt := ui.NewTester(a.commandsView, 760, 360)
 	for _, name := range []string{"部署前端", "系统更新", "查看磁盘"} {
 		if !tt.HasText(name) {
@@ -244,7 +250,7 @@ func TestSnippetRunDialogPrefillsPresetsAndBlocksInvalidValues(t *testing.T) {
 	command := snippet.Command{ID: "kill", Name: "结束进程", Body: "kill -$1 $2",
 		Args: []snippet.Arg{{Type: snippet.TypeInt, Preset: "9"}, {Type: snippet.TypeInt, Preset: "4242"}}}
 	state := &snippetRunState{command: command, label: "Web", system: snippet.OSDefault, skip: false}
-	a := &app{online: true, sessions: []*session{{name: "Web"}}}
+	a := &app{online: true, appTerminals: appTerminals{sessions: []*session{{name: "Web"}}}}
 	a.fillSnippetValues(state)
 	a.prompt = promptState{open: true, snippet: state, target: state.label}
 	tt := ui.NewTester(a.promptView, 560, 560)
@@ -313,7 +319,7 @@ func TestSnippetEditorTypingAPlaceholderCreatesItsInput(t *testing.T) {
 }
 
 func TestSnippetEditorDetectsPlaceholdersOnDemandAndKeepsSystemVariants(t *testing.T) {
-	a := &app{online: true, snippets: commandFixture()}
+	a := &app{online: true, appSnippets: appSnippets{snippets: commandFixture()}}
 	a.newSnippet()
 	a.snippetForm.Name = "更新"
 	a.snippetForm.Body = "sudo apt upgrade -y $1"

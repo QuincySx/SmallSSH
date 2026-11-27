@@ -31,7 +31,7 @@ func TestSSHIdentitySettingsOfflineSnapshots(t *testing.T) {
 		for _, width := range []int{720, 1080} {
 			name := map[bool]string{false: "light", true: "dark"}[dark] + "-" + strconv.Itoa(width)
 			t.Run(name, func(t *testing.T) {
-				a := &app{settingsSection: settingsIdentities, identities: offlineIdentities()}
+				a := &app{appShell: appShell{settingsSection: settingsIdentities}, appAuth: appAuth{identities: offlineIdentities()}}
 				tt := ui.NewTester(func(c *ui.Context) { components.ApplyTheme(c, false); a.settingsView(c) }, width, 900)
 				tt.SetDark(dark)
 				tt.SetTitleBar(ui.TitleBar{Height: 48, Left: 70})

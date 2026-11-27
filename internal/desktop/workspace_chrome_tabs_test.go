@@ -9,7 +9,7 @@ import (
 )
 
 func TestWorkspaceChromeOwnsRealTerminalTabs(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, toolsHidden: true, sessions: []*session{{name: "First", host: "a"}, {name: "Second", host: "b"}}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appLayout: appLayout{toolsHidden: true}, appTerminals: appTerminals{sessions: []*session{{name: "First", host: "a"}, {name: "Second", host: "b"}}}}
 	a.ensureTerminalGroups()
 	a.splitExistingTerminal(a.sessions[1])
 	first, second := a.sessions[0], a.sessions[1]
@@ -68,7 +68,7 @@ func TestWorkspaceChromeOwnsRealTerminalTabs(t *testing.T) {
 }
 
 func TestWorkspaceChromeFileTabKeepsTerminalTabs(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, filesTabOpen: true, sessions: []*session{{name: "First", host: "a"}}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appLayout: appLayout{filesTabOpen: true}, appTerminals: appTerminals{sessions: []*session{{name: "First", host: "a"}}}}
 	first := a.sessions[0]
 	tt := ui.NewTester(a.workspaceHeader, 1000, 70)
 	// Promoted tools are peer tabs in the same strip, not separate chrome buttons.

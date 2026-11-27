@@ -69,11 +69,19 @@ func projectResourceValues(p monitor.ComposeProject) (string, string) {
 		projectMetric(size(p.Memory), p.MemorySamples, p.ResourceContainers, p.Unknown > 0)
 }
 
+// dockerContainersIncomplete reports whether the container list may be missing
+// members. A background service from before ContainersIncomplete existed only
+// describes it in Note, and used one truncation text for containers and images
+// alike, so that exact text still counts until such a service is gone.
+func dockerContainersIncomplete(d *monitor.DockerInfo) bool {
+	return d.ContainersIncomplete || strings.Contains(d.Note, "容器清单读取不完整") || strings.Contains(d.Note, "1024 项；清单已截断")
+}
+
 func composeUpdateIssue(rows []monitor.Container, d *monitor.DockerInfo) string {
 	if len(rows) == 0 || d == nil {
 		return tr(nil, "未发现项目容器")
 	}
-	if strings.Contains(d.Note, "容器清单读取不完整") || strings.Contains(d.Note, "清单已截断") {
+	if dockerContainersIncomplete(d) {
 		return tr(nil, "容器清单不完整，无法确认项目范围，请刷新后重试")
 	}
 	representative := rows[0]

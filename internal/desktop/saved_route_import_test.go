@@ -30,7 +30,7 @@ func TestSavedRouteImportSnellV6ObjectAndArray(t *testing.T) {
 		if a.prompt.route != nil || len(a.routes) != 1 {
 			t.Fatal("v6 route was not saved")
 		}
-		route, err := h.server.Vault.ResolveRoute(a.form)
+		route, err := h.server.OwnerVault().ResolveRoute(a.form)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -76,7 +76,7 @@ func TestSavedRouteImportPreviewSaveRedactEditAndCancel(t *testing.T) {
 	if a.prompt.route != nil || len(a.routes) != 1 || a.form.Network.RouteID != a.routes[0].ID {
 		t.Fatal("imported route not saved and selected")
 	}
-	route, err := h.server.Vault.ResolveRoute(a.form)
+	route, err := h.server.OwnerVault().ResolveRoute(a.form)
 	if err != nil || !strings.Contains(route[0].Network.Proxy.Password, "synthetic-import-ui-secret") {
 		t.Fatal("imported credential not stored", err)
 	}
@@ -98,7 +98,7 @@ func TestSavedRouteImportPreviewSaveRedactEditAndCancel(t *testing.T) {
 	if a.prompt.route != nil {
 		t.Fatal("reimport failed", a.prompt.route.error)
 	}
-	updated, err := h.server.Vault.ResolveRoute(a.form)
+	updated, err := h.server.OwnerVault().ResolveRoute(a.form)
 	if err != nil || updated[0].Network.Proxy.Mode != "hysteria2" || updated[0].Network.Proxy.Address != "updated.invalid:444" || !strings.Contains(updated[0].Network.Proxy.Password, "synthetic-replacement-ui-secret") || route[0].Network.Proxy.Mode != "anytls" {
 		t.Fatal("reimport lost configuration or mutated old snapshot", err)
 	}
@@ -110,7 +110,7 @@ func TestSavedRouteImportPreviewSaveRedactEditAndCancel(t *testing.T) {
 		t.Fatal("invalid configuration accepted or error exposed credential")
 	}
 	h.click("取消")
-	still, err := h.server.Vault.ResolveRoute(a.form)
+	still, err := h.server.OwnerVault().ResolveRoute(a.form)
 	if err != nil || still[0].Network.Proxy != updated[0].Network.Proxy {
 		t.Fatal("cancelled import changed saved route", err)
 	}

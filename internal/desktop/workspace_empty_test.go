@@ -24,7 +24,7 @@ func TestWorkspaceEmptyStatesAndSearchFocus(t *testing.T) {
 	} {
 		for _, canvas := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/canvas=%t", state.name, canvas), func(t *testing.T) {
-				a := &app{workspaceCanvas: canvas, ctx: context.Background(), online: true, page: 1, sidebarHidden: true, sidebarWidth: 190, connections: state.connections, selected: state.selected, search: state.search}
+				a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{sidebarHidden: true, sidebarWidth: 190, connections: state.connections, selected: state.selected, search: state.search}, appLayout: appLayout{workspaceCanvas: canvas}}
 				tt := ui.NewTester(a.view, 1000, 760)
 				empty := ui.NewTester(a.emptyTerminalGroup, 600, 400)
 				if !empty.HasText(state.title) || !empty.HasText(state.action) || !tt.HasText(state.action) || len(a.sessions) != 0 || len(a.connecting) != 0 {
@@ -58,7 +58,7 @@ func TestWorkspaceEmptyStatesAndSearchFocus(t *testing.T) {
 }
 
 func TestWorkspaceEmptySelectionUsesPublicName(t *testing.T) {
-	a := &app{online: true, page: 1, selected: "opaque-id", connections: []vault.Summary{{ID: "opaque-id", Host: "192.0.2.10"}}}
+	a := &app{online: true, page: 1, appConnections: appConnections{selected: "opaque-id", connections: []vault.Summary{{ID: "opaque-id", Host: "192.0.2.10"}}}}
 	tt := ui.NewTester(a.emptyTerminalGroup, 600, 400)
 	if !tt.HasText("192.0.2.10") || tt.HasText("opaque-id") || !tt.HasText("连接终端") {
 		t.Fatal("empty terminal exposed an opaque identifier", tt.Texts())
@@ -72,7 +72,7 @@ func TestWorkspaceEmptySelectionUsesPublicName(t *testing.T) {
 
 func TestWorkspaceConnectionRowsStayCompactInBothSidebarModes(t *testing.T) {
 	for _, compact := range []bool{false, true} {
-		a := &app{online: true, page: 1, connections: []vault.Summary{{ID: "a", Name: "First"}, {ID: "b", Name: "Second"}}}
+		a := &app{online: true, page: 1, appConnections: appConnections{connections: []vault.Summary{{ID: "a", Name: "First"}, {ID: "b", Name: "Second"}}}}
 		width := 220
 		if compact {
 			width = 48
@@ -90,7 +90,7 @@ func TestWorkspaceOpenTabsDoNotDependOnSidebarSelection(t *testing.T) {
 	for _, canvas := range []bool{false, true} {
 		t.Run(fmt.Sprintf("canvas=%t", canvas), func(t *testing.T) {
 			opened := &session{name: "Retained view", host: "example"}
-			a := &app{online: true, page: 1, workspaceCanvas: canvas, sessions: []*session{opened}}
+			a := &app{online: true, page: 1, appLayout: appLayout{workspaceCanvas: canvas}, appTerminals: appTerminals{sessions: []*session{opened}}}
 			tt := ui.NewTester(a.workspaceHeader, 1000, 70)
 			label := "关闭标签：Retained view"
 			if canvas {

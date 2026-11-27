@@ -12,10 +12,10 @@ const (
 )
 
 func (a *app) currentDialogHost() dialogHost {
-	if a.renderingEditorWindow || a.editorWindowFocused() {
+	if a.editorWin.rendering || a.editorWindowFocused() {
 		return dialogHostEditor
 	}
-	if a.renderingSettingsWindow || a.settingsWin != nil && a.settingsWin.IsFocused() {
+	if a.settingsWin.focused() {
 		return dialogHostSettings
 	}
 	if a.toolsWindowFocused() {
@@ -30,7 +30,7 @@ func (a *app) promptForHost(c *ui.Context, host dialogHost) {
 	if owner == dialogHostMain && a.prompt.detached && a.toolsDetached && !a.toolsHidden {
 		owner = dialogHostTools
 	}
-	if owner == dialogHostEditor && a.editorWin == nil && !a.editorWindowPending {
+	if owner == dialogHostEditor && a.editorWin.handle == nil && !a.editorWin.pending {
 		owner = dialogHostMain
 	}
 	if owner == dialogHostSettings && !a.settingsOpen {

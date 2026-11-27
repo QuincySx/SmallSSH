@@ -305,7 +305,7 @@ func (a *app) resourceDetail(c *ui.Context, sess *session) {
 }
 
 func (a *app) detailHeadline(c *ui.Context, value, note string) {
-	if !a.fileExpanded && !a.toolsDockRight(c) && !a.renderingToolsWindow && a.resourceContentWidth(c) >= 520 {
+	if !a.fileExpanded && !a.toolsDockRight(c) && !a.toolsWin.rendering && a.resourceContentWidth(c) >= 520 {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Text(c, value).FontSize(20).Bold().SingleLine()
 			ui.Text(c, note).FontSize(11).TextColor(c.Theme().TextMuted).Grow(1).MinWidth(0).SingleLine().Tooltip(note)
@@ -321,7 +321,7 @@ func (a *app) detailHeadline(c *ui.Context, value, note string) {
 // Fit the primary trend to the bottom dock; secondary data remains scrollable.
 // Derive from current layout preferences rather than stale element bounds.
 func (a *app) resourceChartHeight(c *ui.Context) float32 {
-	if a.fileExpanded || a.toolsDockRight(c) || a.renderingToolsWindow {
+	if a.fileExpanded || a.toolsDockRight(c) || a.toolsWin.rendering {
 		return 178
 	}
 	_, height := c.Size()
@@ -491,7 +491,7 @@ func (a *app) statusPaneWidth(c *ui.Context) float32 {
 		return a.workspaceToolBounds.W
 	}
 	w, _ := c.Size()
-	if a.renderingToolsWindow {
+	if a.toolsWin.rendering {
 		return w - 18
 	}
 	sidebar := a.sidebarWidth

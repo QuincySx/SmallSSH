@@ -15,11 +15,11 @@ func TestTemporaryRouteTerminalReconnectDerivedTabsAndFiles(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
 	p.Network.Proxy = connectcfg.Proxy{Mode: "http", Address: "127.0.0.1:1"}
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 		t.Fatal(err)
 	}
 	a := h.a
-	a.page, a.selected, a.connections = 1, p.ID, h.server.Vault.Summaries()
+	a.page, a.selected, a.connections = 1, p.ID, h.server.OwnerVault().Summaries()
 	route := connectcfg.RouteSelection{Mode: "direct"}
 	a.openShellForHostAfter(p.ID, true, nil, route)
 	h.wait(func() bool { return readyTerminalCount(a) == 1 })

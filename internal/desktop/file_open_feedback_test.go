@@ -57,7 +57,7 @@ func TestDirectoryNavigationImmediatelyShowsLoadingAtDestination(t *testing.T) {
 	// completion and creates no native window or network request.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{ctx: ctx, dispatch: func(func()) {}, directorySlots: make(chan struct{}, 1)}
+	a := &app{ctx: ctx, dispatch: func(func()) {}, appFiles: appFiles{directorySlots: make(chan struct{}, 1)}}
 	a.directorySlots <- struct{}{}
 	a.ensureFileLayout()
 	p := a.localFilePane
@@ -79,7 +79,7 @@ func TestDirectoryNavigationImmediatelyShowsLoadingAtDestination(t *testing.T) {
 func TestDirectoryLoadingKeepsTheListKeyboardFocus(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
-		a := &app{ctx: ctx, dispatch: func(func()) {}, directorySlots: make(chan struct{}, 1)}
+		a := &app{ctx: ctx, dispatch: func(func()) {}, appFiles: appFiles{directorySlots: make(chan struct{}, 1)}}
 		a.directorySlots <- struct{}{} // Hold the listing until the test delivers it.
 		a.ensureFileLayout()
 		p := a.localFilePane
@@ -123,7 +123,7 @@ func TestDirectoryLoadingKeepsTheListKeyboardFocus(t *testing.T) {
 func TestDirectoryLoadingPlaceholderKeepsTheParentKey(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	a := &app{ctx: ctx, dispatch: func(func()) {}, directorySlots: make(chan struct{}, 1)}
+	a := &app{ctx: ctx, dispatch: func(func()) {}, appFiles: appFiles{directorySlots: make(chan struct{}, 1)}}
 	a.directorySlots <- struct{}{}
 	a.ensureFileLayout()
 	p := a.localFilePane

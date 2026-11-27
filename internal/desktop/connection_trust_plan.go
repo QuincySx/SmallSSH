@@ -108,7 +108,7 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 		ready()
 		return
 	}
-	gen, cli := a.generation, a.client
+	gen, cli := a.epoch.Load(), a.client
 	finished := false
 	var stop func() bool
 	finish := func(err error) {
@@ -119,7 +119,7 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 		if stop != nil {
 			stop()
 		}
-		if gen != a.generation || !a.online {
+		if gen != a.epoch.Load() || !a.online {
 			return
 		}
 		if err != nil {
@@ -146,7 +146,7 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 		go func() {
 			result, err := cli.CallWithOwner(ctx, hostIdentityQuery(step.target, step.route), owner)
 			a.postUI(func() {
-				if finished || gen != a.generation || !a.online {
+				if finished || gen != a.epoch.Load() || !a.online {
 					return
 				}
 				if ctx.Err() != nil {
@@ -163,7 +163,7 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 				}
 				identity := *result.HostIdentity
 				a.showHostIdentityPrompt(step.target, identity, func() {
-					if finished || gen != a.generation || !a.online {
+					if finished || gen != a.epoch.Load() || !a.online {
 						return
 					}
 					if ctx.Err() != nil {
@@ -173,9 +173,9 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 					go func() {
 						saveCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 						defer cancel()
-						err := cli.SaveHostTrust(saveCtx, vault.HostTrustChange{ID: step.target.ID, Host: step.target.Host, Port: step.target.Port, Previous: step.target.Fingerprint, Fingerprint: identity.Fingerprint}, owner)
+						err := cli.SaveHostTrust(saveCtx, vault.HostTrustChange{ID: step.target.ID, Host: step.target.Host, Port: step.target.Port, Previous: step.target.Fingerprint, Fingerprint: identity.Fingerprint, Algorithm: identity.Algorithm}, owner)
 						a.postUI(func() {
-							if finished || gen != a.generation || !a.online {
+							if finished || gen != a.epoch.Load() || !a.online {
 								return
 							}
 							if err != nil {
@@ -185,6 +185,7 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 							for i, p := range a.connections {
 								if p.ID == step.target.ID && p.Host == step.target.Host && p.Port == step.target.Port {
 									a.connections[i].Fingerprint = identity.Fingerprint
+									a.connections[i].HostKeyAlgorithm = identity.Algorithm
 								}
 							}
 							next(index + 1)

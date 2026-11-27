@@ -48,7 +48,7 @@ func TestConnectionUISaveThenExplicitConnectCreatesWorkingTerminal(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	updates := make(chan func(), 64)
-	a := &app{ctx: ctx, dir: dir, client: client.Client{Dir: dir, Owner: server.Vault}, online: true, server: testDesktopSession(server), dispatch: func(fn func()) { updates <- fn }}
+	a := &app{ctx: ctx, dir: dir, client: client.Client{Dir: dir, Owner: server.OwnerVault()}, online: true, server: testDesktopSession(server), dispatch: func(fn func()) { updates <- fn }}
 	a.newConnection()
 	a.form = f.Profile()
 	a.form.ID = "new-ui-terminal"
@@ -208,7 +208,7 @@ func TestConnectionFormChangedHostIdentityRequiresExplicitRecheck(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.editConnection()
 	h.ui.Frame()
@@ -253,14 +253,14 @@ func TestUnlockedDesktopDoubleClickConnectsWithoutPasswordAndCloseStopsStream(t 
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
 	p.Name = "已保存的服务器"
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	pending, _, err := h.a.client.Request(h.ctx, approval.Operation{Host: p.ID, Kind: "exec", Command: "printf external", Client: "unverified AI"}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.page = 1
 	h.a.sidebarWidth = 190
 	h.a.toolsHidden = true
@@ -298,10 +298,10 @@ func TestUnlockedDesktopDoubleClickConnectsWithoutPasswordAndCloseStopsStream(t 
 func TestPendingConnectionDoesNotDiscardNewDraftAndReconnectReplacesOldTab(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.openShell()
@@ -338,11 +338,11 @@ func TestRepeatedConnectionRailDoubleClicksCreateIndependentTerminals(t *testing
 			other := p
 			other.ID, other.Name = "other-sidebar-server", "仅选中的另一服务器"
 			for _, profile := range []vault.Profile{p, other} {
-				if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.Vault); err != nil {
+				if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.OwnerVault()); err != nil {
 					t.Fatal(err)
 				}
 			}
-			h.a.connections = h.server.Vault.Summaries()
+			h.a.connections = h.server.OwnerVault().Summaries()
 			h.a.page = 1
 			h.a.ensurePanes()
 			width := 248
@@ -409,7 +409,7 @@ func TestRepeatedConnectionRailDoubleClicksCreateIndependentTerminals(t *testing
 func TestCancelPendingTerminalOpensDropsQueuedNewTabs(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.a.page, h.a.selected = 1, p.ID
@@ -443,10 +443,10 @@ func TestFailedTerminalOpenDropsQueuedRequests(t *testing.T) {
 	}
 	p := h.fixture.Profile()
 	p.ID = "missing-test-connection"
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	first := h.a.sessions[0]
 	h.a.activateTerminal(first, true)
 	h.ui.Frame()
@@ -463,7 +463,7 @@ func TestFailedTerminalOpenDropsQueuedRequests(t *testing.T) {
 func TestCancelledTerminalOpenKeepsLaterNewRequest(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.a.page, h.a.selected = 1, p.ID

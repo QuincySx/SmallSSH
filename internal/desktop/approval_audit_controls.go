@@ -122,7 +122,7 @@ func (a *app) exportAuditHistory(format string) {
 	if destination == "" {
 		return
 	}
-	q, cli, gen, seq := s.query, a.client, a.generation, s.sequence
+	q, cli, gen, seq := s.query, a.client, a.epoch.Load(), s.sequence
 	s.exporting = true
 	ctx, cancel := context.WithTimeout(a.operationContext(), 2*time.Minute)
 	go func() {
@@ -144,7 +144,7 @@ func (a *app) exportAuditHistory(format string) {
 			}
 		}
 		a.postUI(func() {
-			if gen != a.generation {
+			if gen != a.epoch.Load() {
 				return
 			}
 			a.approvalHistory.exporting = false

@@ -341,14 +341,14 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 	request := &directoryLoad{ctx: ctx, cancel: cancel, navigate: navigate, seq: b.seq}
 	b.loading[dir] = request
 	delete(b.loadError, dir)
-	gen, slots := a.generation, a.directorySlots
+	gen, slots := a.epoch.Load(), a.directorySlots
 	finish := func(fs []sshdata.File, e error) {
 		if b.loading[dir] != request {
 			return
 		}
 		delete(b.loading, dir)
 		defer cancel()
-		if gen != a.generation || ctx.Err() != nil {
+		if gen != a.epoch.Load() || ctx.Err() != nil {
 			return
 		}
 		if e != nil {
@@ -547,7 +547,7 @@ func (a *app) saveLocalEditor(name string, create bool) {
 	}
 	document := a.edit
 	content := []byte(editorBufferText(document.Buffer))
-	doc, old, gen, buffer := a.editPath, a.editHash, a.generation, document.Buffer
+	doc, old, gen, buffer := a.editPath, a.editHash, a.epoch.Load(), document.Buffer
 	a.busy = true
 	a.editorSaving = document
 	go func() {
@@ -556,7 +556,7 @@ func (a *app) saveLocalEditor(name string, create bool) {
 			if a.editorSaving == document {
 				a.editorSaving = nil
 			}
-			if a.generation != gen {
+			if a.epoch.Load() != gen {
 				return
 			}
 			a.busy = false
@@ -678,11 +678,11 @@ func (a *app) fileOperationAt(p *filePane, dir string, fs []sshdata.File, kind s
 			a.status = ""
 		}
 		if local {
-			gen := a.generation
+			gen := a.epoch.Load()
 			a.work(func() (func(), error) {
 				e := mutateLocal(kind, name, dest, mode)
 				return func() {
-					if gen == a.generation {
+					if gen == a.epoch.Load() {
 						complete()
 						if p.endpoint == endpoint && b.dir == dir {
 							a.loadDirectory(p, dir, true)
@@ -781,7 +781,7 @@ func mutateLocal(kind, name, dest string, mode uint32) error {
 		if err != nil {
 			if st, statErr := os.Lstat(name); statErr == nil && st.IsDir() {
 				if entries, readErr := os.ReadDir(name); readErr == nil && len(entries) > 0 {
-					return fmt.Errorf("%s: %w", tr(nil, "目录不是空的"), err)
+					return fmt.Errorf("%w: %w", sshdata.ErrDirectoryNotEmpty, err)
 				}
 			}
 		}

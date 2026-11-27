@@ -115,6 +115,6 @@ func (a *app) compactApprovalReview(c *ui.Context, r approval.Request, lifetimes
 				}
 			})
 		})
-		requestOperationReview(c, r)
+		requestOperationReview(c, r, true)
 	})
 }

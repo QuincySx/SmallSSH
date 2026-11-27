@@ -49,7 +49,7 @@ func TestDockerWorkflowSnapshotsWithoutWindows(t *testing.T) {
 			view, width, height := a.view, 1150, 820
 			if strings.HasSuffix(variant, "small") {
 				a.toolsDetached = true
-				a.renderingToolsWindow = true
+				a.toolsWin.rendering = true
 				view, width, height = a.detachedToolsView, 640, 480
 			}
 			if variant == "logs-right" {
@@ -102,7 +102,7 @@ func TestDockerWorkflowSnapshotsWithoutWindows(t *testing.T) {
 				a.sessions[0].target = approval.Operation{Kind: "docker-terminal", Docker: serverops.DockerRequest{Target: serverops.DockerTarget{Socket: d.Socket, Engine: d.EngineID, ID: d.Containers[0].ID}, Shell: "sh"}}
 				term.Feed([]byte("/app # uname -a\r\nLinux container 6.12 x86_64 GNU/Linux\r\n/app # ls\r\nconfig  data  node_modules  package.json\r\n/app # "))
 			}
-			a.renderingToolsWindow = false
+			a.toolsWin.rendering = false
 			tt := ui.NewTester(view, width, height)
 			tt.SetDark(variant == "logs-dark")
 			if variant == "task-center" {

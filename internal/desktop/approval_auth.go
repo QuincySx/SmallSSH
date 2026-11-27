@@ -22,12 +22,23 @@ type approvalAuthFlow struct {
 	authenticate func(context.Context, []byte, bool) (*vault.Session, error)
 	denyOwner    func() (client.OwnerProof, error)
 	submit       func(context.Context, approval.Request, bool, client.OwnerProof) error
-	done         func()
-	handled      func()
-	claimAuto    func() bool
+	// bind runs on the UI thread and snapshots the grant terms the background
+	// submission sends; the prompt state may change once the goroutine starts.
+	bind      func(approval.Request, bool) func(context.Context, client.OwnerProof) error
+	done      func()
+	handled   func()
+	claimAuto func() bool
 }
 
 func approvalRequestKey(r approval.Request) string { return r.ID + "\x00" + r.Nonce }
+
+// submission must run on the UI thread. A substituted submit replaces bind.
+func (f *approvalAuthFlow) submission(r approval.Request, allow bool) func(context.Context, client.OwnerProof) error {
+	if submit := f.submit; submit != nil {
+		return func(ctx context.Context, owner client.OwnerProof) error { return submit(ctx, r, allow, owner) }
+	}
+	return f.bind(r, allow)
+}
 
 func (s *approvalPromptState) stopAttempt() {
 	// Invalidate before cancellation: authenticators may still return success.
@@ -132,8 +143,9 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 			return
 		}
 		s.submitting = true
+		send := f.submission(r, false)
 		go func() {
-			err := f.submit(ctx, r, false, owner)
+			err := send(ctx, owner)
 			f.post(func() { finish(err) })
 		}()
 		return
@@ -162,9 +174,10 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 			// After this final gate the decision may be sent. Method switching
 			// stays disabled; cancelling an RPC cannot retract an approval.
 			s.submitting = true
+			send := f.submission(r, true)
 			go func() {
 				defer owner.Close()
-				err := f.submit(ctx, r, true, owner)
+				err := send(ctx, owner)
 				f.post(func() { finish(err) })
 			}()
 		})
@@ -174,7 +187,7 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, post func(func()), current func() bool, done func()) {
 	state.requestKey = approvalRequestKey(r)
 	a.initializeApprovalGrant(r, state)
-	auth, dir, cli, store := a.auth, a.dir, a.client, a.quickStore()
+	auth, dir, cli, store := a.approvalAuth(state.host), a.dir, a.client, a.quickStore()
 	epoch := a.epoch.Load()
 	if state.host != nil && auth != nil && auth.SupportsEmbedded() {
 		state.presentation = systemauth.NewEmbeddedPresentation(mygo.RunOnMain)
@@ -208,7 +221,7 @@ func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, p
 			return vault.Read(vault.Path(dir), pass)
 		},
 		denyOwner: a.unlockedOwner,
-		submit: func(ctx context.Context, reviewed approval.Request, allow bool, owner client.OwnerProof) error {
+		bind: func(reviewed approval.Request, allow bool) func(context.Context, client.OwnerProof) error {
 			lifetime, idle := 0, 0
 			skipMediumReview := false
 			if allow && reviewed.Operation.Kind == "grant" {
@@ -216,7 +229,9 @@ func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, p
 				idle = state.chosenIdle(reviewed)
 				skipMediumReview = state.skipMediumReview
 			}
-			return cli.DecideReviewedWithTerms(ctx, reviewed, allow, false, lifetime, idle, skipMediumReview, owner)
+			return func(ctx context.Context, owner client.OwnerProof) error {
+				return cli.DecideReviewedWithTerms(ctx, reviewed, allow, false, lifetime, idle, skipMediumReview, owner)
+			}
 		},
 	}
 }

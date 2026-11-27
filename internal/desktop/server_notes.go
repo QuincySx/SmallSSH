@@ -26,7 +26,7 @@ type serverNotesState struct {
 	loading, scanning, saving, expanded, discard, detached bool
 	ctx                                                    context.Context
 	cancel, scanCancel                                     context.CancelFunc
-	generation                                             int
+	generation                                             uint64
 	loadSequence                                           uint64
 	scanSequence                                           uint64
 	summarySource, detailsSource, summary, details         string
@@ -78,7 +78,7 @@ func (a *app) openServerNotes(id string) {
 		return
 	}
 	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), target.ID, connectcfg.RouteSelection{}))
-	s := &serverNotesState{target: target, ctx: ctx, cancel: cancel, generation: a.generation, loading: true, detached: a.toolsWindowFocused()}
+	s := &serverNotesState{target: target, ctx: ctx, cancel: cancel, generation: a.epoch.Load(), loading: true, detached: a.toolsWindowFocused()}
 	a.serverNotes = s
 	a.loadServerNotes(s, owner, target.ID)
 }
@@ -131,7 +131,7 @@ func (a *app) closeServerNotes() {
 }
 
 func (a *app) notesCurrent(s *serverNotesState) bool {
-	return a.online && a.serverNotes == s && s.generation == a.generation && s.ctx.Err() == nil
+	return a.online && a.serverNotes == s && s.generation == a.epoch.Load() && s.ctx.Err() == nil
 }
 
 func (a *app) cancelNotesScan(s *serverNotesState) {
@@ -164,7 +164,7 @@ func (a *app) requestCloseNotes(s *serverNotesState) {
 
 func (a *app) serverNotesDialog(c *ui.Context) {
 	s := a.serverNotes
-	if s == nil || !a.online || s.detached != a.renderingToolsWindow {
+	if s == nil || !a.online || s.detached != a.toolsWin.rendering {
 		return
 	}
 	open := true

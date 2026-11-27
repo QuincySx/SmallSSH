@@ -31,7 +31,7 @@ func TestConnectionCapabilitiesSnapshotsWithoutWindows(t *testing.T) {
 	}
 	for _, variant := range []string{"terminal-network", "terminal-network-bottom", "terminal-network-dark", "hardware", "tunnels", "tunnel-review"} {
 		t.Run(variant, func(t *testing.T) {
-			a := &app{ctx: context.Background(), online: true, selected: "fixture", connections: []vault.Summary{{ID: "fixture", Name: "本机演示连接", Host: "192.0.2.10", User: "example", Port: 22}, {ID: "relay", Name: "自有中转"}}}
+			a := &app{ctx: context.Background(), online: true, appConnections: appConnections{selected: "fixture", connections: []vault.Summary{{ID: "fixture", Name: "本机演示连接", Host: "192.0.2.10", User: "example", Port: 22}, {ID: "relay", Name: "自有中转"}}}}
 			a.newConnection()
 			a.connection.replaceProxy = true
 			a.form.Network.Proxy = connectcfg.Proxy{Mode: "socks5", Address: "127.0.0.1:1080", User: "example"}

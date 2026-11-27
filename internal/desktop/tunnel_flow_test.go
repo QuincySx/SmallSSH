@@ -8,7 +8,7 @@ import (
 )
 
 func tunnelDiagramFixture(kind string) *app {
-	a := &app{ctx: context.Background(), online: true, connections: []vault.Summary{{ID: "diagram", Name: "示例服务器", Host: "192.0.2.10", Port: 22, User: "demo"}}}
+	a := &app{ctx: context.Background(), online: true, appConnections: appConnections{connections: []vault.Summary{{ID: "diagram", Name: "示例服务器", Host: "192.0.2.10", Port: 22, User: "demo"}}}}
 	a.tunnels = tunnelManager{open: true, host: "diagram", kind: kind, listen: "127.0.0.1:8080", target: "127.0.0.1:80"}
 	return a
 }

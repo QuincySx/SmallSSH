@@ -143,7 +143,7 @@ func TestApprovalLateAuthenticationCannotApproveAfterCancellationOrReplacement(t
 				case "nonce":
 					h.state.requestKey = h.request.ID + "\x00new-generation"
 				case "category":
-					a := &app{inlineApproval: h.state}
+					a := &app{appAuth: appAuth{inlineApproval: h.state}}
 					a.selectApprovalCategory(1)
 				case "context":
 					cancel()

@@ -137,7 +137,7 @@ func (a *app) runWindowMenuAction(action menuAction, fromTools bool, sequence ui
 		return
 	}
 	if (action.shortcut == "Cmd+W" || action.shortcut == "Ctrl+Shift+W") && fromTools {
-		if a.toolsDetached && a.toolsWindowSequence == sequence {
+		if a.toolsDetached && a.toolsWin.sequence == sequence {
 			a.setToolsHidden(true)
 		}
 		return

@@ -37,7 +37,7 @@ func TestDelegationApprovalSnapshotsWithoutWindows(t *testing.T) {
 				name += "-dark"
 			}
 			t.Run(name, func(t *testing.T) {
-				a := &app{ctx: context.Background(), online: true, page: 3, sidebarWidth: 196, selected: "demo", groups: map[string]*bool{}, connections: []vault.Summary{{ID: "demo", Name: "演示服务器", Group: "个人服务", Host: "192.0.2.10", Port: 22, User: "deploy"}}}
+				a := &app{ctx: context.Background(), online: true, page: 3, appConnections: appConnections{sidebarWidth: 196, selected: "demo", groups: map[string]*bool{}, connections: []vault.Summary{{ID: "demo", Name: "演示服务器", Group: "个人服务", Host: "192.0.2.10", Port: 22, User: "deploy"}}}}
 				a.requests = []approval.Request{{ID: "demo-parent-authorization", Status: "pending", Expires: time.Date(2026, 10, 21, 12, 5, 0, 0, time.UTC), Operation: approval.Operation{Host: "demo", Endpoint: "deploy@192.0.2.10:22", HostFingerprint: "SHA256:DEMO_HOST_FINGERPRINT", Client: "演示 AI 工具", Kind: "grant", Grant: approval.GrantScope{PublicKey: base64.RawURLEncoding.EncodeToString(pub), Permission: permission, LifetimeSeconds: 7200, IdleSeconds: 900}}}}
 				tt := ui.NewTester(a.workspaceView, 1280, 900)
 				tt.SetDark(dark)

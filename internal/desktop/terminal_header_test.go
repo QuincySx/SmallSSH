@@ -10,7 +10,7 @@ import (
 
 func terminalHeaderFixture(t *testing.T, count int) (*app, *ui.Tester) {
 	t.Helper()
-	a := &app{online: true, page: 1, toolsHidden: true}
+	a := &app{online: true, page: 1, appLayout: appLayout{toolsHidden: true}}
 	for i := range count {
 		a.sessions = append(a.sessions, &session{name: fmt.Sprintf("tab-%02d", i), host: "same"})
 	}

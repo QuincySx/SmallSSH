@@ -104,7 +104,7 @@ type fileContextPopup struct {
 	dir          string
 	name         string
 	files        []sshdata.File
-	generation   int
+	generation   uint64
 	online       bool
 	sequence     uint64
 	tool         *workspaceToolTab
@@ -116,7 +116,7 @@ type fileContextPopup struct {
 }
 
 func (a *app) fileContextPopupValid(p *filePane, popup *fileContextPopup) bool {
-	if popup == nil || !popup.open || p.contextPopup != popup || a.generation != popup.generation || a.online != popup.online || p.endpoint != popup.endpoint || p.browser() != popup.browser {
+	if popup == nil || !popup.open || p.contextPopup != popup || a.epoch.Load() != popup.generation || a.online != popup.online || p.endpoint != popup.endpoint || p.browser() != popup.browser {
 		return false
 	}
 	b := popup.browser
@@ -150,7 +150,7 @@ func (a *app) validateFileContextPopup(p *filePane) {
 }
 
 func (a *app) fileCellContextMenu(c *ui.Context, cell ui.Element, p *filePane, b *directoryBrowser, dir, name string, row, col int) {
-	tool, generation, online := a.renderingWorkspaceTool, a.generation, a.online
+	tool, generation, online := a.renderingWorkspaceTool, a.epoch.Load(), a.online
 	endpoint := p.endpoint
 	var source *session
 	if tool != nil {
@@ -170,7 +170,7 @@ func (a *app) fileCellContextMenu(c *ui.Context, cell ui.Element, p *filePane, b
 		if event.Button != 1 {
 			return false
 		}
-		if a.generation != generation || a.online != online || p.endpoint != endpoint || p.browser() != b || b.dir != dir || row >= len(b.fileRows) || b.fileRows[row].Name != name || tool != nil && (!a.online || a.workspaceTools[tool.kind] != tool || tool.source != source) {
+		if a.epoch.Load() != generation || a.online != online || p.endpoint != endpoint || p.browser() != b || b.dir != dir || row >= len(b.fileRows) || b.fileRows[row].Name != name || tool != nil && (!a.online || a.workspaceTools[tool.kind] != tool || tool.source != source) {
 			return true
 		}
 		for _, pane := range a.allFilePanes() {

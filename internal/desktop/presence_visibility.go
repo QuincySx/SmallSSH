@@ -16,7 +16,7 @@ func (a *app) syncPresenceDock() {
 // closed/replaced file window must never come back from a saved interface value.
 func (a *app) presenceWindows() []toolsWindow {
 	var windows []toolsWindow
-	for _, w := range []toolsWindow{a.settingsWin, a.editorWin, a.toolsWin} {
+	for _, w := range []toolsWindow{a.settingsWin.handle, a.editorWin.handle, a.toolsWin.handle} {
 		if w != nil {
 			windows = append(windows, w)
 		}

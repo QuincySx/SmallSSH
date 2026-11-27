@@ -47,7 +47,7 @@ func TestBehaviorPreferencesInvalidFilesDefault(t *testing.T) {
 		}
 	}
 	p := behaviorPreferences{IdleLockMinutes: 7, SessionIdleMinutes: 60}
-	a := &app{behavior: p}
+	a := &app{appShell: appShell{behavior: p}}
 	if a.idleLockDelay() != 15*time.Minute || a.sessionIdleSeconds() != 900 {
 		t.Fatal("invalid minutes did not default")
 	}
@@ -58,7 +58,7 @@ func TestBehaviorIdlePolicyUsesBothClocks(t *testing.T) {
 	defer func() { idleTime = previous }()
 	idleTime = func() time.Duration { return 30 * time.Minute }
 	no := false
-	a := &app{online: true, behavior: behaviorPreferences{IdleLockEnabled: &no}}
+	a := &app{online: true, appShell: appShell{behavior: behaviorPreferences{IdleLockEnabled: &no}}}
 	start := time.Now()
 	if a.idleExpired(start.Add(30*time.Minute), start) {
 		t.Fatal("disabled idle lock expired")
@@ -85,7 +85,7 @@ func TestBehaviorPreferencesRenameFailurePreservesState(t *testing.T) {
 	yes := true
 	original := behaviorPreferences{Version: 1, IdleLockEnabled: &yes, IdleLockMinutes: 20, SessionIdleMinutes: 10}
 	unlockedAt := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
-	a := &app{dir: dir, online: true, behavior: original, idleUnlockedAt: unlockedAt}
+	a := &app{dir: dir, online: true, appShell: appShell{behavior: original, idleUnlockedAt: unlockedAt}}
 	no := false
 	if err := a.applyBehaviorPreferences(behaviorPreferences{IdleLockEnabled: &no}); err == nil {
 		t.Fatal("rename over a directory unexpectedly succeeded")

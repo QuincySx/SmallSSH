@@ -28,11 +28,11 @@ func TestConnectionFormSnapshotsWithoutWindows(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, variant := range []string{"password", "private-key", "managed-key", "edit", "small-window", "identity", "groups", "tabs", "dark"} {
+	for _, variant := range []string{"password", "private-key", "managed-key", "usb-key", "usb-unavailable", "edit", "small-window", "identity", "groups", "tabs", "dark"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			a := &app{ctx: ctx, online: true, groups: map[string]*bool{}, sidebarWidth: 190, toolsHidden: true}
+			a := &app{ctx: ctx, online: true, appConnections: appConnections{groups: map[string]*bool{}, sidebarWidth: 190}, appLayout: appLayout{toolsHidden: true}}
 			a.newConnection()
 			a.form.Name, a.form.Host, a.form.User = "示例服务器", "192.0.2.10", "root"
 			a.connections = []vault.Summary{{ID: "prod", Name: "生产服务器", Group: "生产环境"}, {ID: "dev", Name: "测试服务器", Group: "开发测试"}}
@@ -49,6 +49,13 @@ func TestConnectionFormSnapshotsWithoutWindows(t *testing.T) {
 				a.connection.authLabel = "已有私钥"
 				a.keyFile = filepath.Join("example", "ssh-key.pem")
 			}
+			if variant == "usb-key" || variant == "usb-unavailable" {
+				a.form.Auth, a.connection.authLabel = "managed", "SmallSSH 密钥"
+				a.connection.managed = managedConnectionKeys{usb: true, loaded: true, creating: variant == "usb-key", name: "工作密钥"}
+				if variant == "usb-unavailable" {
+					a.connection.managed.reason = "请连接一把支持 U2F 的 YubiKey，再重试。"
+				}
+			}
 			if variant == "managed-key" {
 				if runtime.GOOS != "darwin" {
 					t.Skip("Secure Enclave is macOS-only")
@@ -62,6 +69,9 @@ func TestConnectionFormSnapshotsWithoutWindows(t *testing.T) {
 				a.editConnection()
 			}
 			width, height := 1280, 900
+			if variant == "usb-key" || variant == "usb-unavailable" {
+				width, height = 1100, 760
+			}
 			if variant == "small-window" {
 				width, height = 1000, 760
 			}
@@ -106,7 +116,7 @@ func TestIdentityConfirmationSnapshotsWithoutWindows(t *testing.T) {
 		}{{"wide", "zh-Hans", 1000, false}, {"narrow", "zh-Hans", 560, false}, {"dark", "zh-Hans", 560, true}, {"english", "en", 560, false}} {
 			t.Run(kind+"-"+style.name, func(t *testing.T) {
 				t.Setenv("MYGO_LOCALE", style.locale)
-				a := &app{ctx: context.Background(), online: true, groups: map[string]*bool{}, toolsHidden: true}
+				a := &app{ctx: context.Background(), online: true, appConnections: appConnections{groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}}
 				a.newConnection()
 				a.form.Name, a.form.User = "示例服务器", "demo"
 				identity := sshconn.HostIdentity{Host: "192.0.2.10", Port: 22, Algorithm: "ssh-ed25519", Fingerprint: "SHA256:w1H85gE9C7qRE4zP0O4Wp5vM7Tg5J2Gr8RcbX6cVxfk"}

@@ -46,11 +46,11 @@ func TestConnectionOrderPointerDropPersistsThroughOwnerRPC(t *testing.T) {
 		if i == 2 {
 			p.Group = "A"
 		}
-		if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+		if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	a.connections = h.server.Vault.Summaries()
+	a.connections = h.server.OwnerVault().Summaries()
 	a.page = 1
 	h.ui = ui.NewTester(a.connectionTree, 230, 600)
 	source, ok := h.ui.Find("bridge")
@@ -84,7 +84,7 @@ func TestConnectionOrderPointerDropPersistsThroughOwnerRPC(t *testing.T) {
 	if still, _ := h.ui.Find("bridge"); still.Y != moved.Y {
 		t.Fatal("a queued older poll displaced the row after acknowledgement", still, moved)
 	}
-	p, err := h.server.Vault.Profile("bridge")
+	p, err := h.server.OwnerVault().Profile("bridge")
 	if err != nil || p.Group != "A" {
 		t.Fatal("native list drag did not reach durable owner write", p.Group, err, a.status)
 	}
@@ -96,11 +96,11 @@ func TestConnectionOrderConflictRestoresConfirmedRows(t *testing.T) {
 	for _, id := range []string{"bridge", "db"} {
 		p := h.fixture.Profile()
 		p.ID, p.Name, p.Group = id, id, "Servers"
-		if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+		if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	a.connections = h.server.Vault.Summaries()
+	a.connections = h.server.OwnerVault().Summaries()
 	a.page = 1
 	h.ui = ui.NewTester(a.connectionTree, 230, 400)
 	change, err := connectionOrderDrop(a.connections, connectionDrag{
@@ -112,7 +112,7 @@ func TestConnectionOrderConflictRestoresConfirmedRows(t *testing.T) {
 	// Another owner has added a connection since this UI read the list.
 	p := h.fixture.Profile()
 	p.ID, p.Name, p.Group = "new", "new", "Servers"
-	if err := h.server.Vault.SaveProfile(broker.VaultPath(h.dir), p); err != nil {
+	if err := h.server.OwnerVault().SaveProfile(broker.VaultPath(h.dir), p); err != nil {
 		t.Fatal(err)
 	}
 

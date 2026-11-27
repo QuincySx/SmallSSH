@@ -36,7 +36,7 @@ func TestSavedConnectionImmediatelyReopensWithItsPublicOptions(t *testing.T) {
 
 func TestConnectionTerminalAndNetworkOptionsSurviveEditing(t *testing.T) {
 	saved := vault.Summary{ID: "fixture", Name: "fixture", Host: "127.0.0.1", Port: 22, User: "fixture", Auth: "password", Fingerprint: "SHA256:fixture", Terminal: connectcfg.Terminal{Encoding: "gb18030", Backspace: "bs"}, Network: connectcfg.Network{Proxy: connectcfg.Proxy{Mode: "socks5", Address: "127.0.0.1:1080", User: "fixture"}, KeepaliveSeconds: 30}}
-	a := &app{online: true, selected: saved.ID, connections: []vault.Summary{saved}}
+	a := &app{online: true, appConnections: appConnections{selected: saved.ID, connections: []vault.Summary{saved}}}
 	a.editConnection()
 	if a.connectionHasChanges() {
 		t.Fatal("loading connection options made the editor dirty")
@@ -69,7 +69,7 @@ func TestConnectionTerminalAndNetworkOptionsSurviveEditing(t *testing.T) {
 }
 func TestTunnelApprovalShowsNetworkCapabilityAndBothEndpoints(t *testing.T) {
 	r := approval.Request{ID: "fixture", Operation: approval.Operation{Host: "fixture", Kind: "tunnel", Tunnel: connectcfg.Tunnel{Kind: "remote", Listen: "127.0.0.1:8080", Target: "127.0.0.1:3306"}}}
-	tester := ui.NewTester(func(c *ui.Context) { requestOperationReview(c, r) }, 600, 300)
+	tester := ui.NewTester(func(c *ui.Context) { requestOperationReview(c, r, true) }, 600, 300)
 	if !tester.HasText("127.0.0.1:8080") || !tester.HasText("127.0.0.1:3306") || !tester.HasText("remote") {
 		t.Fatal("tunnel approval omitted direction or an endpoint", tester.Texts())
 	}

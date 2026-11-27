@@ -104,7 +104,7 @@ func TestToolsWindowMovesSharedFileStateAndRedocks(t *testing.T) {
 			if err := tools.Click(label); err != nil {
 				t.Fatal(err)
 			}
-			if a.toolsDetached || a.toolsWin != nil || w.hidden != 1 || w.closed != 0 {
+			if a.toolsDetached || a.toolsWin.handle != nil || w.hidden != 1 || w.closed != 0 {
 				t.Fatal("redock destroyed the currently rendering surface synchronously")
 			}
 			w.finishPendingUpdates()
@@ -122,7 +122,7 @@ func TestToolsWindowCloseReopenLockAndDelayedClose(t *testing.T) {
 	a.detachTools()
 	first := (*windows)[0]
 	first.Close() // Native window X closes tools, not the SSH connections.
-	if !a.toolsHidden || !a.toolsDetached || a.toolsWin != nil || len(a.sessions) != 2 {
+	if !a.toolsHidden || !a.toolsDetached || a.toolsWin.handle != nil || len(a.sessions) != 2 {
 		t.Fatal("closing the native tool window lost sessions or detach preference")
 	}
 	a.setToolsHidden(false)
@@ -134,12 +134,12 @@ func TestToolsWindowCloseReopenLockAndDelayedClose(t *testing.T) {
 	a.detachTools()
 	third := (*windows)[2]
 	second.finishPendingUpdates()
-	if a.toolsWin != third || a.toolsHidden || !a.toolsDetached {
+	if a.toolsWin.handle != third || a.toolsHidden || !a.toolsDetached {
 		t.Fatal("late close callback hid a replacement window")
 	}
 	a.lock()
 	third.finishPendingUpdates()
-	if a.toolsWin != nil || a.toolsDetached || a.online || len(a.sessions) != 0 || third.hidden != 1 {
+	if a.toolsWin.handle != nil || a.toolsDetached || a.online || len(a.sessions) != 0 || third.hidden != 1 {
 		t.Fatal("locking retained an independent view or SSH data")
 	}
 	view := ui.NewTester(a.detachedToolsView, 960, 720)
@@ -168,7 +168,7 @@ func TestHiddenStartupNeverRestoresOrOpensToolsWindow(t *testing.T) {
 	b := fileFollowDemo()
 	b.dir, b.startup = a.dir, newStartup(true)
 	b.loadLayout()
-	if b.toolsDetached || b.toolsWin != nil {
+	if b.toolsDetached || b.toolsWin.handle != nil {
 		t.Fatal("restart restored a visible native tool window")
 	}
 }
@@ -207,7 +207,7 @@ func TestDetachedToolsFollowActiveSessionWithoutRedrawLoop(t *testing.T) {
 	}
 	a.dispatch = func(fn func()) { fn() }
 	initial = w.invalidations
-	a.updateServerStatus(a.sessions[1], a.generation, &monitor.Stats{Time: time.Now(), CPU: 37, MemoryTotal: 512 << 20}, "自动更新")
+	a.updateServerStatus(a.sessions[1], a.epoch.Load(), &monitor.Stats{Time: time.Now(), CPU: 37, MemoryTotal: 512 << 20}, "自动更新")
 	tools.Frame()
 	if w.invalidations <= initial || !tools.HasText("37.0%") || w.shown != 1 {
 		t.Fatal("background sampling did not update, or raised the window")
@@ -292,7 +292,7 @@ func TestShutdownClosesToolsWindow(t *testing.T) {
 	a.shutdown()
 	w := (*windows)[0]
 	w.finishPendingUpdates()
-	if w.hidden != 1 || w.closed != 1 || a.toolsWin != nil || a.ctx.Err() == nil {
+	if w.hidden != 1 || w.closed != 1 || a.toolsWin.handle != nil || a.ctx.Err() == nil {
 		t.Fatal("application shutdown left an auxiliary window alive")
 	}
 }
@@ -303,7 +303,7 @@ func TestCloseMenuInToolsWindowDoesNotCloseAnSSHTab(t *testing.T) {
 	a.detachTools()
 	a.newConnection()
 	a.form.Name = "unfinished form"
-	sequence := a.toolsWindowSequence
+	sequence := a.toolsWin.sequence
 	for _, group := range a.menuGroups() {
 		for _, action := range group.actions {
 			if action.label == "关闭当前标签" {
@@ -313,7 +313,7 @@ func TestCloseMenuInToolsWindowDoesNotCloseAnSSHTab(t *testing.T) {
 		}
 	}
 	(*windows)[0].finishPendingUpdates()
-	if len(a.sessions) != 2 || !a.toolsHidden || a.toolsWin != nil {
+	if len(a.sessions) != 2 || !a.toolsHidden || a.toolsWin.handle != nil {
 		t.Fatal("close shortcut in the tool window closed an SSH connection")
 	}
 	if a.page != 0 || a.form.Name != "unfinished form" || a.prompt.open {
@@ -330,7 +330,7 @@ func TestToolsWindowCreationIsDeferredAndCancelledByLockOrRedock(t *testing.T) {
 			a.dispatch = func(fn func()) { queued = append(queued, fn) }
 			a.detachTools()
 			a.detachTools()
-			if len(*windows) != 0 || len(queued) != 1 || !a.toolsWindowPending {
+			if len(*windows) != 0 || len(queued) != 1 || !a.toolsWin.pending {
 				t.Fatal("window creation ran inside the caller's UI frame or was queued twice")
 			}
 			switch cancel {
@@ -341,10 +341,10 @@ func TestToolsWindowCreationIsDeferredAndCancelledByLockOrRedock(t *testing.T) {
 			}
 			queued[0]()
 			if cancel == "none" {
-				if len(*windows) != 1 || a.toolsWindowPending || (*windows)[0].shown != 1 {
+				if len(*windows) != 1 || a.toolsWin.pending || (*windows)[0].shown != 1 {
 					t.Fatal("explicit detach was not revealed after its rendering frame")
 				}
-			} else if len(*windows) != 0 || a.toolsWindowPending {
+			} else if len(*windows) != 0 || a.toolsWin.pending {
 				t.Fatal("a cancelled creation opened a delayed window")
 			}
 		})

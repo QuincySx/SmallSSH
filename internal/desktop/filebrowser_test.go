@@ -73,7 +73,7 @@ func TestLocalEditingDetectsChangesAndNeverClobbersSaveAs(t *testing.T) {
 }
 
 func TestFileOperationSnapshotsParentAndUpdatesTree(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, selected: "web", sessions: []*session{{host: "web"}}}
+	a := &app{ctx: context.Background(), online: true, appConnections: appConnections{selected: "web"}, appTerminals: appTerminals{sessions: []*session{{host: "web"}}}}
 	a.ensurePanes()
 	p := a.primaryFilePane
 	b := p.browser()
@@ -96,7 +96,7 @@ func TestFileOperationSnapshotsParentAndUpdatesTree(t *testing.T) {
 	}
 }
 func TestTerminalFirstLayoutAndCommandsPanelWithoutATerminal(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, selected: "web", groups: map[string]*bool{}, sidebarWidth: 210, terminalShare: 72, edit: &editor.State{Buffer: editor.NewBuffer("")}, sessions: []*session{{host: "web", name: "Web"}, {host: "other", name: "Other"}}, connections: []vault.Summary{{ID: "web", Name: "Web", Host: "127.0.0.1", User: "user"}}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "web", groups: map[string]*bool{}, sidebarWidth: 210, connections: []vault.Summary{{ID: "web", Name: "Web", Host: "127.0.0.1", User: "user"}}}, appLayout: appLayout{terminalShare: 72}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}, appTerminals: appTerminals{sessions: []*session{{host: "web", name: "Web"}, {host: "other", name: "Other"}}}}
 	tt := ui.NewTester(a.view, 1280, 900)
 	for _, label := range []string{"目录路径", "文件窗口菜单", "工具面板布局"} {
 		if _, ok := tt.Find(label); !ok {
@@ -313,10 +313,10 @@ func TestBatchDeleteSelectionAndCapturedLocalEndpoint(t *testing.T) {
 func TestBatchDeleteRemoteReportsNonemptyDirectoryAndPreservesTarget(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	profile := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	dir := t.TempDir()
 	for _, name := range []string{"empty", "not-empty"} {
 		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {

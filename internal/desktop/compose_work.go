@@ -128,7 +128,7 @@ func (a *app) loadComposePlan(s *dockerDialogState) {
 		cancel()
 		return
 	}
-	cli, gen := a.client, a.generation
+	cli, gen := a.client, a.epoch.Load()
 	go func() {
 		defer cancel()
 		stream, err := cli.StartWithOwner(ctx, op, owner)
@@ -152,7 +152,7 @@ func (a *app) loadComposePlan(s *dockerDialogState) {
 			}
 		}
 		a.postUI(func() {
-			if gen != a.generation || !a.currentDockerDialog(s) || s.ctx != ctx {
+			if gen != a.epoch.Load() || !a.currentDockerDialog(s) || s.ctx != ctx {
 				return
 			}
 			s.loading = false
@@ -318,7 +318,7 @@ func (a *app) startComposeJob(s *dockerDialogState) {
 	state.busy = true
 	state.message = job.title + tr(nil, " · 正在检查")
 	a.closeDockerDialog(s)
-	cli, gen := a.client, a.generation
+	cli, gen := a.client, a.epoch.Load()
 	writer := a.logWriter(ctx, job.log)
 	go func() {
 		stream, err := cli.StartWithOwner(ctx, op, owner)
@@ -337,7 +337,7 @@ func (a *app) startComposeJob(s *dockerDialogState) {
 				case "compose-phase":
 					phase := message.Phase
 					a.postUI(func() {
-						if gen == a.generation {
+						if gen == a.epoch.Load() {
 							job.phase = phase
 							state.message = job.title + " · " + composePhase(phase)
 						}
@@ -356,7 +356,7 @@ func (a *app) startComposeJob(s *dockerDialogState) {
 		interrupted := ctx.Err() != nil
 		cancel()
 		a.postUI(func() {
-			if gen != a.generation || !a.online {
+			if gen != a.epoch.Load() || !a.online {
 				return
 			}
 			state.busy = false

@@ -176,7 +176,7 @@ func TestApprovalWindowTitleShowsRemainingRequests(t *testing.T) {
 
 func TestAutoApprovedDelegatedOperationsStayQuietButPendingOnesPrompt(t *testing.T) {
 	h := newConnectionFlowHarness(t)
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: h.fixture.Profile()}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	parent, delegation, err := h.a.client.RequestSession(h.ctx, "fixture", "same AI label", "full", time.Hour, 15*time.Minute)
@@ -184,7 +184,7 @@ func TestAutoApprovedDelegatedOperationsStayQuietButPendingOnesPrompt(t *testing
 		t.Fatal(err)
 	}
 	defer delegation.Close()
-	if err = h.a.client.DecideWithOwner(h.ctx, parent.ID, true, false, h.server.Vault); err != nil {
+	if err = h.a.client.DecideWithOwner(h.ctx, parent.ID, true, false, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	delegated := client.Client{Dir: h.dir, Delegation: delegation}

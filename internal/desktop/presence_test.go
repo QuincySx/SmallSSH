@@ -75,7 +75,7 @@ func TestPresenceEntryTransactionAndFailures(t *testing.T) {
 }
 
 func TestPresenceCloseQuitVetoAndRestore(t *testing.T) {
-	a := &app{behavior: behaviorPreferences{BackgroundMode: "application"}}
+	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application"}}}
 	var events []string
 	var pending []func()
 	fakePresence(a, &events)
@@ -104,7 +104,7 @@ func TestPresenceCloseQuitVetoAndRestore(t *testing.T) {
 
 func TestPresenceStartupFailureAndExplicitRestore(t *testing.T) {
 	no := false
-	a := &app{behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}, startup: startupState{background: true}}
+	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application", ShowDockIcon: &no, ShowTrayIcon: true}, startup: startupState{background: true}}}
 	var events []string
 	fakePresence(a, &events)
 	a.presence.effects.createTray = func() (presenceTray, error) {
@@ -189,7 +189,7 @@ func TestPresenceBackgroundKeepsApprovalQueuedUntilUserRestores(t *testing.T) {
 }
 
 func TestPresenceRequiresRealTrayWithoutDock(t *testing.T) {
-	a := &app{behavior: behaviorPreferences{BackgroundMode: "application"}}
+	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application"}}}
 	var events []string
 	fakePresence(a, &events)
 	a.presence.effects.dockSupported = false

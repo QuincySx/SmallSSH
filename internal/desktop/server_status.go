@@ -11,9 +11,9 @@ type serverStatusState struct {
 	sessions map[*session]struct{}
 }
 
-func (a *app) updateServerStatus(sess *session, generation int, stats *monitor.Stats, message string) {
+func (a *app) updateServerStatus(sess *session, generation uint64, stats *monitor.Stats, message string) {
 	update := func() {
-		if generation != a.generation || !a.hasSession(sess) || sess.closed {
+		if generation != a.epoch.Load() || !a.hasSession(sess) || sess.closed {
 			return
 		}
 		if a.applyServerStatus(sess, stats, message) {

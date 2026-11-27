@@ -46,7 +46,7 @@ func TestAuditedWorkspaceSnapshotsWithoutWindows(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer term.Close()
-			a := &app{ctx: context.Background(), online: true, page: 1, groups: map[string]*bool{}, selected: "demo", sidebarWidth: 196, terminalShare: 68, terminalWidthShare: 65}
+			a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{groups: map[string]*bool{}, selected: "demo", sidebarWidth: 196}, appLayout: appLayout{terminalShare: 68, terminalWidthShare: 65}}
 			a.connections = []vault.Summary{{ID: "demo", Name: "演示服务器", Group: "个人服务", Host: "192.0.2.10", Port: 22, User: "root"}, {ID: "staging", Name: "开发环境", Group: "工作", Host: "192.0.2.20", Port: 2222, User: "deploy"}}
 			a.sessions = []*session{{host: "demo", name: "演示服务器", term: term, stats: &monitor.Stats{Time: time.Now(), CPU: 3.8, MemoryUsed: 234 << 20, MemoryTotal: 512 << 20, Load: "0.03 0.07 0.04", Uptime: 237482, RXPerSecond: 2048, TXPerSecond: 860, Disks: []monitor.Disk{{Mount: "/", Total: 20 << 30, Used: 4 << 30, Free: 16 << 30}}, Processes: []monitor.Process{{PID: 812, Name: "sshd", CPU: 1.2, Memory: 1.3, RSS: 7 << 20}, {PID: 445, Name: "nginx", CPU: 0.4, Memory: 0.8, RSS: 4 << 20}}, Inventory: &monitor.Inventory{OS: "Debian GNU/Linux 12", Architecture: "x86_64", Kernel: "6.1.0", Model: "Cloud Server", CPU: "Virtual CPU", Cores: 1, Hostname: "demo", Manager: "systemd", Services: []monitor.Service{{Name: "nginx.service", Enabled: "enabled", Active: "active", Sub: "running"}, {Name: "frps.service", Enabled: "enabled", Active: "active", Sub: "running"}}}}, monitorStatus: "自动更新"}}
 			a.ensurePanes()

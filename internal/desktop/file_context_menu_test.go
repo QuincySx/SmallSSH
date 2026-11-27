@@ -165,7 +165,7 @@ func TestFilePopupRejectsStaleContext(t *testing.T) {
 			item := filePopupItem(t, popup, "删除")
 			switch change {
 			case "generation":
-				a.generation++
+				a.epoch.Add(1)
 			case "endpoint":
 				p.endpoint = "another"
 			case "directory":

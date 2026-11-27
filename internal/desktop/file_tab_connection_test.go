@@ -17,7 +17,7 @@ func TestFileTabExplicitConnectionRevealsTerminalWithoutLateFocusTheft(t *testin
 	}
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
-	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.Vault); err != nil {
+	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	h.a.page = 1

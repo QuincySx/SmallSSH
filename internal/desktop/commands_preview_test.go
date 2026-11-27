@@ -35,7 +35,7 @@ func TestSavedCommandSnapshotsWithoutWindows(t *testing.T) {
 	}
 	for _, variant := range []string{"panel", "panel-narrow", "panel-filter", "empty", "editor", "editor-legacy", "run", "run-fixed", "run-dark", "run-history", "run-narrow", "run-no-history", "run-many"} {
 		t.Run(variant, func(t *testing.T) {
-			a := &app{online: true, snippets: commands, snippetSelected: 0}
+			a := &app{online: true, appSnippets: appSnippets{snippets: commands, snippetSelected: 0}}
 			width, height, view := 760, 380, a.commandsView
 			dark := variant == "run-dark"
 			switch variant {

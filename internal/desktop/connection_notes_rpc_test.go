@@ -25,12 +25,12 @@ func takeConnectionNotesLoadUpdate(t *testing.T, h *connectionFlowHarness) func(
 func seedConnectionNotesRPC(t *testing.T, h *connectionFlowHarness) (vault.Profile, vault.ServerNote) {
 	t.Helper()
 	p := h.fixture.Profile()
-	owner := h.server.Vault
+	owner := h.server.OwnerVault()
 	cli := h.a.client
 	if err := cli.SaveConnection(h.ctx, vault.ProfileChange{Profile: p}, owner); err != nil {
 		t.Fatalf("seed connection: %v", err)
 	}
-	summaries := h.server.Vault.Summaries()
+	summaries := h.server.OwnerVault().Summaries()
 	summaryIndex := -1
 	for i := range summaries {
 		if summaries[i].ID == p.ID {
@@ -63,7 +63,7 @@ func TestConnectionNotesLoadImmediatelyAndPreservesFormEdits(t *testing.T) {
 	authsBefore := h.fixture.Auths.Load()
 	busyBefore := h.a.busy
 	phaseBefore := h.a.connection.phase
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.editConnection()
@@ -177,7 +177,7 @@ func TestConnectionNotesLoadFailureRetryPreservesManualDraft(t *testing.T) {
 	originalDir := h.a.client.Dir
 	h.a.client.Dir = t.TempDir()
 	t.Cleanup(func() { h.a.client.Dir = originalDir })
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.editConnection()
@@ -214,7 +214,7 @@ func TestConnectionNotesLoadFailureRetryPreservesManualDraft(t *testing.T) {
 	if stored := h.stored(p.ID); stored.Name != p.Name {
 		t.Fatalf("stored name = %q, want unchanged %q", stored.Name, p.Name)
 	}
-	if storedNote, err := h.server.Vault.ServerNote(p.ID); err != nil || !reflect.DeepEqual(storedNote, note) {
+	if storedNote, err := h.server.OwnerVault().ServerNote(p.ID); err != nil || !reflect.DeepEqual(storedNote, note) {
 		t.Fatalf("stored note = %#v, want unchanged %#v: %v", storedNote, note, err)
 	}
 	if h.a.formNote.Manual != "manual entered after failure" {
@@ -284,7 +284,7 @@ func TestConnectionNotesStaleLoadCannotMutateNewEditor(t *testing.T) {
 		h := newConnectionFlowHarness(t)
 		t.Cleanup(h.a.resetConnectionEditor)
 		p, _ := seedConnectionNotesRPC(t, h)
-		h.a.connections = h.server.Vault.Summaries()
+		h.a.connections = h.server.OwnerVault().Summaries()
 		h.a.selected = p.ID
 		h.a.page = 1
 		h.a.editConnection()
@@ -345,7 +345,7 @@ func TestConnectionNotesStaleLoadCannotMutateNewEditor(t *testing.T) {
 		h := newConnectionFlowHarness(t)
 		t.Cleanup(h.a.resetConnectionEditor)
 		p, _ := seedConnectionNotesRPC(t, h)
-		h.a.connections = h.server.Vault.Summaries()
+		h.a.connections = h.server.OwnerVault().Summaries()
 		h.a.selected = p.ID
 		h.a.page = 1
 		h.a.editConnection()
@@ -406,7 +406,7 @@ func TestConnectionNotesStaleLoadCannotMutateNewEditor(t *testing.T) {
 		h := newConnectionFlowHarness(t)
 		t.Cleanup(h.a.resetConnectionEditor)
 		p, note := seedConnectionNotesRPC(t, h)
-		h.a.connections = h.server.Vault.Summaries()
+		h.a.connections = h.server.OwnerVault().Summaries()
 		h.a.selected = p.ID
 		h.a.page = 1
 		h.a.editConnection()
@@ -472,7 +472,7 @@ func TestConnectionNotesLoadSurvivesUnrelatedEditorOperation(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	t.Cleanup(h.a.resetConnectionEditor)
 	p, note := seedConnectionNotesRPC(t, h)
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.editConnection()

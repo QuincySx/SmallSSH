@@ -44,7 +44,7 @@ func TestSecuritySettingsCopiesOnlyTheCurrentBrokerPublicKey(t *testing.T) {
 func TestSettingsDefaultAndUnknownCategoryShowWorkspace(t *testing.T) {
 	for _, selected := range []string{"", "removed-category"} {
 		t.Run(selected, func(t *testing.T) {
-			a := &app{page: 4, settingsSection: selected}
+			a := &app{page: 4, appShell: appShell{settingsSection: selected}}
 			tt := settingsTester(a, 900, 600)
 			if a.settingsSection != settingsWorkspace || !tt.HasText("连接侧栏") || !tt.HasText("恢复默认布局") {
 				t.Fatal("settings did not open a usable default category", a.settingsSection, tt.Texts())
@@ -62,7 +62,7 @@ func TestSettingsDefaultAndUnknownCategoryShowWorkspace(t *testing.T) {
 }
 
 func TestSettingsCategoryPointerAndKeyboardClearMasterPassword(t *testing.T) {
-	a := &app{page: 4, authStatus: systemauth.Status{Available: true, Name: "Touch ID"}}
+	a := &app{page: 4, appAuth: appAuth{authStatus: systemauth.Status{Available: true, Name: "Touch ID"}}}
 	tt := settingsTester(a, 900, 600)
 	a.ownerPass = "synthetic category switch password"
 	if err := tt.Click("设置分类：安全与解锁"); err != nil {
@@ -138,16 +138,28 @@ func TestSettingsWorkspaceControlsChangeActualLayoutWithoutLeavingSettings(t *te
 func TestSettingsResetKeepsSettingsAndClosesDetachedTools(t *testing.T) {
 	window := &fakeToolsWindow{onClosed: func() {}}
 	a := &app{
-		ctx: context.Background(), online: true, page: 4,
-		sidebarHidden: true, toolsRight: true, toolsHidden: true,
-		toolsDetached: true, toolsWin: window, fileExpanded: true,
+		ctx:    context.Background(),
+		online: true,
+		page:   4,
+		appConnections: appConnections{
+			sidebarHidden: true,
+		},
+		appLayout: appLayout{
+			toolsRight:    true,
+			toolsHidden:   true,
+			toolsDetached: true,
+			toolsWin:      managedWindow{handle: window},
+		},
+		appFiles: appFiles{
+			fileExpanded: true,
+		},
 	}
 	tt := settingsTester(a, 900, 600)
 	if err := tt.Click("恢复默认布局"); err != nil {
 		t.Fatal(err)
 	}
 	window.finishPendingUpdates()
-	if a.page != 4 || a.settingsSection != settingsWorkspace || a.contentFocus || a.sidebarHidden || a.toolsHidden || a.toolsRight || a.fileExpanded || a.toolsDetached || a.toolsWin != nil {
+	if a.page != 4 || a.settingsSection != settingsWorkspace || a.contentFocus || a.sidebarHidden || a.toolsHidden || a.toolsRight || a.fileExpanded || a.toolsDetached || a.toolsWin.handle != nil {
 		t.Fatal("reset did not restore the workbench layout while retaining settings")
 	}
 	if window.hidden != 1 || window.closed != 1 || window.shown != 0 {
@@ -159,7 +171,7 @@ func TestSettingsResetKeepsSettingsAndClosesDetachedTools(t *testing.T) {
 }
 
 func TestSettingsControlsFitNarrowWindowAndContentScrolls(t *testing.T) {
-	a := &app{page: 4, authStatus: systemauth.Status{Available: true, Name: "Touch ID"}}
+	a := &app{page: 4, appAuth: appAuth{authStatus: systemauth.Status{Available: true, Name: "Touch ID"}}}
 	tt := settingsTester(a, 560, 760)
 	for _, control := range []struct {
 		label      string
@@ -220,9 +232,15 @@ func TestSettingsSecurityRetainsAvailabilityCancellationAndFeedback(t *testing.T
 		t.Run(fmt.Sprint(state.available, state.enabled), func(t *testing.T) {
 			cancelled := false
 			a := &app{
-				page: 4, settingsSection: settingsSecurity,
-				authStatus: systemauth.Status{Available: state.available, Enabled: state.enabled, Name: "Touch ID", Reason: "测试设备尚未配置系统验证"},
-				status:     "系统验证失败，请重试", authCancel: func() { cancelled = true },
+				page:   4,
+				status: "系统验证失败，请重试",
+				appShell: appShell{
+					settingsSection: settingsSecurity,
+				},
+				appAuth: appAuth{
+					authStatus: systemauth.Status{Available: state.available, Enabled: state.enabled, Name: "Touch ID", Reason: "测试设备尚未配置系统验证"},
+					authCancel: func() { cancelled = true },
+				},
 			}
 			tt := settingsTester(a, 560, 760)
 			for _, text := range []string{state.expect, "重新检测", "取消验证", "系统验证失败，请重试"} {
@@ -254,7 +272,7 @@ func TestSettingsSecurityRetainsAvailabilityCancellationAndFeedback(t *testing.T
 			}
 		})
 	}
-	a := &app{page: 4, settingsSection: settingsSecurity, status: strings.Repeat("测试错误详情。", 80)}
+	a := &app{page: 4, status: strings.Repeat("测试错误详情。", 80), appShell: appShell{settingsSection: settingsSecurity}}
 	tt := settingsTester(a, 560, 240)
 	viewport, _ := tt.Find("设置内容")
 	tt.Scroll(viewport.X+viewport.W/2, viewport.Y+viewport.H/2, 0, 10000)
@@ -267,9 +285,14 @@ func TestSettingsSecurityRetainsAvailabilityCancellationAndFeedback(t *testing.T
 func TestSettingsSidebarCollapsePreservesSecuritySelectionPasswordAndFocus(t *testing.T) {
 	cancelled := 0
 	a := &app{
-		page: 4, settingsSection: settingsSecurity,
-		authStatus: systemauth.Status{Available: true, Name: "Touch ID"},
-		authCancel: func() { cancelled++ },
+		page: 4,
+		appShell: appShell{
+			settingsSection: settingsSecurity,
+		},
+		appAuth: appAuth{
+			authStatus: systemauth.Status{Available: true, Name: "Touch ID"},
+			authCancel: func() { cancelled++ },
+		},
 	}
 	tt := settingsTester(a, 1000, 600)
 	if err := tt.Click("主密码确认设置"); err != nil {
@@ -354,9 +377,17 @@ func TestSettingsCollapsedControlsFitNarrowWindowAndScroll(t *testing.T) {
 	} {
 		t.Run(category.id, func(t *testing.T) {
 			a := &app{
-				page: 4, settingsSection: category.id, sidebarHidden: true,
-				authStatus: systemauth.Status{Available: true, Name: "Touch ID"},
-				status:     "合成的安全设置反馈",
+				page:   4,
+				status: "合成的安全设置反馈",
+				appShell: appShell{
+					settingsSection: category.id,
+				},
+				appConnections: appConnections{
+					sidebarHidden: true,
+				},
+				appAuth: appAuth{
+					authStatus: systemauth.Status{Available: true, Name: "Touch ID"},
+				},
 			}
 			tt := settingsTester(a, 560, 760)
 			if _, ok := tt.Find("设置分类"); !ok {
@@ -392,8 +423,13 @@ func TestSettingsCollapsedControlsFitNarrowWindowAndScroll(t *testing.T) {
 func TestSettingsCollapsedCategoryPointerAndKeyboardClearPasswordAndCancelAuthentication(t *testing.T) {
 	cancelled := 0
 	a := &app{
-		page: 4, sidebarHidden: true,
-		authStatus: systemauth.Status{Available: true, Name: "Touch ID"},
+		page: 4,
+		appConnections: appConnections{
+			sidebarHidden: true,
+		},
+		appAuth: appAuth{
+			authStatus: systemauth.Status{Available: true, Name: "Touch ID"},
+		},
 	}
 	tt := settingsTester(a, 560, 760)
 	a.ownerPass = "synthetic password before category switch"

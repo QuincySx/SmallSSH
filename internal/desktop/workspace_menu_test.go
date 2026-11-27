@@ -129,7 +129,7 @@ func TestWorkspaceHeaderStaysSingleAndControlsFollowTheirPage(t *testing.T) {
 }
 
 func TestPrimaryNavigationPreservesDraftAndDirectLockConfirmation(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 0, port: "22"}
+	a := &app{ctx: context.Background(), online: true, page: 0, appConnections: appConnections{port: "22"}}
 	a.connection.returnPage = 1
 	a.form.Name, a.form.Password = "未保存连接", "synthetic secret"
 	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { a.workspaceHeader(c); a.promptView(c) }) }, 1000, 760)

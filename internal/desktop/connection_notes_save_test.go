@@ -40,7 +40,7 @@ func summaryByIDForSaveTest(t *testing.T, summaries []vault.Summary, id string) 
 
 func openConnectionNotesForSaveTest(t *testing.T, h *connectionFlowHarness, id string) {
 	t.Helper()
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = id
 	h.a.page = 1
 	h.a.editConnection()
@@ -112,7 +112,7 @@ func TestConnectionNotesPendingRetryRestoredManualOverwritesUncertainRemoteNote(
 	if err := h.a.client.SaveServerNote(h.ctx, p.ID, markerNote, owner); err != nil {
 		t.Fatalf("independently save uncertain remote note: %v", err)
 	}
-	remoteMarker, err := h.server.Vault.ServerNote(p.ID)
+	remoteMarker, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read independently saved note: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestConnectionNotesPendingRetryRestoredManualOverwritesUncertainRemoteNote(
 		if h.a.connection.pendingNote != nil || h.a.connection.phase != "" {
 			return false
 		}
-		note, err := h.server.Vault.ServerNote(p.ID)
+		note, err := h.server.OwnerVault().ServerNote(p.ID)
 		return err == nil && reflect.DeepEqual(note, retryNote) && h.a.page == 1
 	})
 	if noteError := h.a.connection.errors["note"]; noteError != "" {
@@ -161,7 +161,7 @@ func TestConnectionNotesPendingRetryRestoredManualOverwritesUncertainRemoteNote(
 		t.Fatalf("page = %d after note retry, want workspace page 1", h.a.page)
 	}
 
-	storedRetryNote, err := h.server.Vault.ServerNote(p.ID)
+	storedRetryNote, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read retried server note: %v", err)
 	}
@@ -188,7 +188,7 @@ func TestConnectionNotesSavePendingRetryDoesNotReplayProfile(t *testing.T) {
 
 	p, originalNote := seedConnectionNotesRPC(t, h)
 	authsBefore := h.fixture.Auths.Load()
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.editConnection()
@@ -279,7 +279,7 @@ func TestConnectionNotesSavePendingRetryDoesNotReplayProfile(t *testing.T) {
 		}
 	}
 
-	serverNote, err := h.server.Vault.ServerNote(p.ID)
+	serverNote, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read note after failed save: %v", err)
 	}
@@ -359,7 +359,7 @@ func TestConnectionNotesSavePendingRetryDoesNotReplayProfile(t *testing.T) {
 	canaryChange.Profile.Name = canaryName
 	canaryChange.Profile.Policy = canaryPolicy
 	cli := h.a.client
-	owner := h.server.Vault
+	owner := h.server.OwnerVault()
 	if err := cli.SaveConnection(h.ctx, canaryChange, owner); err != nil {
 		t.Fatalf("independent canary profile save: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestConnectionNotesSavePendingRetryDoesNotReplayProfile(t *testing.T) {
 		if h.a.connection.phase != "" {
 			return false
 		}
-		note, err := h.server.Vault.ServerNote(p.ID)
+		note, err := h.server.OwnerVault().ServerNote(p.ID)
 		if err != nil {
 			return h.a.connection.errors["note"] != ""
 		}
@@ -405,7 +405,7 @@ func TestConnectionNotesSavePendingRetryDoesNotReplayProfile(t *testing.T) {
 	if h.a.page != 1 {
 		t.Fatalf("page = %d after successful retry, want workspace", h.a.page)
 	}
-	serverNote, err = h.server.Vault.ServerNote(p.ID)
+	serverNote, err = h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read retried note: %v", err)
 	}
@@ -481,7 +481,7 @@ func TestConnectionNotesPendingCloseRequiresConfirmation(t *testing.T) {
 	if savedProfile.Name != savedName || savedProfile.Password != p.Password {
 		t.Fatalf("stored profile after pending save = %#v", savedProfile)
 	}
-	serverNote, err := h.server.Vault.ServerNote(p.ID)
+	serverNote, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read note after pending save: %v", err)
 	}
@@ -528,8 +528,8 @@ func TestConnectionNotesPendingCloseRequiresConfirmation(t *testing.T) {
 	if !closePrompt.open || closePrompt.confirm == nil || closePrompt.title == "" || closePrompt.message == "" || closePrompt.accept == "" {
 		t.Fatalf("second close confirmation prompt = %#v", closePrompt)
 	}
-	if closePrompt.generation != h.a.generation || !h.a.online {
-		t.Fatalf("close confirmation generation = %d, want %d", closePrompt.generation, h.a.generation)
+	if closePrompt.generation != h.a.epoch.Load() || !h.a.online {
+		t.Fatalf("close confirmation generation = %d, want %d", closePrompt.generation, h.a.epoch.Load())
 	}
 	h.ui = ui.NewTester(h.a.promptView, 820, 650)
 	h.ui.Frame()
@@ -548,7 +548,7 @@ func TestConnectionNotesPendingCloseRequiresConfirmation(t *testing.T) {
 	if finalProfile.Name != savedName || finalProfile.Password != p.Password {
 		t.Fatalf("confirmed close changed the saved profile: %#v", finalProfile)
 	}
-	finalNote, err := h.server.Vault.ServerNote(p.ID)
+	finalNote, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read note after confirmed close: %v", err)
 	}
@@ -576,7 +576,7 @@ func TestConnectionNotesRetryRemainsOfflineEvenWithInvalidCredentials(t *testing
 	if h.a.connection.pendingNote == nil || h.a.connection.errors["note"] == "" || h.fixture.Auths.Load() != before {
 		t.Fatal("note failure did not remain local", h.a.connection.errors)
 	}
-	if note, err := h.server.Vault.ServerNote(p.ID); err != nil || !reflect.DeepEqual(note, originalNote) {
+	if note, err := h.server.OwnerVault().ServerNote(p.ID); err != nil || !reflect.DeepEqual(note, originalNote) {
 		t.Fatal("failed note save mutated the existing note", err)
 	}
 	h.a.formNote.Details = "valid retried note"
@@ -587,7 +587,7 @@ func TestConnectionNotesRetryRemainsOfflineEvenWithInvalidCredentials(t *testing
 	if h.fixture.Auths.Load() != before || len(h.a.sessions) != 0 || h.a.prompt.open {
 		t.Fatal("retry started SSH")
 	}
-	if note, err := h.server.Vault.ServerNote(p.ID); err != nil || !reflect.DeepEqual(note, retry) {
+	if note, err := h.server.OwnerVault().ServerNote(p.ID); err != nil || !reflect.DeepEqual(note, retry) {
 		t.Fatal("retry did not persist the note", err)
 	}
 	if profile := h.stored(p.ID); profile.Name != "saved locally" || profile.Password != "invalid fixture password" {
@@ -605,7 +605,7 @@ func TestConnectionNotesManualSaveAndClearPreserveSnapshot(t *testing.T) {
 	p, originalNote := seedConnectionNotesRPC(t, h)
 	authsBefore := h.fixture.Auths.Load()
 	credentialsBefore := h.stored(p.ID)
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.editConnection()
@@ -618,7 +618,7 @@ func TestConnectionNotesManualSaveAndClearPreserveSnapshot(t *testing.T) {
 		if h.a.connection.phase != "" {
 			return false
 		}
-		note, err := h.server.Vault.ServerNote(p.ID)
+		note, err := h.server.OwnerVault().ServerNote(p.ID)
 		if err != nil {
 			return h.a.connection.errors["note"] != ""
 		}
@@ -629,7 +629,7 @@ func TestConnectionNotesManualSaveAndClearPreserveSnapshot(t *testing.T) {
 	if h.a.connection.errors["note"] != "" || h.a.connection.errors["form"] != "" {
 		t.Fatalf("first note save errors: %v", h.a.connection.errors)
 	}
-	firstStored, err := h.server.Vault.ServerNote(p.ID)
+	firstStored, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read first saved note: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestConnectionNotesManualSaveAndClearPreserveSnapshot(t *testing.T) {
 		t.Fatal("first note save started SSH")
 	}
 
-	h.a.connections = h.server.Vault.Summaries()
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.selected = p.ID
 	h.a.page = 1
 	h.a.editConnection()
@@ -666,7 +666,7 @@ func TestConnectionNotesManualSaveAndClearPreserveSnapshot(t *testing.T) {
 		if h.a.connection.phase != "" {
 			return false
 		}
-		note, err := h.server.Vault.ServerNote(p.ID)
+		note, err := h.server.OwnerVault().ServerNote(p.ID)
 		if err != nil {
 			return h.a.connection.errors["note"] != ""
 		}
@@ -677,7 +677,7 @@ func TestConnectionNotesManualSaveAndClearPreserveSnapshot(t *testing.T) {
 	if h.a.connection.errors["note"] != "" || h.a.connection.errors["form"] != "" {
 		t.Fatalf("clear note save errors: %v", h.a.connection.errors)
 	}
-	clearedStored, err := h.server.Vault.ServerNote(p.ID)
+	clearedStored, err := h.server.OwnerVault().ServerNote(p.ID)
 	if err != nil {
 		t.Fatalf("read cleared note: %v", err)
 	}
