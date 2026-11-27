@@ -403,11 +403,15 @@ func (n *nativeModule) keys(config connectcfg.Hardware, selectKey bool) ([]Key, 
 						return nil, errors.New("硬件私钥不可用或密钥 ID 不唯一")
 					}
 					n.session, n.key, n.public = session, private[0], pub
-					if getWord(info[96:])&0x100 == 0 {
-						n.pin = append([]byte(nil), config.PIN...)
-					}
 					if attribute, e := n.get(session, private[0], 0x202); e == nil && len(attribute) == 1 {
 						n.alwaysAuthenticate = attribute[0] != 0
+					}
+					// Only a key that demands a login per signature needs the PIN
+					// after this session login; otherwise no copy outlives it.
+					clear(n.pin)
+					n.pin = nil
+					if n.alwaysAuthenticate && getWord(info[96:])&0x100 == 0 {
+						n.pin = append([]byte(nil), config.PIN...)
 					}
 				}
 				keys = append(keys, key)
@@ -446,7 +450,9 @@ func (n *nativeModule) sign(digest []byte, hash crypto.Hash) ([]byte, error) {
 	}
 	parameters := make([]byte, mechanismSize)
 	putWord(parameters, mechanism)
-	if e := check(n.signInit(n.session, unsafe.Pointer(&parameters[0]), n.key), "SignInit"); e != nil {
+	rv := n.signInit(n.session, unsafe.Pointer(&parameters[0]), n.key)
+	runtime.KeepAlive(parameters)
+	if e := check(rv, "SignInit"); e != nil {
 		return nil, e
 	}
 	if n.alwaysAuthenticate {
@@ -454,14 +460,17 @@ func (n *nativeModule) sign(digest []byte, hash crypto.Hash) ([]byte, error) {
 		if len(n.pin) > 0 {
 			pointer = unsafe.Pointer(&n.pin[0])
 		}
-		if e := check(n.login(n.session, 2, pointer, word(len(n.pin))), "Login（本次签名确认，不自动重试）"); e != nil {
+		rv = n.login(n.session, 2, pointer, word(len(n.pin)))
+		runtime.KeepAlive(n.pin)
+		if e := check(rv, "Login（本次签名确认，不自动重试）"); e != nil {
 			return nil, e
 		}
 	}
 	signature := make([]byte, 8192)
 	size := word(len(signature))
-	rv := n.signValue(n.session, unsafe.Pointer(&input[0]), word(len(input)), unsafe.Pointer(&signature[0]), &size)
+	rv = n.signValue(n.session, unsafe.Pointer(&input[0]), word(len(input)), unsafe.Pointer(&signature[0]), &size)
 	runtime.KeepAlive(input)
+	runtime.KeepAlive(signature)
 	if e := check(rv, "Sign"); e != nil {
 		return nil, e
 	}

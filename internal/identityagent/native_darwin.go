@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"sync"
@@ -33,7 +34,7 @@ type nativeBackend struct {
 	failure         error
 }
 
-func newBackend(dir string) backend {
+func newBackend(dir string, _ func([]byte) ([]byte, error)) backend {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &nativeBackend{dir: dir, ctx: ctx, cancel: cancel, pending: map[uint64]chan reply{}, send: make(chan command, 64), done: make(chan struct{})}
 }
@@ -46,7 +47,7 @@ func (b *nativeBackend) startLocked() error {
 	if b.started {
 		return b.failure
 	}
-	helper, err := systemauth.IdentityAgentPath()
+	helper, verify, err := systemauth.IdentityAgent()
 	if err != nil {
 		return err
 	}
@@ -65,6 +66,13 @@ func (b *nativeBackend) startLocked() error {
 		input.Close()
 		output.Close()
 		return err
+	}
+	if err = verify(cmd.Process.Pid); err != nil {
+		input.Close()
+		output.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("原生 SSH 密钥代理签名与校验结果不一致: %w", err)
 	}
 	b.started = true
 	b.process = cmd

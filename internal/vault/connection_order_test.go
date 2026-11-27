@@ -22,7 +22,7 @@ func TestConnectionOrderPersistsMembershipAndPreservesCredentials(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	change := ConnectionOrder{Revision: ConnectionOrderRevision(s.Summaries()), Items: []ConnectionPlacement{{"web", "B"}, {"bridge", "B"}}}
+	change := ConnectionOrder{Revision: ConnectionOrderRevision(s.Summaries()), Items: []ConnectionPlacement{{ID: "web", Group: "B"}, {ID: "bridge", Group: "B"}}}
 	if err = s.SaveConnectionOrder(file, change); err != nil {
 		t.Fatal(err)
 	}
@@ -45,11 +45,11 @@ func TestConnectionOrderPersistsMembershipAndPreservesCredentials(t *testing.T) 
 	if err = opened.SaveConnectionOrder(file, change); err == nil || !reflect.DeepEqual(before, opened.Summaries()) {
 		t.Fatal("stale snapshot changed order")
 	}
-	bad := ConnectionOrder{Revision: ConnectionOrderRevision(before), Items: []ConnectionPlacement{{"web", "A"}, {"web", "A"}}}
+	bad := ConnectionOrder{Revision: ConnectionOrderRevision(before), Items: []ConnectionPlacement{{ID: "web", Group: "A"}, {ID: "web", Group: "A"}}}
 	if err = opened.SaveConnectionOrder(file, bad); err == nil || !reflect.DeepEqual(before, opened.Summaries()) {
 		t.Fatal("duplicate IDs changed order")
 	}
-	bad.Items = []ConnectionPlacement{{"bridge", "A"}, {"web", "A"}}
+	bad.Items = []ConnectionPlacement{{ID: "bridge", Group: "A"}, {ID: "web", Group: "A"}}
 	if err = opened.SaveConnectionOrder(filepath.Join(file, "not-a-directory"), bad); err == nil || !reflect.DeepEqual(before, opened.Summaries()) {
 		t.Fatal("failed durable save published placement")
 	}

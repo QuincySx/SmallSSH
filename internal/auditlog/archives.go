@@ -36,6 +36,35 @@ func (s *Store) paths() ([]string, error) {
 	return append(archives, s.path+".1", s.path), nil
 }
 
+// recoverInterruptedArchive finishes a rotation that stopped between linking
+// the previous segment into the archive and unlinking it. Both names then refer
+// to one inode, which the private file checks refuse as a hard link. Only the
+// newest archive can be that link, and dropping the duplicate name loses nothing.
+func (s *Store) recoverInterruptedArchive() error {
+	previous, err := os.Lstat(s.path + ".1")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	paths, err := s.paths()
+	if err != nil {
+		return err
+	}
+	if len(paths) <= 2 {
+		return nil
+	}
+	newest, err := os.Lstat(paths[len(paths)-3])
+	if err != nil {
+		return err
+	}
+	if !previous.Mode().IsRegular() || !newest.Mode().IsRegular() || !os.SameFile(previous, newest) {
+		return nil
+	}
+	return os.Remove(s.path + ".1")
+}
+
 func (s *Store) retainArchive() error {
 	f, err := openPrivate(s.path+".1", false)
 	if errors.Is(err, os.ErrNotExist) {
@@ -44,7 +73,9 @@ func (s *Store) retainArchive() error {
 	if err != nil {
 		return err
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		return err
+	}
 	paths, err := s.paths()
 	if err != nil {
 		return err
@@ -60,8 +91,8 @@ func (s *Store) retainArchive() error {
 	}
 	destination := fmt.Sprintf("%s.archive-%020d", s.path, next)
 	// Link is exclusive: an unexpected file can never be replaced. The broker
-	// owns the directory lock. A crash between link and unlink fails the private
-	// file/link checks on reopen instead of silently losing or duplicating data.
+	// owns the directory lock. A crash between link and unlink is finished by
+	// recoverInterruptedArchive on the next Open.
 	if err := os.Link(s.path+".1", destination); err != nil {
 		return err
 	}

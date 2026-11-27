@@ -142,17 +142,7 @@ func (m *Manager) CreateFrom(op Operation, ttl time.Duration, bucket string) (Re
 // CreateFromPeer is CreateFrom for a caller the broker identified on the local
 // socket: the owner sees the process, not only the label it typed.
 func (m *Manager) CreateFromPeer(op Operation, ttl time.Duration, bucket string, peer Peer) (Request, string, error) {
-	r, t, err := m.create(op, ttl, false, bucket, "")
-	if err != nil {
-		return r, t, err
-	}
-	m.mu.Lock()
-	if e := m.pending[r.ID]; e != nil {
-		e.request.Peer = peer
-		r.Peer = peer
-	}
-	m.mu.Unlock()
-	return r, t, nil
+	return m.createFor(op, ttl, false, bucket, "", peer)
 }
 
 // CreateOwner is reached only after the broker verifies a signed one-use
@@ -165,20 +155,17 @@ func (m *Manager) CreateOwner(op Operation) (Request, string, error) {
 // local socket. The peer is supplied from the accepted connection, never from
 // an operation or request field written by the client.
 func (m *Manager) CreateOwnerFromPeer(op Operation, peer Peer) (Request, string, error) {
-	r, t, err := m.create(op, 15*time.Minute, true, "", "")
-	if err != nil {
-		return r, t, err
-	}
-	m.mu.Lock()
-	if e := m.pending[r.ID]; e != nil {
-		e.request.Peer = peer
-		r.Peer = peer
-	}
-	m.mu.Unlock()
-	return r, t, nil
+	return m.createFor(op, 15*time.Minute, true, "", "", peer)
 }
 
 func (m *Manager) create(op Operation, ttl time.Duration, owner bool, bucket, parentID string) (Request, string, error) {
+	return m.createFor(op, ttl, owner, bucket, parentID, Peer{})
+}
+
+// createFor publishes the request with its peer in the same critical section,
+// so a concurrent List or Get never observes a request without its process.
+// A delegated child inherits its parent's peer instead.
+func (m *Manager) createFor(op Operation, ttl time.Duration, owner bool, bucket, parentID string, peer Peer) (Request, string, error) {
 	if !owner && op.Route.Temporary() {
 		return Request{}, "", errors.New("本次线路仅允许已验证的所有者操作")
 	}
@@ -294,23 +281,8 @@ func (m *Manager) create(op Operation, ttl time.Duration, owner bool, bucket, pa
 		}
 		ttl = min(ttl, parent.request.Expires.Sub(m.now()))
 	}
-	if len(m.pending) >= 128 {
-		// Finished history must not block normal directory browsing or transfers.
-		// Pending, approved and running authority is never evicted.
-		oldest := ""
-		var expires time.Time
-		for id, e := range m.pending {
-			switch e.request.Status {
-			case "finished", "denied", "revoked", "withdrawn":
-				if oldest == "" || e.request.Expires.Before(expires) {
-					oldest, expires = id, e.request.Expires
-				}
-			}
-		}
-		if oldest == "" {
-			return Request{}, "", errors.New("待处理授权过多")
-		}
-		delete(m.pending, oldest)
+	if len(m.pending) >= maxPending && !m.evictFinishedLocked() {
+		return Request{}, "", errors.New("待处理授权过多")
 	}
 	// One caller cannot fill the queue and push everyone else's request out of
 	// the owner's view. The bucket is the caller identity the broker established;
@@ -331,7 +303,7 @@ func (m *Manager) create(op Operation, ttl time.Duration, owner bool, bucket, pa
 			}
 		}
 	}
-	r := Request{OwnerIssued: owner, OwnerSession: owner && (op.Kind == "shell" || op.Kind == "tunnel" || op.Kind == "docker-terminal" || op.Kind == "docker-logs" && op.Docker.Follow), ID: token(), Nonce: token(), Operation: op, Expires: m.now().Add(ttl).UTC(), Status: "pending"}
+	r := Request{OwnerIssued: owner, OwnerSession: owner && (op.Kind == "shell" || op.Kind == "tunnel" || op.Kind == "docker-terminal" || op.Kind == "docker-logs" && op.Docker.Follow), ID: token(), Nonce: token(), Peer: peer, Operation: op, Expires: m.now().Add(ttl).UTC(), Status: "pending"}
 	if parent != nil {
 		r.ParentID, r.Peer = parentID, parent.request.Peer
 		r.Expires = minTime(r.Expires, parent.request.Expires)
@@ -351,6 +323,36 @@ func (m *Manager) create(op Operation, ttl time.Duration, owner bool, bucket, pa
 	t := token()
 	m.pending[r.ID] = &entry{request: r, ticketHash: sha256.Sum256([]byte(t)), bucket: bucket}
 	return r, t, nil
+}
+
+// maxPending bounds the approval queue, including retained finished history.
+const maxPending = 128
+
+// evictFinishedLocked drops the oldest finished record to make room. Finished
+// history must not block browsing, transfers or renewals; pending, approved and
+// running authority is never evicted. The caller holds m.mu.
+func (m *Manager) evictFinishedLocked() bool {
+	oldest := ""
+	var expires time.Time
+	for id, e := range m.pending {
+		if terminalStatus(e.request.Status) && (oldest == "" || e.request.Expires.Before(expires)) {
+			oldest, expires = id, e.request.Expires
+		}
+	}
+	if oldest == "" {
+		return false
+	}
+	delete(m.pending, oldest)
+	return true
+}
+
+// terminalStatus reports a decision that no later state change may overwrite.
+func terminalStatus(status string) bool {
+	switch status {
+	case "finished", "denied", "revoked", "withdrawn":
+		return true
+	}
+	return false
 }
 func (m *Manager) prune() {
 	for id, e := range m.pending {
@@ -572,6 +574,10 @@ func (m *Manager) Start(parent context.Context, id, ticket string) (context.Cont
 		return nil, Operation{}, nil, ErrDenied
 	}
 	e.used = true
+	if parent := m.pending[e.request.ParentID]; e.request.ParentID != "" && parent != nil {
+		// Running delegated work is session activity, like its approval.
+		parent.lastUsed = m.now()
+	}
 	var ctx context.Context
 	var cancel context.CancelFunc
 	if e.request.OwnerSession {
@@ -584,6 +590,14 @@ func (m *Manager) Start(parent context.Context, id, ticket string) (context.Cont
 	return ctx, e.request.Operation, cancel, nil
 }
 func (m *Manager) Revoke(id string, proof []byte) error {
+	_, _, err := m.RevokeRequest(id, proof)
+	return err
+}
+
+// RevokeRequest is Revoke returning the record as it stands after the call,
+// for the caller's audit. changed is false when the record had already ended:
+// a denial, withdrawal or finish is never rewritten as a revocation.
+func (m *Manager) RevokeRequest(id string, proof []byte) (Request, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.prune()
@@ -592,19 +606,29 @@ func (m *Manager) Revoke(id string, proof []byte) error {
 		e, ok = m.dormant[id]
 	}
 	if !ok {
-		return ErrDenied
+		return Request{}, false, ErrDenied
 	}
 	b := append(canonical(e.request), []byte("\x00revoke")...)
 	expected, err := m.prove(b)
 	if err != nil || !hmac.Equal(expected, proof) {
-		return ErrDenied
+		return Request{}, false, ErrDenied
 	}
-	e.request.Status = "revoked"
+	return m.endLocked(id, e, "revoked")
+}
+
+// endLocked moves a live or dormant record to a terminal status and stops its
+// work and children. A record already in a terminal status keeps it. The
+// caller holds m.mu.
+func (m *Manager) endLocked(id string, e *entry, status string) (Request, bool, error) {
+	changed := !terminalStatus(e.request.Status)
+	if changed {
+		e.request.Status = status
+	}
 	m.cancelChildren(id)
 	if e.cancel != nil {
 		e.cancel()
 	}
-	return nil
+	return e.snapshot(), changed, nil
 }
 func RevokeProof(r Request, prove func([]byte) ([]byte, error)) ([]byte, error) {
 	return prove(append(canonical(r), []byte("\x00revoke")...))
@@ -638,6 +662,14 @@ func (m *Manager) Finish(id string) {
 // A parent's withdrawal ticket may be in its protected client session file;
 // neither kind of ticket can approve or extend authority.
 func (m *Manager) Withdraw(id, ticket string) error {
+	_, _, err := m.WithdrawRequest(id, ticket)
+	return err
+}
+
+// WithdrawRequest is Withdraw returning the record as it stands after the
+// call, including a dormant session's. changed is false when the record had
+// already ended and kept its terminal status.
+func (m *Manager) WithdrawRequest(id, ticket string) (Request, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.prune()
@@ -647,14 +679,9 @@ func (m *Manager) Withdraw(id, ticket string) error {
 	}
 	h := sha256.Sum256([]byte(ticket))
 	if !ok || !hmac.Equal(h[:], e.ticketHash[:]) {
-		return ErrDenied
+		return Request{}, false, ErrDenied
 	}
-	e.request.Status = "withdrawn"
-	m.cancelChildren(id)
-	if e.cancel != nil {
-		e.cancel()
-	}
-	return nil
+	return m.endLocked(id, e, "withdrawn")
 }
 
 func pairingFingerprint(key []byte) string {

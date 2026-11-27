@@ -18,6 +18,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"sshclient/internal/identitymodel"
+	"sshclient/internal/localipc"
 )
 
 // Synthetic software keys exercise the complete agent interface. These tests
@@ -88,11 +89,11 @@ func startFake(t *testing.T, b backend, observers ...func(*SignEvent) error) (*S
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	return s, identitymodel.SocketPath(dir)
+	return s, s.Endpoint()
 }
 func rawAgentConnection(t *testing.T, path string) net.Conn {
 	t.Helper()
-	c, err := net.Dial("unix", path)
+	c, err := localipc.DialEndpoint(context.Background(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +112,9 @@ func TestAgentSignsExactPayloadAndRejectsManagement(t *testing.T) {
 	state, err := s.State(context.Background())
 	if err != nil || len(state.Keys) != 1 || state.Keys[0].Fingerprint == "" {
 		t.Fatal(state, err)
+	}
+	if state.Socket != path {
+		t.Fatalf("published endpoint %q, listener uses %q", state.Socket, path)
 	}
 	keys, err := client.List()
 	if err != nil || len(keys) != 1 {
@@ -374,17 +378,23 @@ func TestSigningTargetUsesSignedHostBoundPayload(t *testing.T) {
 		Algorithm             string
 		Key, Host             []byte
 	}{[]byte("synthetic session"), 50, "tester", "ssh-connection", "publickey-hostbound-v00@openssh.com", true, pub.Type(), pub.Marshal(), pub.Marshal()}
-	target := signingTarget(ssh.Marshal(request))
+	target := signingTarget(ssh.Marshal(request), pub)
 	fingerprint := ssh.FingerprintSHA256(pub)
-	if target.Batch != "connection:tester:"+fingerprint || target.Kind != "login" || target.Detail != "tester" || target.Host != fingerprint {
+	if target.Batch != batchKey("connection", "tester", fingerprint) || target.Kind != "login" || target.Detail != "tester" || target.Host != fingerprint {
 		t.Fatal(target)
 	}
-	request.Method = "publickey"
-	request.Host = nil
-	if unbound := signingTarget(ssh.Marshal(request)); unbound.Kind != "login" || unbound.Detail != "tester" || unbound.Host != "" || unbound.Batch != "" {
+	plain := struct {
+		Session               []byte
+		Message               byte
+		User, Service, Method string
+		Signed                bool
+		Algorithm             string
+		Key                   []byte
+	}{request.Session, 50, "tester", "ssh-connection", "publickey", true, pub.Type(), pub.Marshal()}
+	if unbound := signingTarget(ssh.Marshal(plain), pub); unbound.Kind != "login" || unbound.Detail != "tester" || unbound.Host != "" || unbound.Batch != "" {
 		t.Fatal("plain SSH login did not preserve the account and mark the host unknown", unbound)
 	}
-	if unknown := signingTarget([]byte("untrusted unknown purpose")); unknown.Batch != "" || unknown.Kind != "" || unknown.Host != "" {
+	if unknown := signingTarget([]byte("untrusted unknown purpose"), pub); unknown.Batch != "" || unknown.Kind != "" || unknown.Host != "" {
 		t.Fatal("unknown purpose gained display metadata or a batch", unknown)
 	}
 }

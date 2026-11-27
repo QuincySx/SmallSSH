@@ -26,12 +26,22 @@ private struct SigningWork {
     let pid: Int32
     let processInstance: String
     let executableID: String
+    let appID: String
     let target: String
     let targetKind: String
     let targetDetail: String
     let targetHost: String
     let batch: String
-    var group: String { batch.isEmpty ? "request:\(id)" : identity.id + "\0" + originPath + "\0" + batch }
+    var group: String {
+        sshIdentitySigningGroup(request: id, key: identity.id, processInstance: processInstance, executableID: executableID, appID: appID, batch: batch)
+    }
+}
+// The Secure Enclave call runs off the main actor; LAContext is thread-safe
+// for use by the Security framework once evaluated.
+private struct SigningInput: @unchecked Sendable {
+    let representation: Data
+    let data: Data
+    let context: LAContext?
 }
 private func sshIdentityFingerprint(_ publicData: Data) -> String {
     var blob = Data()
@@ -72,12 +82,14 @@ private func trustedParent() -> Bool {
     @Published private(set) var reviewAuthentication: LAContext?
     private let store: SSHIdentityStore
     private let dataProtectionKeychain: Bool
-    private var grants = SSHIdentityAuthorization()
+    private var authorization = SSHIdentityAuthorizationState()
     private var leaseTimer: Timer?
+    private var systemLock: SSHIdentitySystemLockObserver?
     private var fingerprints: [String:String] = [:]
     private var identityNames: [String:String] = [:]
-    private var contexts: [String: LAContext] = [:]
     private var work: [UInt64: SigningWork] = [:]
+    private var signing = Set<UInt64>()
+    private var reapproved = Set<UInt64>()
     private var activeContext: LAContext?
     private var activeKey: String?
     private var promptGeneration: UInt64 = 0
@@ -118,6 +130,14 @@ private func trustedParent() -> Bool {
         center.setNotificationCategories([category])
         center.requestAuthorization(options: [.alert]) { _, _ in }
         refreshNotificationState()
+        systemLock = SSHIdentitySystemLockObserver(workspace: NSWorkspace.shared.notificationCenter, distributed: DistributedNotificationCenter.default(), queue: .main) { [weak self] in
+            MainActor.assumeIsolated { self?.handleSystemSleepOrLock() }
+        }
+    }
+    func handleSystemSleepOrLock() {
+        for lease in authorization.revokeAll() { emitAudit("ssh_revoked", key: lease.key, lease: lease, reason: "system_locked") }
+        cancelPrompt(); offeredPersistence.removeAll()
+        publish()
     }
     private func durationLabel(_ seconds: Int) -> String {
         switch seconds { case 60: return "1 分钟"; case 300: return "5 分钟"; case 3600: return "1 小时"; default: return "24 小时" }
@@ -154,8 +174,8 @@ private func trustedParent() -> Bool {
         if activeKey == id { cancelPrompt() }
         for request in persistenceRequests.filter({ $0.value == id }).map(\.key) { persistenceRequests.removeValue(forKey: request) }
         for request in work.values.filter({ $0.identity.id == id }).map(\.id) { finish(request, error: "密钥已删除") }
-        for lease in grants.leases(now: DispatchTime.now().uptimeNanoseconds) where lease.key == id { emitAudit("ssh_revoked", key: id, lease: lease, reason: "key_deleted") }
-        grants.remove(key: id); contexts.removeValue(forKey: id)?.invalidate(); offeredPersistence.remove(id)
+        for lease in authorization.remove(key: id) { emitAudit("ssh_revoked", key: id, lease: lease, reason: "key_deleted") }
+        offeredPersistence.remove(id)
         try store.remove(account: id)
         emitAudit("ssh_key_deleted", key: id)
     }
@@ -174,7 +194,7 @@ private func trustedParent() -> Bool {
         do {
             switch action {
             case "list":
-                respond(id, ["supported": SecureEnclave.isAvailable, "keys": try identities().map(\.publicInfo), "pending": work.count, "notifications": notificationState, "leases": grants.leases(now: DispatchTime.now().uptimeNanoseconds).map(\.publicInfo)])
+                respond(id, ["supported": SecureEnclave.isAvailable, "keys": try identities().map(\.publicInfo), "pending": work.count, "notifications": notificationState, "leases": authorization.leases().map(\.publicInfo)])
             case "create":
                 try create(name: message["name"] as? String ?? "", authentication: message["authentication"] as? String ?? "")
                 respond(id)
@@ -187,11 +207,12 @@ private func trustedParent() -> Bool {
                 fingerprints[keyID] = identity.fingerprint
                 let item = SigningWork(id: id, identity: identity, data: data, origin: origin.0, originPath: origin.1, pid: pid,
                                        processInstance: message["processInstance"] as? String ?? "", executableID: message["executableId"] as? String ?? "",
+                                       appID: message["appId"] as? String ?? "",
                                        target: message["target"] as? String ?? "未知签名用途",
                                        targetKind: message["targetKind"] as? String ?? "", targetDetail: message["targetDetail"] as? String ?? "",
                                        targetHost: message["targetHost"] as? String ?? "", batch: message["batch"] as? String ?? "")
                 work[id] = item
-                if item.identity.authentication == "none" || grants.allows(key: keyID, request: id, now: DispatchTime.now().uptimeNanoseconds) { sign(item) }
+                if item.identity.authentication == "none" || authorization.allows(key: keyID, request: id) { sign(item) }
                 else { publish(); showPending() }
             case "cancel":
                 if work[id] != nil { finish(id, error: "请求已取消"); kick() }
@@ -205,14 +226,12 @@ private func trustedParent() -> Bool {
             case "lease-policy", "revoke":
                 let keyID = message["key"] as? String ?? ""
                 let leaseID = message["leaseId"] as? String ?? ""
-                let now = DispatchTime.now().uptimeNanoseconds
                 if action == "revoke" {
-                    guard let lease = grants.revoke(key: keyID, id: leaseID, now: now) else { throw failure("密钥授权已更新或已到期") }
+                    guard let lease = authorization.revoke(key: keyID, id: leaseID) else { throw failure("密钥授权已更新或已到期") }
                     emitAudit("ssh_revoked", key: keyID, lease: lease)
-                    contexts.removeValue(forKey: keyID)?.invalidate()
                 } else {
                     let idle = message["idleSeconds"] as? Int ?? -1
-                    guard let previous = grants.adjust(key: keyID, id: leaseID, idle: idle, now: now) else { throw failure("密钥授权已更新或闲置期限无效") }
+                    guard let previous = authorization.adjust(key: keyID, id: leaseID, idle: idle) else { throw failure("密钥授权已更新或闲置期限无效") }
                     emitAudit("ssh_policy_changed", key: keyID, lease: previous, idle: idle, previous: previous.idleSeconds)
                     expireLeases()
                 }
@@ -222,8 +241,8 @@ private func trustedParent() -> Bool {
                 UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
                 refreshNotificationState(); respond(id)
             case "clear":
-                for lease in grants.leases(now: DispatchTime.now().uptimeNanoseconds) { emitAudit("ssh_revoked", key: lease.key, lease: lease, reason: "cleared") }
-                cancelPrompt(); grants.clear(); contexts.values.forEach { $0.invalidate() }; contexts.removeAll(); offeredPersistence.removeAll()
+                for lease in authorization.revokeAll() { emitAudit("ssh_revoked", key: lease.key, lease: lease, reason: "cleared") }
+                cancelPrompt(); offeredPersistence.removeAll()
                 persistenceRequests.removeAll()
                 for request in Array(work.keys) { finish(request, error: "密钥代理已锁定") }; respond(id)
             default: throw failure("未知的密钥代理操作")
@@ -235,14 +254,15 @@ private func trustedParent() -> Bool {
         if let lease { value["leaseId"] = lease.id; value["expires"] = lease.milliseconds(lease.expiration); value["idleSeconds"] = lease.idleSeconds }
         if let idle { value["idleSeconds"] = idle }
         if let previous { value["previousIdle"] = previous }
+        // Attribution is the verified process instance and image; the PID and
+        // path are display context looked up when the request arrived.
         if let work { value["peerPid"]=work.pid; value["executable"]=work.originPath; value["processInstance"]=work.processInstance; value["executableId"]=work.executableID }
         respond(0, ["audit": value])
     }
     private func expireLeases() {
-        let now = DispatchTime.now().uptimeNanoseconds
-        for lease in grants.expired(now: now) {
+        let now = authorization.now
+        for lease in authorization.expire() {
             emitAudit("ssh_expired", key: lease.key, lease: lease, reason: now >= lease.expiration ? "duration_expired" : "idle_timeout")
-            contexts.removeValue(forKey: lease.key)?.invalidate()
         }
     }
     private func cancelPrompt() {
@@ -278,8 +298,9 @@ private func trustedParent() -> Bool {
             reviewIDs = []
             if success {
                 emitAudit("ssh_authorized", key: first.identity.id, authorization: "verified", work: first)
-                contexts[first.identity.id] = context; grants.allow(key: first.identity.id, requests: ids)
-                for id in ids { if let item = work[id] { sign(item) } }
+                let remaining = ids.filter { work[$0] != nil }
+                if remaining.isEmpty { context.invalidate() } else { authorization.allow(key: first.identity.id, requests: remaining, context: context) }
+                for id in remaining { if let item = work[id] { sign(item) } }
             } else { deny(ids, first: first) }
             kick()
         }
@@ -296,23 +317,53 @@ private func trustedParent() -> Bool {
         deny(ids, first: first)
         kick()
     }
+    // A cached context only signs silently: it never raises a system prompt
+    // from the background, and the main actor stays responsive meanwhile.
     private func sign(_ item: SigningWork) {
-        guard work[item.id] != nil else { return }
-        do {
-            let privateKey = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: item.identity.representation, authenticationContext: contexts[item.identity.id])
-            let signature = try privateKey.signature(for: item.data).rawRepresentation
-            let mode = item.identity.authentication == "none" ? "unprotected" : grants.mode(key: item.identity.id)
-            grants.consume(key: item.identity.id, request: item.id, now: DispatchTime.now().uptimeNanoseconds)
-            work.removeValue(forKey: item.id); publish()
+        guard work[item.id] != nil, signing.insert(item.id).inserted else { return }
+        let context = item.identity.authentication == "none" ? nil : authorization.context(item.identity.id) as? LAContext
+        context?.interactionNotAllowed = true
+        let input = SigningInput(representation: item.identity.representation, data: item.data, context: context)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let result = Result {
+                try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: input.representation, authenticationContext: input.context)
+                    .signature(for: input.data).rawRepresentation
+            }
+            await self?.signed(item, result)
+        }
+    }
+    private func signed(_ item: SigningWork, _ result: Result<Data, Error>) {
+        signing.remove(item.id)
+        let key = item.identity.id
+        switch result {
+        case .success(let signature):
+            let mode = item.identity.authentication == "none" ? "unprotected" : authorization.mode(key: key)
+            reapproved.remove(item.id)
+            // A request withdrawn while signing returns no signature, so it
+            // neither uses up a one-time grant nor counts as lease activity.
+            guard work.removeValue(forKey: item.id) != nil else { authorization.discard(key: key, request: item.id); return }
+            authorization.consume(key: key, request: item.id)
+            publish()
             respond(item.id, ["signature": signature.base64EncodedString(), "authorization": mode])
             notify(item)
-        } catch { finish(item.id, error: "SSH 密钥签名未完成") }
+        case .failure(let error):
+            guard work[item.id] != nil else { authorization.discard(key: key, request: item.id); return }
+            // The cached authentication no longer signs without interaction:
+            // revoke it and return this request to owner review once.
+            if item.identity.authentication != "none", sshIdentityRequiresInteraction(error), reapproved.insert(item.id).inserted {
+                for lease in authorization.remove(key: key) { emitAudit("ssh_revoked", key: key, lease: lease, reason: "interaction_required") }
+                publish(); showPending()
+            } else { finish(item.id, error: "SSH 密钥签名未完成") }
+        }
     }
     private func finish(_ id: UInt64, error: String) {
-        if work.removeValue(forKey: id) != nil { respond(id, ["error": error]); publish() }
+        reapproved.remove(id)
+        guard let item = work.removeValue(forKey: id) else { return }
+        authorization.discard(key: item.identity.id, request: id)
+        respond(id, ["error": error]); publish()
     }
     private func kick() {
-        for item in Array(work.values) where grants.allows(key: item.identity.id, request: item.id, now: DispatchTime.now().uptimeNanoseconds) { sign(item) }
+        for item in Array(work.values) where authorization.allows(key: item.identity.id, request: item.id) { sign(item) }
         if !work.isEmpty { showPending() }
     }
     private func reviewedWork(_ ids: Set<UInt64>) -> SigningWork? {
@@ -340,9 +391,8 @@ private func trustedParent() -> Bool {
             activeContext = nil; activeKey = nil; prompting = false; persistenceRequest = nil
             if success {
                 fingerprints[id] = identity.fingerprint
-                contexts[id] = context
-                _ = grants.allow(key: id, seconds: seconds, now: DispatchTime.now().uptimeNanoseconds, wall: Int64(Date().timeIntervalSince1970*1000))
-                emitAudit("ssh_authorized", key: id, lease: grants.leases(now: DispatchTime.now().uptimeNanoseconds).first(where: { $0.key == id }), authorization: "lease")
+                let lease = authorization.allow(key: id, seconds: seconds, wall: Int64(Date().timeIntervalSince1970*1000), context: context)
+                emitAudit("ssh_authorized", key: id, lease: lease, authorization: "lease")
                 if let response { respond(response) }
             } else if let response { respond(response, ["error": "用户取消了密钥限时授权"]) }
             kick()

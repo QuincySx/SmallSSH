@@ -4,19 +4,19 @@ package systemauth
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 
 	"github.com/ebitengine/purego"
 )
+
+var embeddedComponent = nativeComponent{
+	hashKey: "darwin/" + runtime.GOARCH + "/embedded", identifier: embeddedIdentifier, file: "libsmallssh-auth.dylib",
+	unbuilt: "请先构建窗口内指纹验证组件", mismatch: "窗口内指纹验证组件缺失或校验不匹配",
+}
 
 type nativeEmbeddedBridge struct {
 	start   func(uintptr, []byte, int32, float64, float64, float64, float64) uint64
@@ -60,7 +60,10 @@ func loadEmbeddedBridge() (embeddedBridge, error) {
 			embeddedLibrary.err = err
 			return
 		}
-		handle, err := purego.Dlopen(library, purego.RTLD_NOW|purego.RTLD_LOCAL)
+		// A release host loads with library validation, so dyld itself refuses
+		// a library of another team. The image check below also covers ad-hoc
+		// hosts, where the file could change between verifying and loading.
+		handle, err := purego.Dlopen(library.path, purego.RTLD_NOW|purego.RTLD_LOCAL)
 		if err != nil {
 			// The loader's reason (missing architecture, broken signature) is the
 			// only way to diagnose a field failure, and it carries no secret.
@@ -68,23 +71,32 @@ func loadEmbeddedBridge() (embeddedBridge, error) {
 			return
 		}
 		bridge := &nativeEmbeddedBridge{}
-		for _, binding := range []struct {
-			name string
-			fn   any
+		symbols := []struct {
+			name   string
+			fn     any
+			symbol uintptr
 		}{
-			{"smallssh_auth_start", &bridge.start},
-			{"smallssh_auth_move", &bridge.move},
-			{"smallssh_auth_cancel", &bridge.cancel},
-			{"smallssh_auth_poll", &bridge.poll},
-			{"smallssh_auth_release", &bridge.release},
-		} {
-			symbol, err := purego.Dlsym(handle, binding.name)
+			{name: "smallssh_auth_start", fn: &bridge.start},
+			{name: "smallssh_auth_move", fn: &bridge.move},
+			{name: "smallssh_auth_cancel", fn: &bridge.cancel},
+			{name: "smallssh_auth_poll", fn: &bridge.poll},
+			{name: "smallssh_auth_release", fn: &bridge.release},
+		}
+		for i := range symbols {
+			symbols[i].symbol, err = purego.Dlsym(handle, symbols[i].name)
 			if err != nil {
 				_ = purego.Dlclose(handle)
-				embeddedLibrary.err = fmt.Errorf("窗口内指纹验证组件接口不完整: 缺少 %s", binding.name)
+				embeddedLibrary.err = fmt.Errorf("窗口内指纹验证组件接口不完整: 缺少 %s", symbols[i].name)
 				return
 			}
-			purego.RegisterFunc(binding.fn, symbol)
+		}
+		if err := library.matchesImage(symbols[0].symbol); err != nil {
+			_ = purego.Dlclose(handle)
+			embeddedLibrary.err = fmt.Errorf("窗口内指纹验证组件与校验结果不一致: %w", err)
+			return
+		}
+		for _, binding := range symbols {
+			purego.RegisterFunc(binding.fn, binding.symbol)
 		}
 		// A successfully loaded library stays resident while any session can use
 		// its function pointers; only failed loads are closed.
@@ -93,39 +105,10 @@ func loadEmbeddedBridge() (embeddedBridge, error) {
 	return embeddedLibrary.bridge, embeddedLibrary.err
 }
 
-func verifiedEmbeddedLibrary(executable string, manifest []byte) (string, error) {
-	var expected map[string]string
-	if err := json.Unmarshal(manifest, &expected); err != nil {
-		return "", errors.New("窗口内指纹验证组件校验记录无效")
-	}
-	want := expected["darwin/"+runtime.GOARCH+"/embedded"]
-	decoded, err := hex.DecodeString(want)
-	if err != nil || len(decoded) != sha256.Size {
-		return "", errors.New("请先构建窗口内指纹验证组件")
-	}
-	base := filepath.Dir(executable)
-	for _, candidate := range []string{
-		filepath.Join(base, "libsmallssh-auth.dylib"),
-		filepath.Join(base, "..", "Resources", "libsmallssh-auth.dylib"),
-		filepath.Join(base, "..", "libsmallssh-auth.dylib"),
-	} {
-		file, err := os.Open(candidate)
-		if err != nil {
-			continue
-		}
-		st, err := file.Stat()
-		if err != nil || !st.Mode().IsRegular() || st.Size() > 64<<20 {
-			file.Close()
-			continue
-		}
-		hash := sha256.New()
-		n, err := io.Copy(hash, io.LimitReader(file, (64<<20)+1))
-		file.Close()
-		if err == nil && n <= 64<<20 && hex.EncodeToString(hash.Sum(nil)) == want {
-			return candidate, nil
-		}
-	}
-	return "", errors.New("窗口内指纹验证组件缺失或校验不匹配")
+// verifiedEmbeddedLibrary accepts the library by its pinned hash or, on a
+// release host, by its Team ID signature, before anything maps it.
+func verifiedEmbeddedLibrary(executable string, manifest []byte) (nativeCode, error) {
+	return locateNative(executable, manifest, embeddedComponent)
 }
 
 func (b *macBackend) UnwrapEmbedded(ctx context.Context, raw json.RawMessage, reason string, presentation *EmbeddedPresentation) ([]byte, error) {

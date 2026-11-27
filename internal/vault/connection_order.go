@@ -8,17 +8,6 @@ import (
 	"strings"
 )
 
-// ConnectionOrder carries public placement metadata only. Its revision detects
-// another window changing membership or order while a drag was in progress.
-type ConnectionPlacement struct {
-	ID    string `json:"id"`
-	Group string `json:"group"`
-}
-type ConnectionOrder struct {
-	Revision string                `json:"revision"`
-	Items    []ConnectionPlacement `json:"items"`
-}
-
 func ConnectionOrderRevision(rows []Summary) string {
 	items := make([]ConnectionPlacement, len(rows))
 	for i, row := range rows {
@@ -44,7 +33,7 @@ func (s *Session) SaveConnectionOrder(file string, change ConnectionOrder) error
 	current := make([]ConnectionPlacement, len(s.profiles))
 	byID := make(map[string]Profile, len(s.profiles))
 	for i, p := range s.profiles {
-		current[i] = ConnectionPlacement{p.ID, p.Group}
+		current[i] = ConnectionPlacement{ID: p.ID, Group: p.Group}
 		byID[p.ID] = p
 	}
 	if change.Revision != connectionOrderDigest(current) {

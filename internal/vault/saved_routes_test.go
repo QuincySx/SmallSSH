@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sshclient/internal/connectcfg"
+	"sshclient/internal/proxyconfig"
 	"sshclient/internal/snippet"
 )
 
@@ -30,11 +32,20 @@ func TestSavedRouteReferenceUpdatesEncryptsAndSurvivesOtherWrites(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Proxy.Address = "127.0.0.1:1081"
+	r.Name = "Renamed shared proxy"
 	r.Proxy.Password = ""
 	if err = s.SaveRoute(file, r, true, false); err != nil {
 		t.Fatal(err)
 	}
+	r.Proxy.Address = "127.0.0.1:1081"
+	if err = s.SaveRoute(file, r, true, false); err == nil {
+		t.Fatal("kept the proxy credential for a different address")
+	}
+	r.Proxy.Password = "synthetic shared route credential"
+	if err = s.SaveRoute(file, r, false, false); err != nil {
+		t.Fatal(err)
+	}
+	r.Proxy.Password = ""
 	after, err := s.ResolveRoute(p)
 	if err != nil || after[0].Network.Proxy.Address != r.Proxy.Address || after[0].Network.Proxy.Password != "synthetic shared route credential" || after[0].Network.KeepaliveSeconds != 30 {
 		t.Fatal("route update not resolved", err)
@@ -80,6 +91,81 @@ func TestSavedRouteReferenceUpdatesEncryptsAndSurvivesOtherWrites(t *testing.T) 
 	if err = loaded.SaveRoute(file, SavedRoute{ID: r.ID}, false, true); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A kept proxy credential belongs to one proxy identity. Changing where or as
+// whom it authenticates must not silently send the stored secret elsewhere.
+func TestKeptRoutePasswordRequiresUnchangedProxyIdentity(t *testing.T) {
+	const secret = "synthetic kept route credential"
+	for _, tc := range []struct {
+		name   string
+		change func(*connectcfg.Proxy)
+	}{
+		{"address", func(p *connectcfg.Proxy) { p.Address = "127.0.0.1:1081" }},
+		{"user", func(p *connectcfg.Proxy) { p.User = "other-fixture" }},
+		{"mode", func(p *connectcfg.Proxy) { p.Mode = "http" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := New(testPass)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			file := filepath.Join(t.TempDir(), "vault")
+			r := SavedRoute{ID: "proxy", Name: "Shared proxy", Proxy: connectcfg.Proxy{Mode: "socks5", Address: "127.0.0.1:1080", User: "fixture", Password: secret}}
+			if err = s.SaveRoute(file, r, false, false); err != nil {
+				t.Fatal(err)
+			}
+			changed := r
+			changed.Proxy.Password = ""
+			tc.change(&changed.Proxy)
+			if err = s.SaveRoute(file, changed, true, false); err == nil {
+				t.Fatal("kept the proxy credential after changing", tc.name)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Fatal("error leaked the stored credential")
+			}
+			routes := s.Routes()
+			if len(routes) != 1 || routes[0].Proxy != r.Proxy.Public() || !routes[0].HasPassword {
+				t.Fatal("rejected change was published", routes)
+			}
+		})
+	}
+	t.Run("config", func(t *testing.T) {
+		s, err := New(testPass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		file := filepath.Join(t.TempDir(), "vault")
+		nodes, err := proxyconfig.Import(`anytls://synthetic-kept-config-secret@proxy.invalid:443#Synthetic`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := nodes[0]
+		r := SavedRoute{ID: "imported", Name: n.Name, Proxy: connectcfg.Proxy{Mode: n.Kind, Address: n.Address, Config: n.Config, Password: n.Secret}}
+		if err = s.SaveRoute(file, r, false, false); err != nil {
+			t.Fatal(err)
+		}
+		other, err := proxyconfig.Import(`anytls://synthetic-other-config-secret@proxy.invalid:443?sni=other.invalid#Synthetic`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other[0].Config == n.Config {
+			t.Fatal("fixture did not change the node configuration")
+		}
+		changed := r
+		changed.Proxy = connectcfg.Proxy{Mode: n.Kind, Address: n.Address, Config: other[0].Config}
+		if err = s.SaveRoute(file, changed, true, false); err == nil {
+			t.Fatal("kept the node credential after changing its configuration")
+		}
+		if strings.Contains(err.Error(), "synthetic-kept-config-secret") {
+			t.Fatal("error leaked the stored credential")
+		}
+		if routes := s.Routes(); len(routes) != 1 || routes[0].Proxy != r.Proxy.Public() {
+			t.Fatal("rejected change was published", routes)
+		}
+	})
 }
 
 func TestSavedRoutesRejectMissingAmbiguousAndCyclicReferences(t *testing.T) {

@@ -103,7 +103,15 @@ func start() (*worker, error) {
 func (w *worker) call(q request) (response, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if e := json.NewEncoder(w.input).Encode(q); e != nil {
+	line, e := json.Marshal(q)
+	if e != nil {
+		return response{}, e
+	}
+	line = append(line, '\n')
+	_, e = w.input.Write(line)
+	// The request line can carry the PIN.
+	clear(line)
+	if e != nil {
 		return response{}, errors.New("硬件密钥工作进程已关闭")
 	}
 	if !w.output.Scan() {
@@ -247,8 +255,10 @@ func MaybeWorker() bool {
 	// teardown on one native thread in this isolated process.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	// The full-size buffer never grows, so clearing each line clears the only
+	// copy of a PIN that the scanner holds.
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 4096), 64<<10)
+	scanner.Buffer(make([]byte, 64<<10), 64<<10)
 	encoder := json.NewEncoder(os.Stdout)
 	var module hardwareSession
 	defer func() {
@@ -260,6 +270,7 @@ func MaybeWorker() bool {
 		var q request
 		r := response{}
 		e := json.Unmarshal(scanner.Bytes(), &q)
+		clear(scanner.Bytes())
 		if e == nil {
 			switch q.Action {
 			case "inspect", "open":

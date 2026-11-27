@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sshclient/internal/vault"
 	"time"
 )
@@ -243,4 +245,60 @@ func wipe(b []byte) {
 	for i := range b {
 		b[i] = 0
 	}
+	runtime.KeepAlive(b)
 }
+
+var errHelperOutputTooLarge = errors.New("系统认证组件输出超过上限")
+
+// boundedBuffer collects a helper process's output into one buffer allocated
+// up front. Growth never leaves stale copies of a secret behind, and the copy
+// fails as soon as the output passes the limit instead of buffering it all.
+// ReadFrom lets os/exec read straight into the buffer, bypassing io.Copy's
+// intermediate buffer.
+type boundedBuffer struct{ buf []byte }
+
+func newBoundedBuffer(limit int) *boundedBuffer {
+	return &boundedBuffer{buf: make([]byte, 0, limit)}
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	if len(p) > cap(b.buf)-len(b.buf) {
+		return 0, errHelperOutputTooLarge
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *boundedBuffer) ReadFrom(r io.Reader) (int64, error) {
+	var total int64
+	for {
+		if len(b.buf) == cap(b.buf) {
+			var probe [1]byte
+			n, err := r.Read(probe[:])
+			wipe(probe[:])
+			if n > 0 {
+				return total, errHelperOutputTooLarge
+			}
+			if err == io.EOF {
+				return total, nil
+			}
+			if err != nil {
+				return total, err
+			}
+			continue
+		}
+		n, err := r.Read(b.buf[len(b.buf):cap(b.buf)])
+		b.buf = b.buf[:len(b.buf)+n]
+		total += int64(n)
+		if err == io.EOF {
+			return total, nil
+		}
+		if err != nil {
+			return total, err
+		}
+	}
+}
+
+func (b *boundedBuffer) Bytes() []byte { return b.buf }
+
+func (b *boundedBuffer) Wipe() { wipe(b.buf[:cap(b.buf)]) }

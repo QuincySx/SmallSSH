@@ -27,6 +27,7 @@ func (s *Store) Verify() (int, error) {
 func (s *Store) verifyLocked() (int, error) {
 	head := ""
 	verified := 0
+	chained := false
 	paths, err := s.paths()
 	if err != nil {
 		return 0, err
@@ -39,12 +40,16 @@ func (s *Store) verifyLocked() (int, error) {
 		if err != nil {
 			return verified, err
 		}
-		count, fileHead, err := verifyFile(f, head)
-		f.Close()
+		count, fileHead, fileChained, err := verifyFile(f, head, chained)
+		closeErr := f.Close()
 		if err != nil {
 			return verified, err
 		}
+		if closeErr != nil {
+			return verified, closeErr
+		}
 		verified += count
+		chained = fileChained
 		if fileHead != "" {
 			head = fileHead
 		}
@@ -62,30 +67,41 @@ func (s *Store) verifyLocked() (int, error) {
 	return verified, nil
 }
 
-// verifyFile checks one file and returns how many records it holds plus the
-// digest of its last record. A record removed or changed in the middle no longer
-// names its predecessor, which is what this comparison catches.
+// verifyFile checks one file and returns how many records it holds, the digest
+// of its last record and whether the history is linked by then. A record removed
+// or changed in the middle no longer names its predecessor, which is what this
+// comparison catches.
+//
+// Unlinked records predate the chain and are only accepted at the start of the
+// oldest retained history: once an earlier segment holds a record (carry) or a
+// linked record was seen (chained), an unlinked record would let a rewritten
+// segment restart the chain, and the first record of a later segment must name
+// the last record of the one before it.
 //
 // Malformed and oversized crash debris is skipped without resetting the chain.
 // A subsequent linked record must still name the last verified record, so damage
 // to an actual predecessor cannot hide an edited or removed record in the middle.
-func verifyFile(f *os.File, carry string) (int, string, error) {
+func verifyFile(f *os.File, carry string, chained bool) (int, string, bool, error) {
 	reader := bufio.NewReaderSize(f, maxLineBytes+1)
 	previous, head, count := "", "", 0
-	chained := false
 	for {
 		line, err := readAuditLine(reader)
 		var record Event
 		if len(line) > 0 && json.Unmarshal(line, &record) == nil {
 			switch {
-			case record.Prev == "" && !chained:
-			case !chained:
-				if !namesPredecessor(record.Prev, previous, carry) {
-					return count, head, ErrTampered
+			case record.Prev == "":
+				if chained || carry != "" {
+					return count, head, chained, ErrTampered
+				}
+			case previous != "":
+				if record.Prev != previous {
+					return count, head, chained, ErrTampered
 				}
 				chained = true
-			case record.Prev != previous:
-				return count, head, ErrTampered
+			case carry != "" && record.Prev != carry:
+				return count, head, chained, ErrTampered
+			default:
+				chained = true
 			}
 			digest := sha256.Sum256(append([]byte(nil), line...))
 			head = hex.EncodeToString(digest[:])
@@ -94,20 +110,11 @@ func verifyFile(f *os.File, carry string) (int, string, error) {
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				return count, head, nil
+				return count, head, chained, nil
 			}
-			return count, head, err
+			return count, head, chained, err
 		}
 	}
-}
-
-// namesPredecessor reports whether a record names the record before it: the one
-// in the same file, or the last one of the archive when it starts a file.
-func namesPredecessor(prev, previousInFile, carry string) bool {
-	if previousInFile != "" {
-		return prev == previousInFile
-	}
-	return carry == "" || prev == carry
 }
 
 // Head is the digest of the last record, which the next record names as its Prev.

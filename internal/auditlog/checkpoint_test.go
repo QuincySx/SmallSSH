@@ -66,13 +66,11 @@ func TestRotationKeepsDurableVaultAnchorAcrossCrash(t *testing.T) {
 	if err := os.WriteFile(path, []byte("{\"event\":\"forged\"}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if found, err := s.Contains(reopened.AuditHead()); err != nil || found {
-		t.Fatal("rewritten history matched the committed anchor", found, err)
+	if forged, err := Open(path); !errors.Is(err, ErrTampered) {
+		if forged != nil {
+			forged.Close()
+		}
+		t.Fatal("an unlinked rewrite after archived history was accepted", err)
 	}
 }
 

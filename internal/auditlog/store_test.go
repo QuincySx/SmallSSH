@@ -154,6 +154,9 @@ func TestRotationBoundsNewSegmentsAndPreservesOversizedLegacyEvidence(t *testing
 		}
 	}
 	s.Close()
+	// Unlinked legacy records are only accepted at the start of the oldest
+	// retained history, so the legacy file lives in its own directory.
+	path = filepath.Join(t.TempDir(), "audit.jsonl")
 	legacy := bytes.Repeat([]byte{'x'}, MaxFileBytes+100)
 	b, _ := json.Marshal(event(999))
 	legacy = append(append(legacy, '\n'), append(b, '\n')...)

@@ -41,6 +41,9 @@ type Store struct {
 
 func Open(path string) (*Store, error) {
 	s := &Store{path: path, maxBytes: MaxFileBytes}
+	if err := s.recoverInterruptedArchive(); err != nil {
+		return nil, err
+	}
 	paths, err := s.paths()
 	if err != nil {
 		return nil, err
@@ -53,8 +56,7 @@ func Open(path string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		f.Close()
-		if err != nil {
+		if err := f.Close(); err != nil {
 			return nil, err
 		}
 	}
@@ -171,7 +173,9 @@ func (s *Store) rotate() error {
 	// Inspect the destination before replacing it: never follow symlinks or
 	// silently replace another kind of file in the private directory.
 	if archive, err := openPrivate(s.path+".1", false); err == nil {
-		archive.Close()
+		if err := archive.Close(); err != nil {
+			return err
+		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -185,8 +189,9 @@ func (s *Store) rotate() error {
 		return err
 	}
 	if err := os.Rename(s.path, s.path+".1"); err != nil {
-		s.f, _ = openPrivate(s.path, true)
-		return err
+		f, openErr := openPrivate(s.path, true)
+		s.f = f
+		return errors.Join(err, openErr)
 	}
 	f, err := openPrivate(s.path, true)
 	if err != nil {

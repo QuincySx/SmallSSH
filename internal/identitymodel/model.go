@@ -2,8 +2,6 @@
 // It never carries private key material or server-operation grants.
 package identitymodel
 
-import "path/filepath"
-
 type Key struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -13,12 +11,14 @@ type Key struct {
 }
 
 type State struct {
-	Supported     bool    `json:"supported"`
-	Keys          []Key   `json:"keys"`
-	Socket        string  `json:"socket"`
-	Pending       int     `json:"pending"`
-	Notifications string  `json:"notifications"`
-	Leases        []Lease `json:"leases,omitempty"`
+	Provider          string  `json:"provider,omitempty"`
+	UnavailableReason string  `json:"unavailableReason,omitempty"`
+	Supported         bool    `json:"supported"`
+	Keys              []Key   `json:"keys"`
+	Socket            string  `json:"socket"`
+	Pending           int     `json:"pending"`
+	Notifications     string  `json:"notifications"`
+	Leases            []Lease `json:"leases,omitempty"`
 }
 
 // Lease authorizes signatures with one key for all local SSH-agent callers.
@@ -61,5 +61,3 @@ type Change struct {
 	LeaseID        string `json:"leaseId,omitempty"`
 	IdleSeconds    int    `json:"idleSeconds,omitempty"`
 }
-
-func SocketPath(dir string) string { return filepath.Join(dir, "signing", "agent.sock") }

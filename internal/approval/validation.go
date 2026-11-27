@@ -3,7 +3,9 @@ package approval
 import (
 	"encoding/json"
 	"errors"
+	"path"
 	"regexp"
+	"strings"
 
 	"sshclient/internal/connectcfg"
 	"sshclient/internal/fileattrs"
@@ -54,10 +56,16 @@ func validateFields(op Operation) error {
 		remaining.Docker, remaining.ServerStatus = serverops.DockerRequest{}, false
 	case "compose-plan", "compose-update":
 		remaining.Compose = serverops.ComposeRequest{}
-	case "monitor":
+	case "monitor", "upgrade-preview":
 	}
 	if remaining != (Operation{}) {
 		return errors.New("操作包含无关字段")
+	}
+	switch op.Kind {
+	case "list", "get", "file-info", "remove", "mkdir", "chmod", "rename", "file-attributes", "put", "replace", "put-resume", "get-resume":
+		if !remotePath(op.Path) || op.Kind == "rename" && !remotePath(op.Destination) {
+			return errors.New("远程路径需为规范的绝对路径")
+		}
 	}
 	for _, value := range []string{op.ContentHash, op.OriginalHash, op.PrefixHash} {
 		if value != "" && !contentDigest.MatchString(value) {
@@ -81,4 +89,10 @@ func validateFields(op Operation) error {
 		return errors.New("操作内容超过上限")
 	}
 	return nil
+}
+
+// remotePath matches what the SFTP client will accept, so an approval can never
+// name a path that resolves differently from the one the owner reviewed.
+func remotePath(p string) bool {
+	return strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "\x00\r\n") && path.Clean(p) == p
 }

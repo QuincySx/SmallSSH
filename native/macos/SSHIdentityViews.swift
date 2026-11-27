@@ -137,9 +137,9 @@ struct IdentityAuthorizationView: View {
             requestCard(first, reviewing: true)
             divider
             HStack(spacing: T.small) {
-                Spacer(minLength: 0)
                 action("拒绝", run: deny)
                     .keyboardShortcut(.cancelAction)
+                Spacer(minLength: 0)
                 authenticationAction(first)
             }.frame(height: T.authAction)
         }

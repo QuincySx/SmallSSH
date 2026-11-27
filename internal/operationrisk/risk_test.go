@@ -33,7 +33,7 @@ func TestDestructiveAndOpaqueOperationsNeverReachReview(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"put", "replace", "remove", "rename", "chmod", "mkdir", "compose-update", "unknown-kind"} {
-		if got := Assess(kind, "", "", ""); got.Level != Medium {
+		if got := Assess(kind, "", "/srv/project/source", "/srv/project/destination"); got.Level != Medium {
 			t.Fatal(kind, got)
 		}
 	}

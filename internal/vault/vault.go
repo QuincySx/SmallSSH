@@ -11,16 +11,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 
-	"sshclient/internal/accesspolicy"
-	"sshclient/internal/connectcfg"
+	"sshclient/internal/privatefs"
 	"sshclient/internal/snippet"
 
 	"golang.org/x/crypto/argon2"
@@ -31,45 +28,43 @@ const maxFileSize = 32 << 20
 
 var ErrUnlock = errors.New("保险库解锁失败：密码不正确或文件损坏")
 
-type Profile struct {
-	VNC              VNCSettings         `json:"vnc,omitzero"`
-	Terminal         connectcfg.Terminal `json:"terminal,omitzero"`
-	Network          connectcfg.Network  `json:"network,omitzero"`
-	Hardware         connectcfg.Hardware `json:"hardware,omitzero"`
-	Policy           accesspolicy.Policy `json:"automationPolicy,omitempty"`
-	Group            string              `json:"group,omitempty"`
-	ID               string              `json:"id"`
-	Name             string              `json:"name"`
-	Host             string              `json:"host"`
-	Port             int                 `json:"port"`
-	User             string              `json:"user"`
-	Fingerprint      string              `json:"fingerprint"`
-	AgentFingerprint string              `json:"agentFingerprint,omitempty"`
-	AgentSocket      string              `json:"-"`    // resolved by the broker; never client-configured or persisted
-	Auth             string              `json:"auth"` // password, key, agent, managed, or pkcs11
-	Password         string              `json:"password,omitempty"`
-	PrivateKey       string              `json:"privateKey,omitempty"`
-	KeyPassphrase    string              `json:"keyPassphrase,omitempty"`
-}
-
-// A replacement is explicit; blank secret fields never silently erase stored
-// credentials when an owner edits only connection metadata.
-type ProfileChange struct {
-	Profile             Profile `json:"profile"`
-	KeepCredential      bool    `json:"keepCredential"`
-	KeepProxyCredential bool    `json:"keepProxyCredential,omitempty"`
-}
-
 func (s *Session) ResolveChange(change ProfileChange) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resolveChangeLocked(change)
+}
+
+// SaveChange resolves and commits a change under one lock, so no other write
+// can land between reading the stored credentials and saving the result.
+// check, if set, inspects the resolved profile before it is written.
+func (s *Session) SaveChange(file string, change ProfileChange, check func(Profile) error) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.resolveChangeLocked(change)
+	if err != nil {
+		return Profile{}, err
+	}
+	if check != nil {
+		if err = check(p); err != nil {
+			return Profile{}, err
+		}
+	}
+	if err = s.saveProfileLocked(file, p); err != nil {
+		return Profile{}, err
+	}
+	return p, nil
+}
+
+func (s *Session) resolveChangeLocked(change ProfileChange) (Profile, error) {
 	p := cloneProfile(change.Profile)
+	old, oldErr := s.profileLocked(p.ID)
 	// SSH form edits do not replace independently saved VNC credentials.
-	if old, err := s.Profile(p.ID); err == nil {
+	if oldErr == nil {
 		p.VNC = old.VNC
 	}
 	if change.KeepCredential {
-		old, err := s.Profile(p.ID)
-		if err != nil {
-			return Profile{}, err
+		if oldErr != nil {
+			return Profile{}, oldErr
 		}
 		if p.Auth != old.Auth {
 			return Profile{}, errors.New("更换登录方式时需要提供新的登录凭据")
@@ -80,9 +75,8 @@ func (s *Session) ResolveChange(change ProfileChange) (Profile, error) {
 		}
 	}
 	if change.KeepProxyCredential {
-		old, e := s.Profile(p.ID)
-		if e != nil {
-			return Profile{}, e
+		if oldErr != nil {
+			return Profile{}, oldErr
 		}
 		if p.Network.Proxy.Public() != old.Network.Proxy.Public() {
 			return Profile{}, errors.New("更换代理身份时需重新提供代理密码")
@@ -124,7 +118,8 @@ type Session struct {
 	closed    bool
 }
 
-func derive(pass []byte, salt []byte) []byte { return argon2.IDKey(pass, salt, 3, 64*1024, 1, 32) }
+var derive = func(pass []byte, salt []byte) []byte { return argon2.IDKey(pass, salt, 3, 64*1024, 1, 32) }
+
 func random(n int) []byte {
 	b := make([]byte, n)
 	if _, err := io.ReadFull(rand.Reader, b); err != nil {
@@ -140,9 +135,9 @@ func New(pass []byte) (*Session, error) {
 	return &Session{header: h, key: derive(pass, h.Salt), profiles: []Profile{}}, nil
 }
 func Open(data, pass []byte) (*Session, error) {
-	var e envelope
-	if len(data) > maxFileSize || json.Unmarshal(data, &e) != nil || len(e.Header.Salt) != 16 {
-		return nil, ErrUnlock
+	e, err := decodeEnvelope(data)
+	if err != nil {
+		return nil, err
 	}
 	key := derive(pass, e.Header.Salt)
 	defer wipe(key)
@@ -171,12 +166,9 @@ func OpenKey(data, key []byte) (*Session, error) {
 // openEnvelope authenticates the envelope with a temporary key copy. It returns
 // the authenticated header and plaintext, whose ownership passes to the caller.
 func openEnvelope(data, key []byte) (Header, []byte, error) {
-	if len(data) > maxFileSize {
-		return Header{}, nil, ErrUnlock
-	}
-	var e envelope
-	if json.Unmarshal(data, &e) != nil || e.Header.Version != Version || len(e.Header.Salt) != 16 || len(e.Header.ID) != 16 || len(e.Nonce) != 12 {
-		return Header{}, nil, ErrUnlock
+	e, err := decodeEnvelope(data)
+	if err != nil {
+		return Header{}, nil, err
 	}
 	if len(key) != 32 {
 		return Header{}, nil, ErrUnlock
@@ -192,6 +184,25 @@ func openEnvelope(data, key []byte) (Header, []byte, error) {
 		return Header{}, nil, ErrUnlock
 	}
 	return e.Header, plain, nil
+}
+
+// decodeEnvelope validates the envelope's shape before any key derivation, so
+// a malformed or hostile file costs no Argon2id work.
+func decodeEnvelope(data []byte) (envelope, error) {
+	if len(data) > maxFileSize {
+		return envelope{}, ErrUnlock
+	}
+	var e envelope
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&e) != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		return envelope{}, ErrUnlock
+	}
+	// A GCM ciphertext always carries its 16-byte tag.
+	if e.Header.Version != Version || len(e.Header.Salt) != 16 || len(e.Header.ID) != 16 || len(e.Nonce) != 12 || len(e.Ciphertext) < 16 {
+		return envelope{}, ErrUnlock
+	}
+	return e, nil
 }
 func (s *Session) Seal() ([]byte, error) {
 	s.mu.Lock()
@@ -241,6 +252,9 @@ func ValidateStored(p Profile) error {
 	if err := p.VNC.Validate(); err != nil {
 		return err
 	}
+	if !validHostKeyAlgorithm(p.HostKeyAlgorithm) {
+		return errors.New("服务器密钥类型无效")
+	}
 	if len(p.Group) > 128 || strings.ContainsAny(p.Group, "\x00\r\n") {
 		return errors.New("分组名称无效")
 	}
@@ -275,22 +289,6 @@ func ValidateStored(p Profile) error {
 	return nil
 }
 
-type Summary struct {
-	Terminal         connectcfg.Terminal `json:"terminal,omitzero"`
-	Network          connectcfg.Network  `json:"network,omitzero"`
-	Hardware         connectcfg.Hardware `json:"hardware,omitzero"`
-	Policy           accesspolicy.Policy `json:"automationPolicy,omitempty"`
-	ID               string              `json:"id"`
-	Name             string              `json:"name"`
-	Group            string              `json:"group"`
-	Host             string              `json:"host"`
-	Port             int                 `json:"port"`
-	User             string              `json:"user"`
-	Auth             string              `json:"auth"`
-	Fingerprint      string              `json:"fingerprint"`
-	AgentFingerprint string              `json:"agentFingerprint,omitempty"`
-}
-
 func (s *Session) Summaries() []Summary {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -299,7 +297,7 @@ func (s *Session) Summaries() []Summary {
 	}
 	out := make([]Summary, 0, len(s.profiles))
 	for _, p := range s.profiles {
-		out = append(out, Summary{ID: p.ID, Name: p.Name, Group: p.Group, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy.Clone(), Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()})
+		out = append(out, Summary{ID: p.ID, Name: p.Name, Group: p.Group, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, HostKeyAlgorithm: p.HostKeyAlgorithm, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy.Clone(), Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()})
 	}
 	return out
 }
@@ -329,7 +327,9 @@ func (s *Session) UnlockKey() ([]byte, error) {
 
 // SaveDetails preserves the stored credential while updating non-secret fields.
 func (s *Session) SaveDetails(file string, d Summary) error {
-	p, e := s.Profile(d.ID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, e := s.profileLocked(d.ID)
 	if e != nil {
 		return e
 	}
@@ -338,6 +338,11 @@ func (s *Session) SaveDetails(file string, d Summary) error {
 	p.Host = d.Host
 	p.Port = d.Port
 	p.User = d.User
+	if d.Fingerprint != p.Fingerprint {
+		// The stored key type belongs to the old fingerprint. A caller from
+		// before the field existed sends none, which clears it.
+		p.HostKeyAlgorithm = d.HostKeyAlgorithm
+	}
 	p.Fingerprint = d.Fingerprint
 	p.Policy = d.Policy.Clone()
 	p.Terminal = d.Terminal
@@ -345,7 +350,7 @@ func (s *Session) SaveDetails(file string, d Summary) error {
 		d.Network.Proxy.Password = p.Network.Proxy.Password
 	}
 	p.Network = d.Network
-	return s.SaveProfile(file, p)
+	return s.saveProfileLocked(file, p)
 }
 
 // MaxProfiles is shared by offline and service-backed profile creation.
@@ -401,12 +406,16 @@ func (s *Session) Put(p Profile) error {
 
 // SaveProfile commits to disk before publishing new credentials in memory.
 func (s *Session) SaveProfile(file string, p Profile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveProfileLocked(file, p)
+}
+
+func (s *Session) saveProfileLocked(file string, p Profile) error {
 	p = cloneProfile(p)
 	if e := ValidateStored(p); e != nil {
 		return e
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
 		return errors.New("保险库已锁定")
 	}
@@ -443,6 +452,10 @@ func (s *Session) SaveProfile(file string, p Profile) error {
 func (s *Session) Profile(id string) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.profileLocked(id)
+}
+
+func (s *Session) profileLocked(id string) (Profile, error) {
 	if s.closed {
 		return Profile{}, errors.New("保险库已锁定")
 	}
@@ -515,26 +528,14 @@ func wipe(b []byte) {
 var errVaultFilePermissions = errors.New("保险库文件权限必须仅对当前用户开放")
 
 func readVaultFile(path string) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() || st.Size() > maxFileSize {
+	data, err := privatefs.ReadFile(path, maxFileSize)
+	switch {
+	case errors.Is(err, privatefs.ErrNotPrivate), errors.Is(err, privatefs.ErrWrongOwner):
+		return nil, errVaultFilePermissions
+	case errors.Is(err, privatefs.ErrNotRegular), errors.Is(err, privatefs.ErrTooLarge):
 		return nil, ErrUnlock
 	}
-	if runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
-		return nil, errVaultFilePermissions
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
-	if err != nil {
-		return nil, err
-	}
-	return data, nil
+	return data, err
 }
 
 func Read(path string, pass []byte) (*Session, error) {
@@ -552,47 +553,15 @@ func Save(path string, s *Session, create bool) error {
 	if len(data) > maxFileSize {
 		return errors.New("保险库容量超过上限，未写入更改")
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err = privatefs.MkdirAll(filepath.Dir(path)); err != nil {
 		return err
 	}
 	if create {
-		f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e != nil {
-			return e
-		}
-		_, e = f.Write(data)
-		if e == nil {
-			e = f.Sync()
-		}
-		ce := f.Close()
-		if e != nil {
-			return e
-		}
-		return ce
+		return privatefs.WriteFileExclusive(path, data)
 	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".vault-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if err = f.Chmod(0600); err == nil {
-		_, err = f.Write(data)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	ce := f.Close()
-	if err != nil {
-		return err
-	}
-	if ce != nil {
-		return ce
-	}
-	return os.Rename(name, path)
+	return privatefs.WriteFileAtomic(path, data)
 }
-func ShortID() string            { return base64.RawURLEncoding.EncodeToString(random(18)) }
-func (p Profile) String() string { return fmt.Sprintf("%s (%s@%s:%d)", p.Name, p.User, p.Host, p.Port) }
+func ShortID() string { return base64.RawURLEncoding.EncodeToString(random(18)) }
 
 func ReadKey(path string, key []byte) (*Session, error) {
 	data, err := readVaultFile(path)

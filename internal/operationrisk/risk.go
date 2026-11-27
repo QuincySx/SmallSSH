@@ -25,7 +25,16 @@ type Assessment struct {
 func Assess(kind, command, target, destination string) Assessment {
 	switch kind {
 	case "put", "put-resume", "replace", "mkdir", "remove", "rename", "chmod", "file-attributes":
-		for _, candidate := range []string{target, destination} {
+		candidates := []string{target}
+		if kind == "rename" || destination != "" {
+			candidates = append(candidates, destination)
+		}
+		for _, candidate := range candidates {
+			// A relative or unclean name resolves against an unknown remote
+			// directory, so the lexical critical-path check cannot vouch for it.
+			if !canonicalPath(candidate) {
+				return Assessment{High, "写入目标不是规范绝对路径"}
+			}
 			if criticalMutation(candidate) {
 				return Assessment{High, "修改系统关键路径"}
 			}
@@ -57,10 +66,17 @@ func ReviewOptionalMutation(kind, target, destination string) bool {
 	default:
 		return false
 	}
-	if !path.IsAbs(target) || path.Clean(target) != target || criticalMutation(target) {
+	if !canonicalPath(target) || criticalMutation(target) {
 		return false
 	}
-	return kind != "rename" || path.IsAbs(destination) && path.Clean(destination) == destination && !criticalMutation(destination)
+	return kind != "rename" || canonicalPath(destination) && !criticalMutation(destination)
+}
+
+func canonicalPath(p string) bool {
+	if !strings.HasPrefix(p, "/") || !path.IsAbs(p) || path.Clean(p) != p {
+		return false
+	}
+	return !strings.ContainsFunc(p, func(r rune) bool { return r < 32 || r == 127 })
 }
 
 func fixedQuery(command string) bool {

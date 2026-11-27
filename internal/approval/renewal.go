@@ -121,7 +121,7 @@ func (m *Manager) Renew(id string, signature []byte) (Request, bool, error) {
 	if e == nil || e.request.Status != "expired" || e.request.Nonce != c.PreviousNonce || e.request.Operation != c.Operation {
 		return Request{}, false, ErrDenied
 	}
-	if len(m.pending) >= 128 {
+	if len(m.pending) >= maxPending && !m.evictFinishedLocked() {
 		return Request{}, false, errors.New("待处理授权过多，请稍后重试")
 	}
 	delete(m.dormant, c.SessionID)

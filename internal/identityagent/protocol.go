@@ -1,10 +1,12 @@
 package identityagent
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -154,7 +156,12 @@ type signTarget struct {
 	Host   string
 }
 
-func signingTarget(data []byte) signTarget {
+var unknownTarget = signTarget{Label: "未知签名用途"}
+
+// A userauth payload is only shown as a login when it is bound to the key the
+// agent request names, carries a session identifier and has no unparsed
+// trailing fields. Anything else is signed, if approved, as unknown purpose.
+func signingTarget(data []byte, key ssh.PublicKey) signTarget {
 	if len(data) > 6 && string(data[:6]) == "SSHSIG" {
 		var r struct {
 			Namespace, Reserved, HashAlgorithm string
@@ -162,7 +169,7 @@ func signingTarget(data []byte) signTarget {
 		}
 		if ssh.Unmarshal(data[6:], &r) == nil && len(r.Namespace) > 0 && len(r.Namespace) <= 128 && (r.HashAlgorithm == "sha256" || r.HashAlgorithm == "sha512") {
 			namespace := safeLabel(r.Namespace)
-			return signTarget{Label: "签名 · " + namespace, Batch: "signature:" + r.Namespace, Kind: "signature", Detail: namespace}
+			return signTarget{Label: "签名 · " + namespace, Batch: batchKey("signature", r.Namespace), Kind: "signature", Detail: namespace}
 		}
 	}
 	var r struct {
@@ -175,23 +182,45 @@ func signingTarget(data []byte) signTarget {
 		Rest                  []byte `ssh:"rest"`
 	}
 	if ssh.Unmarshal(data, &r) != nil || r.Message != 50 || r.Service != "ssh-connection" || !r.Signed || len(r.User) > 128 {
-		return signTarget{Label: "未知签名用途"}
+		return unknownTarget
 	}
-	if r.Method != "publickey" && r.Method != "publickey-hostbound-v00@openssh.com" {
-		return signTarget{Label: "未知签名用途"}
-	}
-	if r.Method == "publickey-hostbound-v00@openssh.com" {
-		var h struct{ Key []byte }
-		if ssh.Unmarshal(r.Rest, &h) == nil {
-			if host, err := ssh.ParsePublicKey(h.Key); err == nil {
-				fp := ssh.FingerprintSHA256(host)
-				user := safeLabel(r.User)
-				return signTarget{Label: user + " · 主机 " + fp, Batch: "connection:" + r.User + ":" + fp, Kind: "login", Detail: user, Host: fp}
-			}
-		}
+	if len(r.Session) == 0 || key == nil || !bytes.Equal(r.Key, key.Marshal()) {
+		return unknownTarget
 	}
 	user := safeLabel(r.User)
-	return signTarget{Label: user + " · 未知主机", Kind: "login", Detail: user}
+	switch r.Method {
+	case "publickey":
+		if len(r.Rest) != 0 {
+			return unknownTarget
+		}
+		return signTarget{Label: user + " · 未知主机", Kind: "login", Detail: user}
+	case "publickey-hostbound-v00@openssh.com":
+		var h struct{ Key []byte }
+		if ssh.Unmarshal(r.Rest, &h) != nil {
+			return unknownTarget
+		}
+		host, err := ssh.ParsePublicKey(h.Key)
+		if err != nil {
+			return unknownTarget
+		}
+		fp := ssh.FingerprintSHA256(host)
+		return signTarget{Label: user + " · 主机 " + fp, Batch: batchKey("connection", r.User, fp), Kind: "login", Detail: user, Host: fp}
+	}
+	return unknownTarget
+}
+
+// Every field is length-prefixed, so no user or namespace text can reproduce
+// another request's batch key.
+func batchKey(kind string, fields ...string) string {
+	var b strings.Builder
+	b.WriteString(kind)
+	for _, field := range fields {
+		b.WriteByte(':')
+		b.WriteString(strconv.Itoa(len(field)))
+		b.WriteByte(':')
+		b.WriteString(field)
+	}
+	return b.String()
 }
 func safeLabel(s string) string {
 	return strings.Map(func(r rune) rune {

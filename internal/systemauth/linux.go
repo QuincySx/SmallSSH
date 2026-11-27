@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sshclient/internal/vault"
-	"strings"
 	"sync"
 )
 
@@ -163,8 +162,11 @@ func (b *linuxBackend) wrap(ctx context.Context, dir string, key []byte) (json.R
 		b.directories[r.ID] = dir
 		b.mu.Unlock()
 	}
+	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(k)))
+	base64.StdEncoding.Encode(encoded, k)
+	defer wipe(encoded)
 	cmd := exec.CommandContext(ctx, "/usr/bin/secret-tool", "store", "--label=SmallSSH 设备密钥", "service", "ssh-workbench", "id", r.ID)
-	cmd.Stdin = strings.NewReader(base64.StdEncoding.EncodeToString(k))
+	cmd.Stdin = bytes.NewReader(encoded)
 	if e := cmd.Run(); e != nil {
 		return nil, errors.New("系统钥匙串保存失败")
 	}
@@ -182,16 +184,20 @@ func (*linuxBackend) Unwrap(ctx context.Context, data json.RawMessage, reason st
 		return nil, e
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/secret-tool", "lookup", "service", "ssh-workbench", "id", r.ID)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if e := cmd.Run(); e != nil || out.Len() > 1024 {
+	out := newBoundedBuffer(1024)
+	defer out.Wipe()
+	cmd.Stdout = out
+	if e := cmd.Run(); e != nil {
 		return nil, errors.New("无法读取系统保护的设备密钥")
 	}
-	k, e := base64.StdEncoding.DecodeString(strings.TrimSpace(out.String()))
-	if e != nil || len(k) != 32 {
+	encoded := bytes.TrimSpace(out.Bytes())
+	k := make([]byte, base64.StdEncoding.DecodedLen(len(encoded)))
+	defer wipe(k)
+	n, e := base64.StdEncoding.Decode(k, encoded)
+	if e != nil || n != 32 {
 		return nil, errors.New("系统设备密钥无效")
 	}
-	defer wipe(k)
+	k = k[:n]
 	block, _ := aes.NewCipher(k)
 	gcm, _ := cipher.NewGCM(block)
 	return gcm.Open(nil, r.Nonce, r.Cipher, []byte(r.ID))

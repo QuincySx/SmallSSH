@@ -79,6 +79,7 @@ func factory(iid windows.GUID) (uintptr, func(), error) {
 	}
 	h, e := hstring("Windows.Security.Credentials.UI.UserConsentVerifier")
 	if e != nil {
+		combase.NewProc("RoUninitialize").Call()
 		runtime.UnlockOSThread()
 		return 0, nil, e
 	}
@@ -204,6 +205,12 @@ func (b windowsBackend) Unwrap(ctx context.Context, raw json.RawMessage, reason 
 	if e := windows.CryptUnprotectData(&in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); e != nil {
 		return nil, e
 	}
-	defer windows.LocalFree(windows.Handle(uintptr(unsafe.Pointer(out.Data))))
-	return append([]byte(nil), unsafe.Slice(out.Data, out.Size)...), nil
+	plain := unsafe.Slice(out.Data, out.Size)
+	defer func() {
+		// LocalFree returns the pages without erasing the released key.
+		clear(plain)
+		runtime.KeepAlive(plain)
+		windows.LocalFree(windows.Handle(uintptr(unsafe.Pointer(out.Data))))
+	}()
+	return append([]byte(nil), plain...), nil
 }

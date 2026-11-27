@@ -2,42 +2,10 @@ package vault
 
 import (
 	"errors"
-	"strings"
 
 	"sshclient/internal/connectcfg"
 	"sshclient/internal/proxyconfig"
 )
-
-// SavedRoute is encrypted with the vault. Only RouteSummary leaves the broker.
-// Keepalive remains a property of each connection, not of a shared route.
-type SavedRoute struct {
-	ID    string           `json:"id"`
-	Name  string           `json:"name"`
-	Proxy connectcfg.Proxy `json:"proxy,omitzero"`
-	Relay string           `json:"relay,omitempty"`
-}
-
-type RouteSummary struct {
-	ID          string           `json:"id"`
-	Name        string           `json:"name"`
-	Proxy       connectcfg.Proxy `json:"proxy,omitzero"`
-	Relay       string           `json:"relay,omitempty"`
-	HasPassword bool             `json:"hasPassword,omitempty"`
-	References  int              `json:"references,omitempty"`
-}
-
-func (r SavedRoute) Validate() error {
-	if r.ID == "" || len(r.ID) > 128 || strings.ContainsAny(r.ID, "\x00\r\n") {
-		return errors.New("线路 ID 无效")
-	}
-	if strings.TrimSpace(r.Name) == "" || len(r.Name) > 128 || strings.ContainsAny(r.Name, "\x00\r\n") {
-		return errors.New("线路名称无效")
-	}
-	if r.Relay == "" && (r.Proxy.Mode == "" || r.Proxy.Mode == "none") {
-		return errors.New("请选择代理类型或 SSH 跳板机")
-	}
-	return (connectcfg.Network{Proxy: r.Proxy, Relay: r.Relay}).Validate()
-}
 
 func (s *Session) Routes() []RouteSummary {
 	s.mu.Lock()
@@ -89,8 +57,8 @@ func (s *Session) SaveRoute(file string, value SavedRoute, keepPassword, remove 
 			if index < 0 {
 				return errors.New("原线路不存在，无法保留代理密码")
 			}
-			if value.Proxy.Mode != values[index].Proxy.Mode {
-				return errors.New("更换线路协议时需重新提供节点凭据")
+			if value.Proxy.Public() != values[index].Proxy.Public() {
+				return errors.New("更换线路协议、地址、用户或节点配置时需重新提供节点凭据")
 			}
 			value.Proxy.Password = values[index].Proxy.Password
 		}

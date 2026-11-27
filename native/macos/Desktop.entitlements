@@ -2,9 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The ad-hoc build has no Team ID, so library validation would refuse
-	     the bundled terminal and authentication libraries. Hardened runtime
-	     still refuses debugger attach and DYLD_* injection. -->
+	<!-- Ad-hoc builds only. Without a Team ID, library validation would
+	     refuse the bundled ad-hoc terminal and authentication libraries;
+	     hardened runtime still refuses debugger attach and DYLD_* injection.
+	     A Developer ID build signs those libraries with its own Team ID, and
+	     tools/internal/tasks/build.go seals it without this entitlement. -->
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>
 </dict>

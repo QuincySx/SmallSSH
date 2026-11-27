@@ -6,19 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
-
-// Owner-only annotations are deliberately absent from connection summaries
-// and the public broker protocol. Both fields share the encrypted vault.
-type ServerNote struct {
-	Manual     string    `json:"manual,omitempty"`
-	Discovered string    `json:"discovered,omitempty"`
-	Details    string    `json:"details,omitempty"`
-	CheckedAt  time.Time `json:"checkedAt,omitempty"`
-	Target     string    `json:"target,omitempty"`
-}
 
 func NoteTarget(p Summary) string {
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%s", p.Host, p.Port, p.User, p.Fingerprint)))

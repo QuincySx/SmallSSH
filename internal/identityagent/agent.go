@@ -29,6 +29,7 @@ type nativeKey struct {
 	Name           string `json:"name"`
 	Authentication string `json:"authentication"`
 	Public         []byte `json:"public"`
+	Application    string `json:"application,omitempty"`
 }
 type command struct {
 	ID              uint64 `json:"request"`
@@ -46,6 +47,7 @@ type command struct {
 	Batch           string `json:"batch,omitempty"`
 	ProcessInstance string `json:"processInstance,omitempty"`
 	ExecutableID    string `json:"executableId,omitempty"`
+	AppID           string `json:"appId,omitempty"`
 	LeaseID         string `json:"leaseId,omitempty"`
 	IdleSeconds     int    `json:"idleSeconds"`
 }
@@ -57,6 +59,7 @@ type reply struct {
 	Error         string                    `json:"error,omitempty"`
 	Supported     bool                      `json:"supported"`
 	Keys          []nativeKey               `json:"keys"`
+	SKDetails     []byte                    `json:"skDetails,omitempty"`
 	Signature     []byte                    `json:"signature,omitempty"`
 	Pending       int                       `json:"pending"`
 	Notifications string                    `json:"notifications"`
@@ -79,12 +82,10 @@ type Server struct {
 	once        sync.Once
 }
 
-func Open(dir string) (*Server, error) { return open(dir, newBackend(dir)) }
-
 // OpenWithAudit seals native authorization events and verified signing outcomes
 // before a signature can leave the agent. No message payload or private key is logged.
-func OpenWithAudit(dir string, sign func(*SignEvent) error, native func(identitymodel.AuditEvent) error) (*Server, error) {
-	b := newBackend(dir)
+func OpenWithAudit(dir string, proof func([]byte) ([]byte, error), sign func(*SignEvent) error, native func(identitymodel.AuditEvent) error) (*Server, error) {
+	b := newBackend(dir, proof)
 	if observer, ok := b.(interface {
 		setAudit(func(identitymodel.AuditEvent) error)
 	}); ok {
@@ -107,13 +108,13 @@ type SignEvent struct {
 	ProcessInstance, ExecutableID                                                        string
 }
 
-func open(dir string, b backend) (*Server, error) { return openAudited(dir, b, nil) }
 func openAudited(dir string, b backend, audit func(*SignEvent) error) (*Server, error) {
-	release, err := localipc.Acquire(filepath.Dir(identitymodel.SocketPath(dir)))
+	signingDir := filepath.Join(dir, "signing")
+	release, err := localipc.Acquire(signingDir)
 	if err != nil {
 		return nil, err
 	}
-	listener, err := localipc.Listen(filepath.Dir(identitymodel.SocketPath(dir)))
+	listener, err := localipc.Listen(signingDir)
 	if err != nil {
 		release()
 		return nil, err
@@ -138,12 +139,24 @@ func (s *Server) Close() {
 		s.release()
 	})
 }
+func (s *Server) Endpoint() string { return s.listener.Addr().String() }
+
 func (s *Server) State(ctx context.Context) (identitymodel.State, error) {
 	r, err := s.backend.call(ctx, command{Action: "list"})
 	if err != nil {
 		return identitymodel.State{}, err
 	}
-	out := identitymodel.State{Supported: r.Supported, Pending: r.Pending, Notifications: r.Notifications, Socket: s.listener.Addr().String(), Leases: r.Leases}
+	out := identitymodel.State{Supported: r.Supported, Pending: r.Pending, Notifications: r.Notifications, Socket: s.Endpoint(), Leases: r.Leases}
+	if probe, ok := s.backend.(interface{ availability(context.Context) error }); ok {
+		out.Provider = "usb"
+		if err := probe.availability(ctx); err != nil {
+			if ctx.Err() != nil {
+				return identitymodel.State{}, ctx.Err()
+			}
+			out.Supported = false
+			out.UnavailableReason = err.Error()
+		}
+	}
 	for _, k := range r.Keys {
 		pub, e := publicKey(k)
 		if e != nil {
@@ -181,12 +194,24 @@ func (s *Server) Change(ctx context.Context, c identitymodel.Change) error {
 	_, err := s.backend.call(ctx, command{Action: c.Action, Key: c.ID, Name: c.Name, Authentication: c.Authentication, Seconds: c.Seconds, LeaseID: c.LeaseID, IdleSeconds: c.IdleSeconds})
 	return err
 }
-func validAuthentication(a string) bool { return a == "presence" || a == "biometry" || a == "none" }
-func validDuration(n int) bool          { return n == 60 || n == 300 || n == 3600 || n == 86400 }
+func validAuthentication(a string) bool {
+	return a == "touch" || a == "presence" || a == "biometry" || a == "none"
+}
+func validDuration(n int) bool { return n == 60 || n == 300 || n == 3600 || n == 86400 }
 func publicKey(k nativeKey) (ssh.PublicKey, error) {
 	x, y := elliptic.Unmarshal(elliptic.P256(), k.Public)
 	if x == nil {
 		return nil, errors.New("无效的安全隔区公钥")
+	}
+	if k.Application != "" {
+		if k.Application != usbApplication || k.Authentication != "touch" {
+			return nil, denied
+		}
+		return ssh.ParsePublicKey(ssh.Marshal(struct {
+			Algorithm, Curve string
+			Point            []byte
+			Application      string
+		}{ssh.KeyAlgoSKECDSA256, "nistp256", k.Public, k.Application}))
 	}
 	return ssh.NewPublicKey(&ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y})
 }
@@ -262,7 +287,7 @@ func (a *connectionAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags ag
 		return nil, err
 	}
 	digest := sha256.Sum256(data)
-	target := signingTarget(data)
+	target := signingTarget(data, key)
 	event := SignEvent{ID: hex.EncodeToString(identifier[:]), Event: "ssh_requested", Fingerprint: ssh.FingerprintSHA256(key), Target: target.Label, Batch: target.Batch, DataHash: hex.EncodeToString(digest[:]), PeerPID: a.peer.PID, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID, Bundle: a.peer.AppID}
 	if a.server.audit != nil {
 		if err := a.server.audit(&event); err != nil {
@@ -305,10 +330,12 @@ func (a *connectionAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags ag
 		return nil, denied
 	}
 	event.Key = id
+	// The worker batches and attributes by the audit-token-verified instance,
+	// image and app; the PID is only used to label the request.
 	r, err = a.server.backend.call(ctx, command{
 		Action: "sign", Key: id, Data: append([]byte(nil), data...), PID: a.peer.PID,
 		Target: target.Label, TargetKind: target.Kind, TargetDetail: target.Detail, TargetHost: target.Host,
-		Batch: target.Batch, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID,
+		Batch: target.Batch, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID, AppID: a.peer.AppID,
 	})
 	if err != nil {
 		return nil, err
@@ -319,6 +346,12 @@ func (a *connectionAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags ag
 	}
 	encoded := ssh.Marshal(struct{ R, S *big.Int }{new(big.Int).SetBytes(r.Signature[:32]), new(big.Int).SetBytes(r.Signature[32:])})
 	signature := &ssh.Signature{Format: key.Type(), Blob: encoded}
+	if key.Type() == ssh.KeyAlgoSKECDSA256 {
+		if len(r.SKDetails) != 5 || r.SKDetails[0] != 1 {
+			return nil, denied
+		}
+		signature.Rest = r.SKDetails
+	}
 	if err = key.Verify(data, signature); err != nil {
 		return nil, err
 	}
