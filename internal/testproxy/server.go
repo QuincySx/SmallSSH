@@ -15,6 +15,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log"
 	"math/big"
@@ -23,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,32 +52,18 @@ import (
 const UUID = "5b1c2824-6f20-40c3-99f9-5b4a212d6a16"
 const password = "synthetic-proxy-fixture-password"
 
+// New starts a loopback server of kind and returns the matching client
+// configuration. "vless-grpc" is VLESS over TLS with the gRPC transport.
 func New(t testing.TB, kind string) connectcfg.Proxy {
 	t.Helper()
 	protocol := kind
-	if kind == "reality" {
+	if kind == "reality" || kind == "vless-grpc" {
 		protocol = "vless"
 	} else if kind == "snell6" || kind == "snell6-unshaped" || kind == "snell6-unsafe-raw" {
 		protocol = "snell"
 	}
-	var port int
-	if protocol == "hysteria2" {
-		l, err := net.ListenPacket("udp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port = l.LocalAddr().(*net.UDPAddr).Port
-		_ = l.Close()
-	} else {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port = l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-	}
-	server := map[string]any{"type": protocol, "tag": "fixture", "listen": "127.0.0.1", "listen_port": port}
-	client := map[string]any{"type": protocol, "server": "127.0.0.1", "server_port": port}
+	server := map[string]any{"type": protocol, "tag": "fixture", "listen": "127.0.0.1"}
+	client := map[string]any{"type": protocol, "server": "127.0.0.1"}
 	if protocol == "shadowsocks" {
 		server["method"], server["password"] = "aes-128-gcm", password
 		client["method"], client["password"] = "aes-128-gcm", password
@@ -146,7 +134,78 @@ func New(t testing.TB, kind string) connectcfg.Proxy {
 			server["tls"] = map[string]any{"enabled": true, "certificate": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), "key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))}
 			client["tls"] = map[string]any{"enabled": true, "server_name": "proxy.fixture", "insecure": true, "certificate_public_key_sha256": []string{base64.StdEncoding.EncodeToString(pin[:])}}
 		}
+		if kind == "vless-grpc" {
+			transport := map[string]any{"type": "grpc", "service_name": "fixture.Tunnel"}
+			server["transport"], client["transport"] = transport, transport
+		}
 	}
+	client["server_port"] = start(t, protocol == "hysteria2", server)
+	raw, _ := json.Marshal(client)
+	nodes, err := proxyconfig.Import(string(raw))
+	if err != nil || len(nodes) != 1 {
+		t.Fatal("synthetic proxy client config", err)
+	}
+	node := nodes[0]
+	return connectcfg.Proxy{Mode: node.Kind, Address: node.Address, Config: node.Config, Password: node.Secret}
+}
+
+// allocatePort reserves nothing: the port is free when probed and released
+// before sing-box binds it. Tests replace it to force a collision.
+var allocatePort = func(udp bool) (int, error) {
+	if udp {
+		l, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		defer l.Close()
+		return l.LocalAddr().(*net.UDPAddr).Port, nil
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+// start runs the server inbound on a free loopback port. Another process or
+// parallel test can bind the probed port before sing-box does; that attempt
+// is discarded and retried on a fresh port.
+func start(t testing.TB, udp bool, server map[string]any) int {
+	t.Helper()
+	const attempts = 8
+	var last error
+	for range attempts {
+		port, err := allocatePort(udp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server["listen_port"] = port
+		instance := newInstance(t, server)
+		if err = instance.Start(); err == nil {
+			t.Cleanup(func() { _ = instance.Close() })
+			return port
+		}
+		_ = instance.Close()
+		if !addressInUse(err) {
+			t.Fatal(err)
+		}
+		last = err
+	}
+	t.Fatalf("proxy fixture found no free loopback port in %d attempts: %v", attempts, last)
+	return 0
+}
+
+func addressInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "address already in use") || strings.Contains(message, "only one usage of each socket address")
+}
+
+func newInstance(t testing.TB, server map[string]any) *box.Box {
+	t.Helper()
 	in := inbound.NewRegistry()
 	shadowsocks.RegisterInbound(in)
 	snell.RegisterInbound(in)
@@ -167,15 +226,5 @@ func New(t testing.TB, kind string) connectcfg.Proxy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = instance.Close() })
-	if err := instance.Start(); err != nil {
-		t.Fatal(err)
-	}
-	raw, _ = json.Marshal(client)
-	nodes, err := proxyconfig.Import(string(raw))
-	if err != nil || len(nodes) != 1 {
-		t.Fatal("synthetic proxy client config", err)
-	}
-	node := nodes[0]
-	return connectcfg.Proxy{Mode: node.Kind, Address: node.Address, Config: node.Config, Password: node.Secret}
+	return instance
 }

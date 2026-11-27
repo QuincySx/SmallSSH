@@ -364,3 +364,119 @@ SmallSSH 桌面驻留时，遇到服务器操作或会话申请撞到锁定保�
 
 - 本机 macOS arm64 签名候选包和合成数据目录验证了包内 CLI → `smallsshd` 的锁定状态和提示。离屏验证覆盖恢复窗口一次、忽略过期提示、隐藏开发实例和已处理的请求。系统验证的真实交互和其它平台的窗口行为未在本轮运行。[候选包](../build/darwin-arm64/SmallSSH.app) · [CLI 集成测试](../build/logs/test-20261120-000153-3220151287.log) · [离屏测试](../build/logs/test-20261120-000021-3733499099.log) · [解锁页截图](../build/snapshots/locked-request-prompt/)
 - Go 全量检查通过，服务协议 1.3 的解锁提示字段完成序列化回归验证。[全量检查](../build/logs/check-20261120-000237-971292682.log)
+
+## 2026-11-20 · 收窄侧栏与工作区标签
+
+服务器侧栏收窄时，背景顶边用 180 毫秒滑到顶栏下沿，展开时回到窗口顶部的 8 pt 边距，底边保留 8 pt 边距。系统启用减少动态效果时直接切换。工作区标签的标题和关闭按钮共用一块悬停、按下和选中背景。关闭图标在 28 × 32 pt 的独立热区内居中，点击只关闭对应标签。
+
+- SmallPen 修订 `95ba91b0aadc6407d6431bc4b4a5a7ad1026027a1d137da405bc0b06bc84c349`。展开页、收窄页和工作区标签组件在明暗主题的结构及渲染检查均零问题。部分透明底文字或图标未纳入自动对比度检查。核对了 1280 × 860 视口中收窄底板位于 (8, 48)、宽 48，以及关闭热区和标签同高同顶边。[设计 Spec 与检查](../build/review/sidebar-tab/) · [收窄画板](../build/review/sidebar-tab/design-compact-light.png)
+- App 离屏测试了双向动画的中间帧、减少动态效果、标题和叉号上的一致悬停，以及关闭未选中标签后保留原选中项。合成截图使用原生标题栏占位尺寸，macOS 红黄绿按钮由系统窗口绘制。签名的 macOS arm64 候选包已构建。[离屏测试](../build/logs/test-20261120-105056-3709778692.log) · [标签关闭回归](../build/logs/test-20261120-105243-2099497446.log) · [明暗及动画帧](../build/snapshots/sidebar-tab/) · [候选包](../build/darwin-arm64/SmallSSH.app)
+- Go 全量检查通过。[全量日志](../build/logs/check-20261120-105302-3527208309.log)
+
+## 2026-11-20 · 终端第一行的顶部留白
+
+画布和普通模式使用 SmallPen 的同一个终端网格内边距。纵向由 2 pt 增至 6 pt，横向为 16 pt。Ghostty 的纵向内边距同时用于网格顶部和底部。
+
+- SmallPen 修订 `b879ce7897478d93edd8566948f98261d0625f79ac5a7f0c06609430730785f0`。使用该 Token 的 14 张工作台画板完成明暗渲染，报告零问题。[设计 Spec 与检查](../build/review/terminal-padding/)
+- 本机 macOS 的 1280 × 860 终端离屏图使用合成输出。画布和普通模式的明暗截图均测得首行字形下移 4 pt。分栏终端的输入路由和合并会话测试通过。[修改前后快照](../build/snapshots/terminal-padding/) · [离屏和终端回归](../build/logs/test-20261120-105706-3765342041.log)
+- Go 全量检查及 macOS arm64 候选包签名校验通过。[全量日志](../build/logs/check-20261120-105645-97069459.log) · [候选包](../build/darwin-arm64/SmallSSH.app)
+
+## 2026-11-20 · 安装侧栏、标签与终端留白版
+
+经用户确认退出旧版，桌面正常退出后后台报告锁定，随后正常停止后台。macOS arm64 候选包已替换本机 SmallSSH。安装后的签名通过校验，桌面、后台和 CLI 可执行文件与候选包逐字节一致。本轮在本机验证安装，系统窗口尚未启动。[后台锁定记录](../build/logs/service-20261120-110804-2511994593.log) · [安装日志](../build/logs/install-20261120-110818-2930142267.log)
+
+## 2026-11-20 · 授权弹窗的请求、目标与决定
+
+服务器审批在标题写出申请方和动作，卡片突出服务器名称和地址。自报名称提示在标题下，配对码保持在底部。期限默认显示摘要，可展开编辑。受控文件操作的确认开关和关闭后的风险提示仍可直接看到。单次操作显示路径或命令，技术详情可核对摘要。服务器审批、授权中心与 macOS 密钥审批的拒绝按钮位于左侧，验证方式按请求和平台提供。
+
+- SmallPen 修订 `e45fae4a774c4a1544c5ca88ea963b71a852a962da517bd926678d1264378bc0`。正式页和评审页共 31 页完成明暗主题渲染，未报告问题。部分透明表面的文字对比度未纳入自动检查。用 420 × 400 的受控授权稿与 App 同状态离屏图对照。[设计 Spec 和渲染](../build/review/approval-decision/) · [App 离屏截图](../build/snapshots/approval-decision/)
+- 本机 macOS arm64 合成请求覆盖只读、受控、完整控制、限定目录、维护、续期、会话内单次操作、期限展开、主密码和英文窄窗。SSH 密钥原生控件的宿主实测为 40 × 40 pt，系统视图为 32 × 32 pt。[服务器审批回归](../build/logs/test-20261120-191637-2322462314.log) · [原生密钥审批 QA](../build/logs/identity-qa-20261120-191332-2628039921.log)
+- Go 全量检查、macOS 候选包签名及生成文件校验通过。本轮未安装候选包，未进行真实指纹录入或 Windows、Linux 实机验证。[全量检查](../build/logs/check-20261120-191619-2394386379.log) · [候选包](../build/darwin-arm64/SmallSSH.app)
+
+## 2026-11-20 · 安装新版授权弹窗
+
+本机正式版未运行，已将包含新版授权弹窗的 macOS arm64 包替换到 `/Applications/SmallSSH.app`。安装后深度严格签名检查通过，桌面可执行文件与候选包逐字节一致。安装任务未启动 App。[安装日志](../build/logs/install-20261120-234832-2131059804.log)
+
+## 2026-11-26 · macOS 首包和可选代理体积评估
+
+本机已安装的 arm64 SmallSSH 普通文件合计 63,640,972 字节，排除兼容符号链接。用同一工作目录、Go 1.27.4、vendor、发布裁剪、构建标签及临时编译覆盖，编译两次 smallsshd。完整后台 29,260,928 字节，与已安装后台同大小但二进制并非逐字节一致。仅将高级代理拨号切换到项目现有的不可用实现后为 8,856,688 字节，差值 20,404,240 字节。此次只编译，没有运行裁剪产物或改变安装包。[完整构建](../build/logs/compile-20261126-095200-3276913630.log) · [裁剪构建](../build/logs/compile-20261126-095210-1027688731.log)
+
+用相同 tar + gzip 6 设置在内存中归档现有安装内容，得到 26,179,609 字节。仅在归档输入中替换为裁剪后台时为 19,023,206 字节。后者为首包体积模型，未实现或计入可选组件的加载、更新与发布。未测其它平台。[体积明细](../build/size-review/comparison.json)
+
+## 2026-11-26 · Go SSH Agent 与不可导出的 USB 密钥
+
+SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。SmallSSH 的托管连接改用后台监听器发布的真实地址，Windows 使用本机命名管道。macOS 继续通过 Swift 调用 Secure Enclave。Windows 和 Linux 新增 Go 管理的 USB 路径，要求可验证的 Yubico U2F 硬件证明和逐次触碰。系统 libfido2 工具按需使用，Go 模块及 vendor 未改动。[SSHyard 密钥](https://github.com/Licoy/sshyard/blob/93c596b46efba3e3939f06fbff4c179e7241755b/internal/keys/keys.go) · [SSHyard 连接](https://github.com/Licoy/sshyard/blob/93c596b46efba3e3939f06fbff4c179e7241755b/internal/session/dial.go)
+
+- macOS arm64 的全量检查通过。签名代理回归使用合成密钥，覆盖 OpenSSH 安全密钥签名、触碰标记、不可用设备、自签设备证明和被修改的加密记录。[全量检查](../build/logs/check-20261126-102300-1735596288.log) · [签名回归](../build/logs/test-20261126-101802-22647863.log)
+- Windows amd64、Linux amd64 全项目交叉编译通过。Ubuntu 24.04 arm64 离线容器以非特权用户实际运行代理测试，14 项通过，其中包括缺少系统 libfido2 时通过管理入口读取原因和拒绝创建密钥。同一 Linux 容器另有 3 项 SSH 连接测试通过，覆盖绑定公钥、代理无响应时取消及托管连接地址隔离。[Linux 连接测试](../build/logs/usb-connection-linux-arm64-20261126.log) · [跨平台编译](../build/logs/compile-20261126-102257-885969934.log) · [Linux 运行结果](../build/logs/usb-identity-linux-arm64-20261126.log)
+- SmallPen 修订 `217d51ff8fc13b56c86e2783d7917aefa24cfc6ba6dd69fca9084172e8d22094`。以正式连接表单为基准，核对创建、设备不可用两页的明暗主题渲染及相同 1100 × 760 尺寸的 App 离屏图。自动渲染对弹窗和背景遮罩报告重叠。[设计与实际截图](../build/snapshots/usb-signing/) · [离屏测试](../build/logs/test-20261126-102257-4244752712.log)
+- 未进行 Windows 实机或实体 YubiKey 的注册、触碰及服务器联调。内置 TPM、Windows Hello 密钥容器及其他厂商的设备证明未接入。当前安装的 macOS App 未替换。
+
+## 2026-11-26 · 安全边界闭环、并发瓶颈收敛与正式签名适配（Wave 1 & Wave 2）
+
+完成 `T01`–`T10` 两波次安全、并发与跨平台工程改造：
+
+- **审计、保险库与风险护栏（T01、T03）**：`auditlog` 跨归档分段保持哈希链连续性并收敛轮转残留硬链接；`vault.SaveRoute` 在保留密码时严格核对 `Proxy.Public()` 防凭据静默重定向；`operationrisk` 与 `approval` 将非规范/相对写路径统一判高危并拒绝；`broker` 阻断托管 `ownercap` 会话放宽外部 `grant` 策略，修复 `probeHost` 并发读竞态、`subscribeMonitor` 唤醒、授权失效传播及审计缺口。
+- **原生代理、SSH 传输与终端容错（T02、T04、T08）**：macOS 原生密钥代理租约改用含休眠推进的 `CLOCK_MONOTONIC_RAW` 单调时钟并接入休眠/锁屏自动清理，收紧 `LAContext` 生命周期与 `audit_token_t` 权威身份归属；修复 `sshconn.Exec` 8 MiB 输出超限死锁、首次下载双倍读取、`keepalive` 连续超时计数及 `terminalcodec` 非法字节断连；`serverops` 与 `monitor` 统一走 `/bin/sh -c` 兼容远端 `zsh`，`vncview` 补齐常量时间令牌比对、一次性会话 Cookie、`viewOnly` 剪贴板写拦截与同会话重连平滑切换。
+- **前端隔离、桌面竞态与核心锁分桶（T05、T06、T07）**：将 `github.com/pkg/sftp` 移出 `internal/fileattrs` 并升级三平台前端依赖门禁；修复桌面端后台协程竞态、`settings_window` 认证句柄、渲染帧同步发包、`OwnerSession` 非终态取消误杀、`StartWithOwner` 连接放大及 CLI `SIGTERM` 清理；`broker` 将全局写锁拆为按主机指纹分桶的可取消信号量，拆分 `configMu` 与 `ownerMu` 并将 `ProcessIdentity.Verify()` 移至锁外，连接池增加空闲存活探针与借出 `keepalive` 核验。
+- **私有文件层、发行签名与依赖裁剪（T09、T10）**：抽离跨平台 `internal/privatefs` 统一 `O_NOFOLLOW` / `Fstat` / 目录 `fsync` 与 Windows `PROTECTED_DACL` 句柄校验，补齐 `systemauth`、`hardware` 与 `Biometric.swift` 有界读取及敏感缓冲清零，`vault.Open` 在 Argon2id 前完成严格信封预检；打通 `mygo.json` Developer ID 签名与 Apple Team ID / Designated Requirement 运行时校验以解耦 `native-hashes.json`，移除冗余 `with_grpc` 构建标签（`smallsshd` 编译包数减少 106 个，VLESS gRPC 经 `v2raygrpclite` 端到端回归通过），并加固 `testproxy`、`testserver`、`testdocker` 测试夹具。
+
+验证证据与本地成立边界：
+
+- macOS arm64 全量检查（含 vendor 补丁校验、828 个文件 `gofmt`、三平台前端依赖图、`go vet` 与 34 个测试包）通过；核心后端、`broker`、`ownercap`、`privatefs`、`systemauth` 及独立 `smallsshd` 守护进程六协议回归在 `-race` 下全部通过。[全量检查](../build/logs/check-20261126-233357-2702905084.log) · [守护进程集成](../build/logs/test-20261126-233345-race-3814442831.log) · [Broker/Ownercap 竞态](../build/logs/test-20261126-231844-race-668276153.log) · [Privatefs/Vault/Auth 竞态](../build/logs/test-20261126-231726-race-3199289489.log)
+- macOS 原生签名模块纯内存授权 QA 通过；`darwin/arm64`、`darwin/amd64`、`linux/amd64`、`linux/arm64`、`windows/amd64` 五平台全量交叉编译通过；`resources/THIRD_PARTY_NOTICES.txt` 与双架构 `internal/systemauth/native-hashes.json` 通过 `build -check -platform all`。[原生 QA](../build/logs/identity-qa-20261126-233225-1418309421.log) · [五平台编译](../build/logs/compile-20261126-233238-4128572067.log)
+- 本地成立边界：Windows `privatefs` DACL/Owner SID 句柄路径与 Linux `secret-tool` 有界读写仅在 macOS 完成交叉编译与纯逻辑单测，尚未在 Windows / Linux 实机运行；Developer ID Team ID 运行时验签已完成跨团队与 ad-hoc 负向拦截测试，正式 Developer ID 证书重签与公证仍需在具备发行证书的发布机上实测；本轮未启动桌面窗口、未替换 `/Applications/SmallSSH.app`。
+
+## 2026-11-27 · 结构拆分第一阶段（Wave 3 Phase 1，T11 局部）
+
+完成 `T11` 第一阶段三处结构拆分，并新增架构决策记录 `docs/adr/0002-structural-decomposition.md`（状态：proposed），登记第二阶段与 `T12` 的待办边界：
+
+- **命令行入口（`cmd/ssh-client`）**：`main.go` 的 `run()` 从约 380 行收敛为 74 行的分发器，各子命令迁入 `commands.go`，统一签名 `func cmdXxx(env commandEnv) (int, error)`；行为不变，由 `cmd/ssh-client` 包测试覆盖。
+- **Broker 监控聚合（`internal/broker`）**：将 `Server` 上五个监控相关字段收敛为 `monitorHub`（`monitor_hub.go`），负责订阅、退订、预算清扫与关闭等待；`broker.go`、`monitor_shared.go`、`monitor_budget.go` 同步更新引用，行为不变。
+- **桌面窗口生命周期（`internal/desktop`）**：新增 `managed_window.go`，以 `managedWindow`（序号、pending、rendering、focusRequested）统一 `tool`、`editor`、`settings` 三类窗口的创建、失效、标题与渲染状态；`destroyWindow` 与 `spawnWindow` 作为统一入口。
+
+验证证据与本地成立边界：
+
+- 全量检查 `go run ./tools check` 通过（vendor 补丁校验、`gofmt`、三平台前端依赖图、`go vet` 与 36 个测试包）。[全量检查](../build/logs/check-20261127-093304-1420372850.log)
+- `-race` 复测 `./internal/broker`、`./cmd/ssh-client`、`./internal/desktop` 全部通过。[竞态日志](../build/logs/test-20261127-093516-race-61610776.log)
+- 本地成立边界：桌面验证仅使用无头 UI Tester，未启动或前置任何窗口；`settings_window.go` 的差异中混有 `T05` 的认证句柄改动（`settingsAuth`、`approvalAuth(host)`、`dismissPrompt()`），无法与 HEAD 单独切分，需在后续评审中一并确认；`T11` 第二阶段（桌面状态子控制器、broker 的 AuthGate/ExecutionEngine/WorkspaceStore/TelemetryHub、`run()` 拆分、导出面收紧）与 `T12`（DTO 拆分、协议版本化、传输迁入 `smallsshd`、netroute 盒复用）尚未完成。
+- 本轮 Wave 3 Phase 1 改为串行复核与门禁：委派的并行子代理在中途无回报，未据其报告作结论；所有结论以上述日志为准。
+
+## 2026-11-27 · 结构拆分第二阶段与 T12（Wave 3 Phase 2）
+
+完成 `T11` 第二阶段与 `T12` 的可安全部分，决策见 `docs/adr/0002-structural-decomposition.md`（改为 accepted）与新增的 `docs/adr/0003-domain-model-and-transport.md`：
+
+- **broker**：`run()` 拆入 `run.go`，`controlMessage()` 变为处理器表（`control_session.go`、`control_decide.go`、`control_config.go`）；`Server` 按 `store`、`auth`、`engine`、`telemetry` 持有状态；`Server.Vault`、`Server.Approvals` 改为 `OwnerVault()`、`ApprovalManager()`。
+- **desktop**：`app` 字段归入 11 个状态组并各带 `resetOnLock()`；`generation` 并入 `epoch`；`deleteConnection` 调用 `forgetConnection`；错误判断改用哨兵错误与 `protocol.ErrorCode`，旧后台回退到文本匹配；Docker 镜像截断不再阻断 Compose 更新（新增 `ContainersIncomplete`，仅容器列表不完整时置位）。
+- **T12**：DTO 拆入 `internal/vaultmodel` 并加依赖门禁；协议加性版本头，更高版本被拒绝并返回 `unsupported_protocol_version`；`HostKeyAlgorithm` 随指纹保存，握手时只重排不收窄。
+- **只做设计**：传输上移到 `smallsshd`（威胁模型）、`box.Box` 复用、sing-box 可选组件。`busy` 拆分延后，理由见 0002。
+
+验证证据与本地成立边界：
+
+- 全量检查通过：vendor 补丁、`gofmt`、三平台前端依赖图、协议依赖图、`go vet`，36 个测试包。[全量检查](../build/logs/check-20261127-121117-2443187816.log)
+- `-race` 复测 `./internal/broker ./cmd/ssh-client ./internal/desktop ./internal/client ./internal/protocol ./internal/sshconn ./internal/vault ./internal/monitor ./internal/vaultmodel` 全部通过。[竞态日志](../build/logs/test-20261127-121309-race-1835665413.log)
+- 五平台全项目编译通过；`build -check -platform all` 确认生成文件为最新。[五平台编译](../build/logs/compile-20261127-122012-4158133734.log)
+- 新增回归：协议版本拒绝与放行（broker 原始线路测试）、错误码往返、旧后台文本回退、主机密钥类型保存、替换与非法值拒绝、握手顺序不收窄、`forgetConnection` 清理、协议依赖门禁。
+- 本地成立边界：桌面验证仅用无头 UI Tester，未启动窗口；Windows、Linux 只做交叉编译；未改动 Swift，未重跑 `identity-qa`；`HostKeyAlgorithm` 对真实服务器的握手顺序只在单元层验证，未对多种主机密钥并存的服务器联调；工作树未提交。
+
+## 2026-11-27 · 外部评审收尾（Wave 3 Phase 2 修正）
+
+按外部评审逐条修复：
+
+- **打包签名**：`tools/internal/tasks/build.go` 中 `stageNatives` 的局部变量遮蔽了签名身份参数，正式打包会把代理文件路径当作身份传给 `codesign`；改名为 `agentPath`。上一轮只跑了 `build -check`，该分支未执行。
+- **Docker**：容器与镜像截断改用各自文案，只有容器截断置 `ContainersIncomplete`；旧后台兜底只匹配旧的共用文案；桌面端输出超限截断也置位。补镜像截断不阻断、容器截断阻断的单测。
+- **broker**：`invalidateRouteDependents` 按解析后的完整路径传播，经该线路主机作跳板的下游主机及临时线路授权一并撤销外部授权，所有者会话保留；`workspaceRead` / `workspaceWrite` 缺少所有者证明时写入 `owner_required` 审计。
+- **桌面删除连接**：`forgetConnection` 只取消被删主机的目录加载，清除其直连与临时线路状态并复位 `pane.route`；终端改走 `closeSessionAt`，分栏组、容器详情与选中项随之更新；该主机的 Docker 对话框一并关闭。
+- **macOS 原生**：`boundedOutput` 实现 `ReadFrom`，解锁密钥不再经 `io.Copy` 的 32 KiB 暂存区；SSH 密钥代理启动后按实际 PID 复核签名；`machOSlice` 拒绝指回胖头部的切片且不再递归；`SSHIdentity.swift` 在请求已撤回时 `discard` 而非 `consume`。
+- **兼容**：SHA-1 `ssh-rsa` 保留在握手顺序最后；`ValidateStored` 校验 `HostKeyAlgorithm`，`SaveDetails` 改指纹时同步替换；客户端对旧后台的文本回退覆盖三个哨兵；`Supports` 拒绝负版本；版本 0 的下载保持先算哈希。
+- **CI**：`./internal/privatefs` 加入 macOS 竞态与 Ubuntu / Windows core 矩阵。
+- **文档更正**：上一节称带 `HostKeyAlgorithm` 的保险库不能被旧版读取，不成立——严格解码只作用于外层信封，已从 0003 与上一节删除。
+
+验证证据与本地成立边界：
+
+- 全量检查通过。[全量检查](../build/logs/check-20261127-133102-3261792817.log)
+- `-race`：broker、desktop、client、protocol、sshconn、vault、monitor、systemauth、identityagent、privatefs、tools 全部通过。[竞态日志](../build/logs/test-20261127-133304-race-4271015285.log)
+- 原生签名纯授权 QA 通过（Swift 改动后、哈希更新后各跑一次）。[原生 QA](../build/logs/identity-qa-20261127-134459-3264650571.log)
+- 五平台编译通过；`build -generate-only -platform all` 更新 `native-hashes.json`（Swift 改动导致），随后 `build -check -platform all` 通过。[五平台编译](../build/logs/compile-20261127-134113-2331238209.log)
+- `go run ./tools build -platform darwin/arm64` 以 ad-hoc 身份实际打包成功，`codesign --verify --deep --strict` 通过，重打包后哈希清单不变。`build` 任务只输出到终端，没有 `build/logs` 日志；未安装、未启动 App。
+- 本地成立边界：Windows 上的 `privatefs` 测试只会在 CI 实跑；Developer ID 正式签名分支（`releaseSigned` 为真）仍需在发行机验证；版本 0 下载兼容只在 `sshconn` 单元层验证，未用旧版 CLI 实连；工作树未提交。

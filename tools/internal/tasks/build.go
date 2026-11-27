@@ -13,6 +13,12 @@
 // components the app rejects if they do not match, and
 // resources/THIRD_PARTY_NOTICES.txt must ship with the app. -check verifies both
 // without writing, for review and CI.
+//
+// The pinned hashes are always those of the ad-hoc signed components, so they
+// stay reproducible. With a Developer ID in mygo.json (macos.signingIdentity)
+// the staged components, the CLI, the daemon and the bundle are re-signed with
+// it; the app then accepts its components by Team ID and signing identifier
+// instead of by hash, and loads them with library validation enabled.
 package tasks
 
 import (
@@ -27,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -37,7 +44,17 @@ const (
 	resourcesDir = "resources"
 	hashesPath   = "internal/systemauth/native-hashes.json"
 	noticesPath  = "resources/THIRD_PARTY_NOTICES.txt"
+	entitlements = "native/macos/Desktop.entitlements"
 )
+
+// nativeComponents are the macOS components in the app's resources, with the
+// signing identifiers internal/systemauth requires of release-signed copies.
+// codesign derives a new identifier on every re-sign unless told otherwise.
+var nativeComponents = []struct{ name, identifier string }{
+	{"biometric-helper", "dev.quincy.sshworkbench.biometric-helper"},
+	{"libsmallssh-auth.dylib", "dev.quincy.sshworkbench.auth"},
+	{"SmallSSHIdentityAgent.app", "dev.quincy.sshworkbench.identity-agent"},
+}
 
 // target is one platform the app is packaged for.
 // runBuild stages and packages the app.
@@ -78,6 +95,10 @@ func build(platforms string, check, generateOnly bool) error {
 	if e != nil {
 		return e
 	}
+	identity, e := signingIdentity()
+	if e != nil {
+		return e
+	}
 	if e = verifyVendorPatch(); e != nil {
 		return e
 	}
@@ -91,7 +112,7 @@ func build(platforms string, check, generateOnly bool) error {
 	if e = stageNotices(check); e != nil {
 		return e
 	}
-	hashes, e := stageNatives(targets, check || generateOnly)
+	hashes, e := stageNatives(targets, check || generateOnly, identity)
 	if e != nil {
 		return e
 	}
@@ -107,14 +128,14 @@ func build(platforms string, check, generateOnly bool) error {
 		return nil
 	}
 	for _, t := range targets {
-		if e = stageCLI(t); e != nil {
+		if e = stageCLI(t, identity); e != nil {
 			return e
 		}
-		if e = stageDaemon(t); e != nil {
+		if e = stageSignedDaemon(t, identity); e != nil {
 			return e
 		}
 	}
-	if e = packageApp(platforms); e != nil {
+	if e = packageApp(platforms, identity); e != nil {
 		return e
 	}
 	fmt.Printf("已暂存 %d 个目标（%s）；打包输出与日志在 build/\n", len(targets), platforms)
@@ -230,10 +251,98 @@ func stageNotices(check bool) error {
 	return generate(noticesPath, []byte(notices.String()), check)
 }
 
+// signingIdentity is macos.signingIdentity from mygo.json, or "-" (ad hoc)
+// when it is empty, as MyGo itself defaults.
+func signingIdentity() (string, error) {
+	var configuration struct {
+		MacOS struct {
+			SigningIdentity string `json:"signingIdentity"`
+		} `json:"macos"`
+	}
+	content, err := os.ReadFile("mygo.json")
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(content, &configuration); err != nil {
+		return "", err
+	}
+	if identity := strings.TrimSpace(configuration.MacOS.SigningIdentity); identity != "" {
+		return identity, nil
+	}
+	return "-", nil
+}
+
+// releaseSigned reports whether identity is a certificate rather than ad hoc.
+func releaseSigned(identity string) bool { return identity != "" && identity != "-" }
+
+// signArgs signs with the hardened runtime. A release signature carries the
+// secure timestamp notarization requires; ad-hoc output stays reproducible.
+func signArgs(identity string) []string {
+	args := []string{"--force", "--sign", identity, "--options", "runtime"}
+	if releaseSigned(identity) {
+		return append(args, "--timestamp")
+	}
+	return append(args, "--timestamp=none")
+}
+
+// signNatives re-signs the components staged in dir with a release identity
+// and their fixed identifiers. A bundle is signed after nothing else inside
+// it changes, so its seal covers the final executable.
+func signNatives(dir, identity string) error {
+	for _, component := range nativeComponents {
+		path := filepath.Join(dir, component.name)
+		if _, err := os.Lstat(path); err != nil {
+			return fmt.Errorf("缺少原生组件 %s: %w", component.name, err)
+		}
+		args := append(signArgs(identity), "--identifier", component.identifier, "--preserve-metadata=entitlements", path)
+		if err := run("/usr/bin/codesign", args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// disableLibraryValidation is the entitlement only the ad-hoc build needs.
+var disableLibraryValidation = regexp.MustCompile(`\s*<key>com\.apple\.security\.cs\.disable-library-validation</key>\s*<true\s*/>`)
+
+// releaseEntitlements drops library-validation relief from the desktop
+// entitlements: every library a release bundle loads carries its Team ID.
+func releaseEntitlements(source []byte) []byte {
+	return disableLibraryValidation.ReplaceAll(source, nil)
+}
+
+// bundleEntitlements returns the entitlements file the outer bundle is sealed
+// with and a function that removes it when it was generated.
+func bundleEntitlements(identity string) (string, func(), error) {
+	if !releaseSigned(identity) {
+		return entitlements, func() {}, nil
+	}
+	source, err := os.ReadFile(entitlements)
+	if err != nil {
+		return "", nil, err
+	}
+	file, err := os.CreateTemp("build", "release-entitlements-*.plist")
+	if err != nil {
+		return "", nil, err
+	}
+	remove := func() { _ = os.Remove(file.Name()) }
+	if _, err = file.Write(releaseEntitlements(source)); err == nil {
+		err = file.Close()
+	} else {
+		_ = file.Close()
+	}
+	if err != nil {
+		remove()
+		return "", nil, err
+	}
+	return file.Name(), remove, nil
+}
+
 // stageNatives compiles and signs the macOS components for every darwin target
 // and returns the checksums the app verifies them against. Check mode compiles
-// into a temporary directory, which is discarded.
-func stageNatives(targets []target, check bool) (map[string]string, error) {
+// into a temporary directory, which is discarded. The checksums always cover
+// the ad-hoc signatures; a release identity re-signs the staged copies after.
+func stageNatives(targets []target, check bool, identity string) (map[string]string, error) {
 	previous, e := os.ReadFile(hashesPath)
 	if e != nil {
 		return nil, e
@@ -295,16 +404,21 @@ func stageNatives(targets []target, check bool) (map[string]string, error) {
 			sum := sha256.Sum256(b)
 			hashes[artifact.hashKey] = hex.EncodeToString(sum[:])
 		}
-		identity, err := stageIdentityAgent(dir, swiftArch, nil)
+		agentPath, err := stageIdentityAgent(dir, swiftArch, nil)
 		if err != nil {
 			return nil, err
 		}
-		data, err := os.ReadFile(identity)
+		data, err := os.ReadFile(agentPath)
 		if err != nil {
 			return nil, err
 		}
 		digest := sha256.Sum256(data)
 		hashes[t.String()+"/identity"] = hex.EncodeToString(digest[:])
+		if !check && releaseSigned(identity) {
+			if err := signNatives(dir, identity); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return hashes, nil
 }
@@ -322,7 +436,7 @@ func stageHashes(hashes map[string]string, check bool) error {
 
 // stageCLI builds the CLI for one platform next to the app, and the legacy name
 // existing integrations run.
-func stageCLI(t target) error {
+func stageCLI(t target, identity string) error {
 	name, legacy := "smallssh", "ssh-client"
 	if t.goos == "windows" {
 		name, legacy = name+".exe", legacy+".exe"
@@ -337,7 +451,7 @@ func stageCLI(t target) error {
 	if e := cmd.Run(); e != nil {
 		return e
 	}
-	if e := hardenDarwinExecutable(t, out); e != nil {
+	if e := hardenDarwinExecutable(t, out, identity); e != nil {
 		return e
 	}
 	return stageCLIAlias(t, out, filepath.Join(t.resources(), legacy))
@@ -354,9 +468,12 @@ func stageCLIAlias(t target, source, alias string) error {
 	return os.Symlink(relative, alias)
 }
 
-// stageDaemon builds the fixed helper the app launches beside the desktop
-// process. It ships in the resource root, not the CLI subdirectory.
-func stageDaemon(t target) error {
+// stageDaemon stages the daemon signed ad hoc, as development runs use it.
+func stageDaemon(t target) error { return stageSignedDaemon(t, "-") }
+
+// stageSignedDaemon builds the fixed helper the app launches beside the
+// desktop process. It ships in the resource root, not the CLI subdirectory.
+func stageSignedDaemon(t target, identity string) error {
 	name := "smallsshd"
 	if t.goos == "windows" {
 		name += ".exe"
@@ -371,25 +488,25 @@ func stageDaemon(t target) error {
 	if e := cmd.Run(); e != nil {
 		return e
 	}
-	return hardenDarwinExecutable(t, out)
+	return hardenDarwinExecutable(t, out, identity)
 }
 
-// hardenDarwinExecutable re-signs a pure-Go macOS executable ad hoc with the
+// hardenDarwinExecutable re-signs a pure-Go macOS executable with the
 // hardened runtime, so a process of the same user can neither attach a
 // debugger to it nor inject libraries through DYLD_* variables. The daemon
 // holds the unlocked vault and the quick-unlock envelope; the CLI holds the
 // root session while approving. Cross builds from other hosts keep the
 // linker signature, as codesign is not available there.
-func hardenDarwinExecutable(t target, path string) error {
+func hardenDarwinExecutable(t target, path, identity string) error {
 	if t.goos != "darwin" || runtime.GOOS != "darwin" {
 		return nil
 	}
-	return run("/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime", "--timestamp=none", path)
+	return run("/usr/bin/codesign", append(signArgs(identity), path)...)
 }
 
 // packageApp runs the pinned MyGo CLI, which matches the vendored library read
 // from go.mod, so the app is packaged by the same version it links against.
-func packageApp(platforms string) error {
+func packageApp(platforms, identity string) error {
 	version, e := project.MyGo()
 	if e != nil {
 		return e
@@ -400,35 +517,28 @@ func packageApp(platforms string) error {
 	if err := cmd.Run(); err != nil {
 		return err
 	}
-	return compactDarwinCLI(platforms)
+	return compactDarwinCLI(platforms, identity)
 }
 
 // MyGo follows top-level resource symlinks. Restore the compatibility alias in
-// the finished ad-hoc bundle, then reseal only the outer bundle so native
-// helper signatures (and their pinned hashes) are not changed.
-func compactDarwinCLI(platforms string) error {
+// the finished bundle, then reseal it. An ad-hoc bundle reseals only the outer
+// signature, so native helper signatures (and their pinned hashes) are not
+// changed. MyGo's release signing re-signs the helpers with derived
+// identifiers, so a release bundle signs them again with the fixed ones the
+// app checks before the outer seal.
+func compactDarwinCLI(platforms, identity string) error {
 	if runtime.GOOS != "darwin" {
 		return nil
-	}
-	var configuration struct {
-		MacOS struct {
-			SigningIdentity string `json:"signingIdentity"`
-		} `json:"macos"`
-	}
-	content, err := os.ReadFile("mygo.json")
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(content, &configuration); err != nil {
-		return err
-	}
-	if configuration.MacOS.SigningIdentity != "" {
-		return nil // Keep the original distribution signature untouched.
 	}
 	targets, err := parseTargets(platforms)
 	if err != nil {
 		return err
 	}
+	sealEntitlements, removeEntitlements, err := bundleEntitlements(identity)
+	if err != nil {
+		return err
+	}
+	defer removeEntitlements()
 	for _, target := range targets {
 		if target.goos != "darwin" {
 			continue
@@ -452,13 +562,20 @@ func compactDarwinCLI(platforms string) error {
 			_ = os.Remove(temporary)
 			return err
 		}
-		// Reseal with the hardened runtime. The desktop loads the bundled ad-hoc
-		// terminal and authentication libraries, so only library validation is
-		// relaxed; debugger attach and DYLD_* injection stay refused.
-		if err := run("codesign", "--force", "--sign", "-", "--timestamp=none", "--options", "runtime", "--entitlements", filepath.Join("native", "macos", "Desktop.entitlements"), "--preserve-metadata=identifier", bundle); err != nil {
+		if releaseSigned(identity) {
+			if err := signNatives(resources, identity); err != nil {
+				return err
+			}
+		}
+		// Reseal with the hardened runtime. An ad-hoc desktop loads the bundled
+		// ad-hoc terminal and authentication libraries, so only library
+		// validation is relaxed there; a release bundle keeps it. Debugger
+		// attach and DYLD_* injection stay refused in both.
+		args := append(signArgs(identity), "--entitlements", sealEntitlements, "--preserve-metadata=identifier", bundle)
+		if err := run("/usr/bin/codesign", args...); err != nil {
 			return err
 		}
-		if err := run("codesign", "--verify", "--deep", "--strict", bundle); err != nil {
+		if err := run("/usr/bin/codesign", "--verify", "--deep", "--strict", bundle); err != nil {
 			return err
 		}
 	}

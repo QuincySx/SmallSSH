@@ -70,7 +70,11 @@ SmallSSH 将终端、SFTP、远程桌面和服务器管理放在同一个工作�
 
 macOS 的「登录方式 → SmallSSH 密钥」可以读取现有密钥，或点「新建密钥」生成 Secure Enclave 密钥。选中后点「复制公钥」，把它添加到服务器。也可以在「设置 → SSH 密钥」集中管理。外部 OpenSSH 可用设置页给出的 `IdentityAgent` 路径。密钥限时许可作用于整把密钥的后续签名。两类授权的范围见 [安全与边界](SECURITY.md#服务器操作与密钥使用授权)。
 
+Windows 与 Linux 的「SmallSSH 密钥」支持具有可验证 Yubico FIDO 硬件证明的 USB 安全密钥。插入一把支持 U2F 的 YubiKey，选择「新建密钥」并触碰设备，然后复制公钥到服务器。每次签名都需要触碰，服务器须接受 OpenSSH 的 `sk-ecdsa-sha2-nistp256@openssh.com` 公钥。系统需提供 libfido2 的 `fido2-token`、`fido2-cred` 和 `fido2-assert` 工具。Linux 使用 `/usr/bin`，Windows 使用系统目录或 `%ProgramFiles%\Yubico\libfido2\bin`。设备缺失、无法访问或硬件证明不通过时，操作会停止并显示原因。电脑内置 TPM 和 Windows Hello 密钥容器尚未接入这个登录方式。
+
 「硬件密钥」在 macOS 可点「读取系统智能卡」，选择带可用密钥的 PIV 智能卡，例如已配置 PIV 的 YubiKey 5。签名验证由 macOS 处理。「选择驱动」也可选择已安装的 YubiKey YKCS11、OpenSC 或其他 PKCS#11 驱动，需要时对所选设备输入 PIN。FIDO2 SSH 密钥使用「SSH 密钥代理」。
+
+使用已有代理时，在「登录方式 → SSH 密钥代理」中选择这台服务器要用的公钥。连接时代理代为签名，是否要求确认由该代理和密钥的设置决定。macOS 和 Linux 使用 SmallSSH 后台进程环境中的 `SSH_AUTH_SOCK`。Windows 默认使用 OpenSSH 管道 `\\.\pipe\openssh-ssh-agent`，也可以用 `SSH_AUTH_SOCK` 指定其他本机命名管道。
 
 ## 数据位置
 

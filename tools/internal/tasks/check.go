@@ -40,6 +40,9 @@ func runCheck(args []string) error {
 	if e := verifyFrontendDependencies(out); e != nil {
 		return e
 	}
+	if e := verifyProtocolContractDependencies(out); e != nil {
+		return e
+	}
 	return p.run(out, logPath)
 }
 

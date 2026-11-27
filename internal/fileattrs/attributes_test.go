@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/pkg/sftp"
 )
 
+// testInfo models a remote stat record: Sys carries no local platform type, so
+// ownership reaches the snapshot only through FromStatWithOwnership.
 type testInfo struct {
 	mode     os.FileMode
 	uid, gid uint32
@@ -24,7 +24,14 @@ func (f testInfo) Size() int64        { return 8 }
 func (f testInfo) Mode() os.FileMode  { return f.mode }
 func (f testInfo) ModTime() time.Time { return time.Unix(10, 0) }
 func (f testInfo) IsDir() bool        { return f.mode.IsDir() }
-func (f testInfo) Sys() any           { return &sftp.FileStat{UID: f.uid, GID: f.gid} }
+func (f testInfo) Sys() any           { return nil }
+
+func testSnapshot(info os.FileInfo) Snapshot {
+	f := info.(testInfo)
+	return FromStatWithOwnership(f, f.uid, f.gid, true)
+}
+
+func testApply(f *testHandle, c Change) (Snapshot, error) { return ApplyWith(f, c, testSnapshot) }
 
 type testHandle struct {
 	info     testInfo
@@ -50,8 +57,8 @@ func (f *testHandle) Chmod(mode os.FileMode) error {
 
 func TestAttributeChangePreservesOtherOwnerAndPostChownSpecialBits(t *testing.T) {
 	f := &testHandle{info: testInfo{mode: os.ModeSetuid | 0750, uid: 1000, gid: 100}}
-	c := Change{Expected: FromStat(f.info), SetUID: true, UID: 0, SetMode: true, Mode: 0640}
-	info, err := Apply(f, c)
+	c := Change{Expected: testSnapshot(f.info), SetUID: true, UID: 0, SetMode: true, Mode: 0640}
+	info, err := testApply(f, c)
 	if err != nil || info.UID != 0 || info.GID != 100 || info.Mode != 0640 {
 		t.Fatal(info, err)
 	}
@@ -59,7 +66,7 @@ func TestAttributeChangePreservesOtherOwnerAndPostChownSpecialBits(t *testing.T)
 		t.Fatal("missing ownership or permission operation")
 	}
 	f = &testHandle{info: testInfo{mode: os.ModeSetgid | 0750, uid: 1000, gid: 100}}
-	info, err = Apply(f, Change{Expected: FromStat(f.info), SetMode: true, Mode: 0000})
+	info, err = testApply(f, Change{Expected: testSnapshot(f.info), SetMode: true, Mode: 0000})
 	if err != nil || info.Mode != 02000 {
 		t.Fatal("zero permissions or existing special bits lost", info, err)
 	}
@@ -67,22 +74,42 @@ func TestAttributeChangePreservesOtherOwnerAndPostChownSpecialBits(t *testing.T)
 
 func TestAttributeChangeRejectsStaleMetadataAndLinksAndReportsPartialFailure(t *testing.T) {
 	f := &testHandle{info: testInfo{mode: 0644, uid: 1000, gid: 100}}
-	c := Change{Expected: FromStat(f.info), SetMode: true, Mode: 0600}
+	c := Change{Expected: testSnapshot(f.info), SetMode: true, Mode: 0600}
 	f.info.mode = 0640
-	if _, err := Apply(f, c); err == nil || f.changes != 0 {
+	if _, err := testApply(f, c); err == nil || f.changes != 0 {
 		t.Fatal("stale file modified", err)
 	}
 	f.info.mode = os.ModeSymlink | 0777
-	c.Expected = FromStat(f.info)
-	if _, err := Apply(f, c); err == nil || f.changes != 0 {
+	c.Expected = testSnapshot(f.info)
+	if _, err := testApply(f, c); err == nil || f.changes != 0 {
 		t.Fatal("symlink followed", err)
 	}
 	f.info.mode = 0644
 	f.chmodErr = errors.New("permission denied")
-	c = Change{Expected: FromStat(f.info), SetUID: true, UID: 0, SetMode: true, Mode: 0600}
-	info, err := Apply(f, c)
+	c = Change{Expected: testSnapshot(f.info), SetUID: true, UID: 0, SetMode: true, Mode: 0600}
+	info, err := testApply(f, c)
 	if err == nil || info.UID != 0 || info.Mode != 0644 || !strings.Contains(err.Error(), "不会回滚") {
 		t.Fatal("partial change was hidden", info, err)
+	}
+}
+
+func TestOwnershipComesOnlyFromLocalStatOrExplicitRemoteRecord(t *testing.T) {
+	info := testInfo{mode: 0640, uid: 1000, gid: 100}
+	if s := FromStat(info); s.OwnershipKnown || s.UID != 0 || s.GID != 0 || !s.Valid || s.Mode != 0640 || s.Size != 8 {
+		t.Fatal("non-local stat record produced ownership", s)
+	}
+	if s := FromStatWithOwnership(info, 1000, 100, true); !s.OwnershipKnown || s.UID != 1000 || s.GID != 100 {
+		t.Fatal("explicit remote ownership lost", s)
+	}
+	if s := FromStatWithOwnership(info, 1000, 100, false); s.OwnershipKnown || s.UID != 0 || s.GID != 0 {
+		t.Fatal("unknown ownership kept identifiers", s)
+	}
+	if testSnapshot(info) == FromStat(info) {
+		t.Fatal("remote and local readers must not agree on a remote record")
+	}
+	f := &testHandle{info: info}
+	if _, err := Apply(f, Change{Expected: testSnapshot(info), SetMode: true, Mode: 0600}); err == nil || f.changes != 0 {
+		t.Fatal("local reader accepted a remote snapshot", err)
 	}
 }
 

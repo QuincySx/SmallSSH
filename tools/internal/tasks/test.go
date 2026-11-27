@@ -59,11 +59,16 @@ func runTest(args []string) error {
 // stray GOFLAGS cannot bypass the patched dependencies.
 func (p *pipeline) run(out *tee, logPath string) error {
 	tags := project.Tags(p.tags)
+	pkgs := strings.Fields(p.packages)
+	if len(pkgs) == 0 {
+		pkgs = []string{"./..."}
+	}
+	pkgLabel := strings.Join(pkgs, " ")
 	if p.vet {
-		fmt.Fprintf(out, "== go vet -mod=vendor %s\n", p.packages)
+		fmt.Fprintf(out, "== go vet -mod=vendor %s\n", pkgLabel)
 		arguments := []string{"vet", "-mod=vendor"}
 		arguments = append(arguments, "-tags", tags)
-		if e := step(out, "go", append(arguments, p.packages)...); e != nil {
+		if e := step(out, "go", append(arguments, pkgs...)...); e != nil {
 			fmt.Fprintf(out, "\n静态检查失败：%s\n", logPath)
 			return errors.New("go vet 失败")
 		}
@@ -84,8 +89,8 @@ func (p *pipeline) run(out *tee, logPath string) error {
 	if p.runPattern != "" {
 		args = append(args, "-run", p.runPattern)
 	}
-	fmt.Fprintf(out, "\n== go %s %s\n", strings.Join(args, " "), p.packages)
-	if e := step(out, "go", append(args, p.packages)...); e != nil {
+	fmt.Fprintf(out, "\n== go %s %s\n", strings.Join(args, " "), pkgLabel)
+	if e := step(out, "go", append(args, pkgs...)...); e != nil {
 		fmt.Fprintf(out, "\n测试失败：%s\n", logPath)
 		return errors.New("go test 失败")
 	}

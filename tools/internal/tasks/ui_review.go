@@ -30,12 +30,6 @@ func runUIReview(args []string) error {
 	if _, err := project.Chdir(); err != nil {
 		return err
 	}
-	underBuild := func(path string) bool {
-		base, _ := filepath.Abs("build")
-		full, err := filepath.Abs(path)
-		rel, relErr := filepath.Rel(base, full)
-		return err == nil && relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-	}
 	if !underBuild(*input) || !underBuild(*output) {
 		return fmt.Errorf("输入 glob 与输出目录必须位于 build/")
 	}
@@ -68,10 +62,16 @@ func runUIReview(args []string) error {
 			}
 			name, imagePath = view.Target.Page, view.Output
 		}
+		if !resolvedUnderBuild(imagePath) {
+			return fmt.Errorf("评审图像必须是 build/ 内的文件：%s（来自 %s）", imagePath, path)
+		}
 		sources = append(sources, source{Index: len(sources) + 1, Name: name, Image: imagePath})
 	}
 	if err := os.MkdirAll(*output, 0700); err != nil {
 		return err
+	}
+	if !resolvedUnderBuild(*output) {
+		return fmt.Errorf("输出目录经符号链接指向 build/ 之外：%s", *output)
 	}
 	const width, height, columns, rows = 400, 310, 3, 3
 	for start := 0; start < len(sources); start += columns * rows {
@@ -130,6 +130,40 @@ func runUIReview(args []string) error {
 	}
 	fmt.Printf("已汇总 %d 张离线预览：%s\n", len(sources), *output)
 	return nil
+}
+
+// underBuild reports whether path, resolved against the working directory
+// (the module root), lies lexically inside build/.
+func underBuild(path string) bool {
+	base, baseErr := filepath.Abs("build")
+	full, err := filepath.Abs(path)
+	if baseErr != nil || err != nil {
+		return false
+	}
+	return within(base, full)
+}
+
+// resolvedUnderBuild also follows symlinks, so a link inside build/ or a path
+// named by a SmallPen JSON file cannot reach files elsewhere.
+func resolvedUnderBuild(path string) bool {
+	if !underBuild(path) {
+		return false
+	}
+	resolve := func(p string) (string, error) {
+		abs, err := filepath.Abs(p)
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(abs)
+	}
+	base, baseErr := resolve("build")
+	full, err := resolve(path)
+	return baseErr == nil && err == nil && within(base, full)
+}
+
+func within(base, full string) bool {
+	rel, err := filepath.Rel(base, full)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func reviewIndex(dst draw.Image, index, x, y int) {

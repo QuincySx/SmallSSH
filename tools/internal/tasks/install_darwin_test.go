@@ -34,6 +34,37 @@ func TestInstallIdentityChild(t *testing.T) {
 	}
 }
 
+func TestInstallStageIsPublishedWorldReadable(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "SmallSSH.app")
+	daemon := filepath.Join(source, "Contents", "Resources", "smallsshd")
+	if err := os.MkdirAll(filepath.Dir(daemon), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(daemon, []byte("daemon"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	stage, err := os.MkdirTemp(root, ".SmallSSH-install-*.app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.CreateTemp(root, "install-*.log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	if err := copyInstallCandidate(&tee{file: log, stdout: log}, source, stage); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(stage)
+	if err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatal("staged bundle keeps MkdirTemp's private mode", info.Mode(), err)
+	}
+	if b, err := os.ReadFile(filepath.Join(stage, "Contents", "Resources", "smallsshd")); err != nil || string(b) != "daemon" {
+		t.Fatal("bundle contents not copied", err)
+	}
+}
+
 func TestInstallIdenticalDaemonKeepsRunningProcessIdentity(t *testing.T) {
 	root := t.TempDir()
 	destination, stage := filepath.Join(root, "SmallSSH.app"), filepath.Join(root, "candidate.app")

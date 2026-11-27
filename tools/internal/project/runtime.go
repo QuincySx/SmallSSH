@@ -2,7 +2,9 @@ package project
 
 import "strings"
 
-const RuntimeTags = "with_utls,with_quic,with_grpc"
+// RuntimeTags leaves out with_grpc: sing-box then carries VLESS gRPC over its
+// own HTTP/2 transport (v2raygrpclite) instead of google.golang.org/grpc.
+const RuntimeTags = "with_utls,with_quic"
 const RuntimeLinkFlags = "-checklinkname=0"
 const ReleaseLinkFlags = "-s -w " + RuntimeLinkFlags
 

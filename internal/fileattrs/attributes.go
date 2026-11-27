@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-
-	"github.com/pkg/sftp"
 )
 
 // Snapshot is a value, not a mutable pointer: approval proofs bind every field.
@@ -89,10 +87,17 @@ func FileMode(bits uint32) os.FileMode {
 	return m
 }
 
+// FromStat reads ownership only from the local platform's stat record. Remote
+// protocols decode their own records and call FromStatWithOwnership, so this
+// package (linked into the frontends) never depends on an SSH/SFTP runtime.
 func FromStat(f os.FileInfo) Snapshot {
 	uid, gid, known := localOwnership(f)
-	if st, ok := f.Sys().(*sftp.FileStat); ok {
-		uid, gid, known = st.UID, st.GID, true
+	return FromStatWithOwnership(f, uid, gid, known)
+}
+
+func FromStatWithOwnership(f os.FileInfo, uid, gid uint32, known bool) Snapshot {
+	if !known {
+		uid, gid = 0, 0
 	}
 	return Snapshot{Valid: true, Mode: ModeBits(f.Mode()), UID: uid, GID: gid, OwnershipKnown: known,
 		Type: uint32(f.Mode() & os.ModeType), Size: f.Size(), Modified: f.ModTime().UnixNano()}
@@ -107,6 +112,12 @@ type Handle interface {
 // Apply operates on an already opened handle, never a second path lookup.
 // Chown may clear set-ID bits; subsequent chmod retains the post-chown bits.
 func Apply(f Handle, c Change) (Snapshot, error) {
+	return ApplyWith(f, c, FromStat)
+}
+
+// ApplyWith is Apply for handles whose stat records need a protocol-specific
+// snapshot reader; it must be the same reader that produced c.Expected.
+func ApplyWith(f Handle, c Change, snapshot func(os.FileInfo) Snapshot) (Snapshot, error) {
 	if err := c.Validate(); err != nil {
 		return Snapshot{}, err
 	}
@@ -114,7 +125,7 @@ func Apply(f Handle, c Change) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	actual := FromStat(before)
+	actual := snapshot(before)
 	if actual != c.Expected {
 		return actual, errors.New("文件属性已变化，请重新核对后保存")
 	}
@@ -127,9 +138,9 @@ func Apply(f Handle, c Change) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("%s；无法重新读取属性：%w", action, statErr)
 		}
 		if failure != nil {
-			return FromStat(after), fmt.Errorf("%s：%w", action, failure)
+			return snapshot(after), fmt.Errorf("%s：%w", action, failure)
 		}
-		return FromStat(after), nil
+		return snapshot(after), nil
 	}
 	if c.SetUID || c.SetGID {
 		uid, gid := actual.UID, actual.GID

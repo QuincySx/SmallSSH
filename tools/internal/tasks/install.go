@@ -9,10 +9,29 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"sshclient/tools/internal/project"
 )
+
+// absoluteFlagPaths resolves path flags the caller set explicitly against the
+// caller's working directory. Tasks then change to the module root, where only
+// the defaults are meant to be relative.
+func absoluteFlagPaths(fs *flag.FlagSet, names ...string) error {
+	var err error
+	fs.Visit(func(f *flag.Flag) {
+		value := f.Value.String()
+		if err != nil || value == "" || !slices.Contains(names, f.Name) {
+			return
+		}
+		var abs string
+		if abs, err = filepath.Abs(value); err == nil {
+			err = f.Value.Set(abs)
+		}
+	})
+	return err
+}
 
 // runInstall publishes a verified Mac bundle without launching it or keeping
 // old bundles. The old bundle exists only until replacement succeeds.
@@ -27,6 +46,9 @@ func runInstall(args []string) error {
 	}
 	if runtime.GOOS != "darwin" {
 		return errors.New("install 当前只支持将本机架构的 macOS 包安装到 /Applications")
+	}
+	if err := absoluteFlagPaths(fs, "source"); err != nil {
+		return err
 	}
 	if _, err := project.Chdir(); err != nil {
 		return err
@@ -70,7 +92,7 @@ func runInstall(args []string) error {
 			}
 		}
 	}()
-	if err = step(out, "/usr/bin/ditto", source, stage); err != nil {
+	if err = copyInstallCandidate(out, source, stage); err != nil {
 		return err
 	}
 	if err = reuseInstalledExecutables(stage, destination); err != nil {
@@ -91,16 +113,34 @@ func runInstall(args []string) error {
 	return nil
 }
 
+// copyInstallCandidate copies the bundle into the MkdirTemp stage, which is
+// created 0700; the published bundle must stay readable by other accounts and
+// by Launch Services.
+func copyInstallCandidate(out *tee, source, stage string) error {
+	if err := step(out, "/usr/bin/ditto", source, stage); err != nil {
+		return err
+	}
+	return os.Chmod(stage, 0o755)
+}
+
+// installedExecutables are the bundle's code files whose running processes or
+// loaded images macOS identifies by vnode: the app, daemon, CLI and the native
+// helpers staged by tools build.
+var installedExecutables = []string{
+	filepath.Join("Contents", "MacOS", "SmallSSH"),
+	filepath.Join("Contents", "Resources", "smallsshd"),
+	filepath.Join("Contents", "Resources", "cli", "smallssh"),
+	filepath.Join("Contents", "Resources", "biometric-helper"),
+	filepath.Join("Contents", "Resources", "libsmallssh-auth.dylib"),
+	filepath.Join("Contents", "Resources", "SmallSSHIdentityAgent.app", "Contents", "MacOS", "SmallSSHIdentityAgent"),
+}
+
 // macOS validates a running process against its executable vnode. Replacing an
 // unchanged file with a fresh copy can invalidate that identity after the old
 // bundle is removed. Keep the inode for byte-identical programs, then validate
 // the complete candidate's signature before publishing it.
 func reuseInstalledExecutables(stage, destination string) error {
-	for _, rel := range []string{
-		filepath.Join("Contents", "MacOS", "SmallSSH"),
-		filepath.Join("Contents", "Resources", "smallsshd"),
-		filepath.Join("Contents", "Resources", "cli", "smallssh"),
-	} {
+	for _, rel := range installedExecutables {
 		oldPath, newPath := filepath.Join(destination, rel), filepath.Join(stage, rel)
 		oldInfo, err := os.Lstat(oldPath)
 		if os.IsNotExist(err) {

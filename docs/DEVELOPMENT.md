@@ -39,7 +39,7 @@ CI 必须调用同一批入口；需要新能力时新增一个 `tools/` 任务�
 
 `proxy-probe` 是显式运行的依赖评估，不属于 `check` 或发布构建。它复制 `tools/proxy-probe/fixture/` 的独立 `go.mod` 到 `build/`，在那里解析依赖并用纯 Go、裁掉符号的参数编译，不改应用的 `go.mod`、`go.sum` 或 `vendor/`。报告中的独立可执行文件体积包含 Go runtime 和公共依赖，不能直接当成桌面应用包的增量；本任务也不验证协议握手、连接成功或运行时内存。
 
-正式构建、编译、测试与开发入口统一带 `with_utls,with_quic,with_grpc` 及上游需要的 `-checklinkname=0`。MyGo 通过 GOFLAGS 的标签和 MYGO_LDFLAGS 接收同一配置；不要用裸 `go build` 代替任务入口，以免遗漏协议。SSH、SFTP、隧道、代理与会话运行时只编入 `smallsshd`；Desktop 与 CLI 通过已验证的本机 IPC 调用。代理模块在守护进程内按 SSH 连接创建，返回的 socket 关闭时释放会话池，不另起代理内核进程。`check` 检查两个生产前端的 go list 依赖图，禁止重新引入 broker/service/sshconn/netroute 及 sing-box 运行时。共享消息和证明规则放在 protocol，公开 SSH 数据在 sshdata，本机密钥预检在 sshkey。
+正式构建、编译、测试与开发入口统一带 `with_utls,with_quic` 及上游需要的 `-checklinkname=0`；不带 `with_grpc`，VLESS gRPC 由 sing-box 自带的 HTTP/2 实现（v2raygrpclite）承载，不编入 `google.golang.org/grpc`。MyGo 通过 GOFLAGS 的标签和 MYGO_LDFLAGS 接收同一配置；不要用裸 `go build` 代替任务入口，以免遗漏协议。SSH、SFTP、隧道、代理与会话运行时只编入 `smallsshd`；Desktop 与 CLI 通过已验证的本机 IPC 调用。代理模块在守护进程内按 SSH 连接创建，返回的 socket 关闭时释放会话池，不另起代理内核进程。`check` 检查两个生产前端的 go list 依赖图，禁止重新引入 broker/service/sshconn/netroute 及 sing-box 运行时。共享消息和证明规则放在 protocol，公开 SSH 数据在 sshdata，本机密钥预检在 sshkey。
 
 依赖版本先改 `go.mod`，然后在明确更新依赖的任务中执行 `go run -mod=mod ./tools deps -update`。该例外仅用于更新，不用于日常编译。密码框补丁应用后必须与原哈希一致；上游变化时任务会失败，不能自动刷新哈希绕过审核。随后运行 `go run ./tools check`、`go run ./tools security -snapshot` 和相应平台的 `compile` / `build -check`。govulncheck 的 JSON 模式不会仅因输出 finding 自动失败，security 任务会解析结果：源码模式对可达漏洞失败，二进制模式对受影响符号告警失败。二进制模式没有调用图，存在符号不代表存在可利用路径。数据库、扫描或结果解析失败同样失败；0 只表示所用数据库内未检出对应告警，不覆盖未知漏洞、未正确归属的 fork 或全部动态调用。
 

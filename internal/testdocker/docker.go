@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,8 +22,13 @@ type Fixture struct {
 	Target                                 serverops.ComposeRequest
 }
 
+// New skips on Windows: the fake Docker CLI is a POSIX shell script that
+// Command runs through /bin/sh.
 func New(t testing.TB) *Fixture {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Docker CLI fixture needs a POSIX /bin/sh")
+	}
 	root := t.TempDir()
 	dir := filepath.Join(root, "project ' $(not-a-command)")
 	if err := os.Mkdir(dir, 0700); err != nil {

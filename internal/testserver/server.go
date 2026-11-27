@@ -35,6 +35,7 @@ type Server struct {
 	Requests   chan string
 	mu         sync.Mutex
 	conns      []net.Conn
+	closed     bool
 	wg         sync.WaitGroup
 	exec       func(string) (string, string, int)
 	streamExec func(context.Context, string, io.Reader, io.Writer, io.Writer) int
@@ -92,7 +93,7 @@ func newServer(t testing.TB, execute func(string) (string, string, int), streamE
 	if options.password != nil {
 		password = *options.password
 	}
-	s := &Server{Host: host, Key: signer, PrivateKey: string(pem.EncodeToMemory(block)), Sizes: make(chan [2]uint32, 16), Started: make(chan struct{}, 16), Requests: make(chan string, 64), password: password, exec: execute, streamExec: streamExec}
+	s := &Server{Host: host, Key: signer, PrivateKey: string(pem.EncodeToMemory(block)), Sizes: make(chan [2]uint32, 64), Started: make(chan struct{}, 16), Requests: make(chan string, 64), password: password, exec: execute, streamExec: streamExec}
 	config := &ssh.ServerConfig{PasswordCallback: func(_ ssh.ConnMetadata, p []byte) (*ssh.Permissions, error) {
 		s.Auths.Add(1)
 		if string(p) != s.password {
@@ -122,6 +123,11 @@ func newServer(t testing.TB, execute func(string) (string, string, int), streamE
 				return
 			}
 			s.mu.Lock()
+			if s.closed {
+				s.mu.Unlock()
+				raw.Close()
+				return
+			}
 			s.conns = append(s.conns, raw)
 			s.mu.Unlock()
 			s.wg.Go(func() {
@@ -133,7 +139,7 @@ func newServer(t testing.TB, execute func(string) (string, string, int), streamE
 				defer conn.Close()
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				go func() { conn.Wait(); cancel() }()
+				s.wg.Go(func() { conn.Wait(); cancel() })
 				s.wg.Go(func() { s.handleRequests(ctx, conn, req, options) })
 				for ch := range chans {
 					if options.forwarding && ch.ChannelType() == "direct-tcpip" {
@@ -162,6 +168,7 @@ func newServer(t testing.TB, execute func(string) (string, string, int), streamE
 func (s *Server) Close() {
 	s.Listener.Close()
 	s.mu.Lock()
+	s.closed = true
 	for _, c := range s.conns {
 		c.Close()
 	}
@@ -177,16 +184,14 @@ func (s *Server) session(c ssh.Channel, requests <-chan *ssh.Request) {
 	defer c.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	shell := false
 	for r := range requests {
 		switch r.Type {
 		case "exec":
 			var q struct{ Command string }
 			ssh.Unmarshal(r.Payload, &q)
 			r.Reply(true, nil)
-			select {
-			case s.Started <- struct{}{}:
-			default:
-			}
+			s.notifyStarted()
 			if s.streamExec != nil {
 				s.wg.Go(func() {
 					code := s.streamExec(ctx, q.Command, c, c, c.Stderr())
@@ -265,18 +270,40 @@ func (s *Server) session(c ssh.Channel, requests <-chan *ssh.Request) {
 				Modes                     string
 			}
 			ssh.Unmarshal(r.Payload, &q)
-			s.Sizes <- [2]uint32{q.Cols, q.Rows}
+			s.notifySize(q.Cols, q.Rows)
 			r.Reply(true, nil)
 		case "window-change":
 			var q struct{ Cols, Rows, Width, Height uint32 }
 			ssh.Unmarshal(r.Payload, &q)
-			s.Sizes <- [2]uint32{q.Cols, q.Rows}
+			s.notifySize(q.Cols, q.Rows)
 		case "shell":
+			// One shell per channel, as sshd allows: concurrent readers of a
+			// channel are not all woken when it closes.
+			if shell {
+				r.Reply(false, nil)
+				continue
+			}
+			shell = true
 			r.Reply(true, nil)
-			s.Started <- struct{}{}
-			go func() { io.Copy(c, c); c.Close() }()
+			s.notifyStarted()
+			s.wg.Go(func() { io.Copy(c, c); c.Close() })
 		default:
 			r.Reply(false, nil)
 		}
+	}
+}
+
+// Observation channels are buffered and never block a session: a test that
+// stops reading them must not stall the client or Close.
+func (s *Server) notifySize(cols, rows uint32) {
+	select {
+	case s.Sizes <- [2]uint32{cols, rows}:
+	default:
+	}
+}
+func (s *Server) notifyStarted() {
+	select {
+	case s.Started <- struct{}{}:
+	default:
 	}
 }

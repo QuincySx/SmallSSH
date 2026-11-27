@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"sshclient/internal/desktopcontrol"
 	"sshclient/tools/internal/project"
@@ -23,14 +22,14 @@ func runDev(args []string) error {
 	if e := parse(fs, args); e != nil {
 		return e
 	}
-	if _, e := project.Chdir(); e != nil {
-		return e
-	}
 	abs, err := filepath.Abs(*dir)
 	if err != nil {
 		return err
 	}
 	*dir = abs
+	if _, e := project.Chdir(); e != nil {
+		return e
+	}
 	action := "run"
 	if fs.NArg() > 0 {
 		action = fs.Arg(0)
@@ -55,6 +54,11 @@ func runDev(args []string) error {
 	if _, err := desktopcontrol.Command(context.Background(), *dir, "status"); err == nil {
 		return errors.New("开发进程已运行；状态检查不会显示窗口")
 	}
+	// MyGo compiles the vendored tree; a dropped password-field patch must
+	// stop development builds just as it stops check and build.
+	if err := verifyVendorPatch(); err != nil {
+		return err
+	}
 	if err := stageDaemon(target{goos: runtime.GOOS, goarch: runtime.GOARCH}); err != nil {
 		return err
 	}
@@ -69,11 +73,5 @@ func runDev(args []string) error {
 }
 
 func developmentEnv(base []string, dir string) []string {
-	out := make([]string, 0, len(base)+2)
-	for _, e := range base {
-		if !strings.HasPrefix(e, "SSH_WORKBENCH_DEV_BACKGROUND=") && !strings.HasPrefix(e, "SSH_WORKBENCH_DEV_DATA_DIR=") {
-			out = append(out, e)
-		}
-	}
-	return append(out, "SSH_WORKBENCH_DEV_BACKGROUND=1", "SSH_WORKBENCH_DEV_DATA_DIR="+dir)
+	return proxyProbeEnv(base, map[string]string{"SSH_WORKBENCH_DEV_BACKGROUND": "1", "SSH_WORKBENCH_DEV_DATA_DIR": dir})
 }
