@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>连接侧栏收窄</title>
+  <link rel="stylesheet" href="../../tokens.css">
+</head>
+<body data-flow="02 工作台 / 连接侧栏收窄" class="flex flex-col w-[1280px] h-[860px] bg-canvas">
+  <div data-name="标题栏" class="flex flex-row items-center w-full h-titlebar px-space-sm shrink-0">
+    <sp-use component="窗口控制" props="位置: 侧栏" data-name="原生窗口按钮" class="mr-space-sm"></sp-use>
+    <sp-use component="图标按钮" data-name="展开连接侧栏" data-click="02 工作台/终端与底部文件">
+      <p data-name="图标"></p>
+    </sp-use>
+    <sp-use component="图标按钮" data-name="新建连接" data-click="03 连接/常规与密码">
+      <p data-name="图标"></p>
+    </sp-use>
+    <div data-name="顶部工作区选项卡" class="flex flex-row items-center gap-workspace-tabs w-full h-control">
+      <sp-use component="工作区标签" props="状态: 悬停" data-name="顶部标签：Web 生产环境">
+        <p data-name="名称">Web 生产环境</p>
+      </sp-use>
+      <sp-use component="工作区标签" props="状态: 选中" data-name="顶部标签：Staging">
+        <p data-name="名称">Staging</p>
+      </sp-use>
+    </div>
+    <sp-use component="服务入口" data-name="端口转发" data-click="09 工具/服务列表"></sp-use>
+    <sp-use component="图标按钮" data-name="任务入口" data-click="09 工具/传输与任务中心">
+      <p data-name="图标"></p>
+    </sp-use>
+    <sp-use component="图标按钮" data-name="工具面板开关">
+      <p data-name="图标"></p>
+    </sp-use>
+    <sp-use component="图标按钮" data-name="设置入口" data-click="08 设置/工作区">
+      <p data-name="图标"></p>
+    </sp-use>
+  </div>
+  <div data-name="主内容" class="flex flex-row w-full h-full px-space-sm pb-space-sm gap-space-sm">
+    <div data-name="连接窄栏背景" class="flex flex-col items-center w-workspace-rail h-full pt-connection-sidebar shrink-0 bg-surface rounded-panel">
+      <div data-name="搜索" class="flex flex-row items-center justify-center w-full h-field">
+        <div class="flex items-center justify-center w-connection-avatar h-connection-avatar bg-surface-hover rounded-connection-symbol">
+          <p class="w-full text-text font-icons text-action-icon leading-[1] text-center"></p>
+        </div>
+      </div>
+      <div data-name="分组" class="flex flex-row items-center justify-center w-full h-connection-group">
+        <p class="w-full text-muted font-icons text-action-icon leading-[1] text-center"></p>
+      </div>
+      <div data-name="Web 生产环境" class="flex flex-col justify-center items-center w-full h-field">
+        <div class="flex items-center justify-center w-connection-avatar h-connection-avatar rounded-connection-symbol bg-accentsoft">
+          <p class="w-full text-accent type-control text-center">W</p>
+        </div>
+      </div>
+      <div data-name="Staging" class="flex flex-col justify-center items-center w-full h-field">
+        <div class="flex items-center justify-center w-connection-avatar h-connection-avatar rounded-connection-symbol bg-accentsoft">
+          <p class="w-full text-accent type-control text-center">S</p>
+        </div>
+      </div>
+    </div>
+    <div data-name="Staging 终端卡片" class="flex flex-col w-full h-full bg-surface rounded-panel">
+      <sp-use component="画布标题栏" data-name="面板标题" class="w-full h-card-header bg-pane-focus">
+        <p data-name="标题">Staging</p>
+      </sp-use>
+      <div data-name="终端内容" class="flex flex-col w-full px-terminal-inline py-terminal-block">
+        <p data-name="终端示例" class="w-full text-text type-code">demo@staging:~ $</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,7 +1,9 @@
-<sp-component name="工作区标签" props="状态: 普通 | 选中 | 非焦点">
-  <div class="flex flex-row items-center gap-space-sm py-tab-block px-space-sm h-control bg-[#00000000] rounded-control">
+<sp-component name="工作区标签" props="状态: 普通 | 选中 | 非焦点 | 悬停 | 按下">
+  <div class="flex flex-row items-center gap-space-xs pl-space-sm h-control bg-[#00000000] rounded-control">
     <p data-name="名称" class="text-text type-panel-label">Web 生产环境</p>
-    <p data-name="关闭" class="w-[14px] text-muted font-icons text-icon-compact"></p>
+    <div data-name="关闭标签热区" class="flex flex-row items-center justify-center w-panel-tab h-control shrink-0">
+      <p data-name="关闭" class="w-full text-text font-icons text-icon-compact leading-[1] text-center"></p>
+    </div>
   </div>
   <sp-variant when="状态: 选中" class="bg-workspace-selected">
     <p data-name="名称" class="text-accent"></p>
@@ -9,4 +11,6 @@
   <sp-variant when="状态: 非焦点" class="bg-subtle">
     <p data-name="名称" class="text-muted"></p>
   </sp-variant>
+  <sp-variant when="状态: 悬停" class="bg-surface-hover"></sp-variant>
+  <sp-variant when="状态: 按下" class="bg-surface-pressed"></sp-variant>
 </sp-component>

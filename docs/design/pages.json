@@ -35,11 +35,12 @@
       "host": "主窗口",
       "entry": "解锁成功",
       "actions": "默认卡片画布；右侧独立开关文件、命令、状态；任务统一从顶栏全局入口打开；平铺或标签聚合；视图可共享分栏，保持源会话与队列；两种模式均保留顶部工作区选项卡，切换定位对应视图；画布中不合并或重排分栏；画布/标签呈现与分组操作收在标签右键菜单，顶栏不另放分栏图标；右上角端口转发图标及运行数量，左键进入列表，右键可直接停止单个或全部转发",
-      "states": "空服务器、未选择、已选择无会话、窄窗回退、锁定；顶部标签选中、跨分栏定位、溢出横向滚动；端口转发图标常驻，包括无运行服务时",
-      "source": "internal/desktop/app.go; internal/desktop/workspace_menu.go; internal/desktop/layout.go; internal/desktop/workspace_canvas.go; internal/desktop/terminal_group_view.go; internal/desktop/components/theme.go; internal/desktop/tunnel_activity.go",
-      "limits": "不等于独立设置或工具窗口；顶栏高48，常规图标按钮32×32；终端与功能卡片标题高32，单标题左留16、右留12，卡片标题显示当前视图；画布模式不得隐藏顶部选项卡，视图切换仅在窗口顶部；卡片内部不显示选项卡；顶部选中标签底色为6%强调色，活动画布标题底色为3.5%，文字/状态点保留；顶栏首个标签相对主内容左边界内缩8，不向侧栏探出；随侧栏宽度调整，紧凑macOS原生控件区优先；全高侧栏背景与工作区、右侧按钮共用8外边距，宽度共用同一计算规则；运行代理入口与相邻动作同为32×32，图形14、数量9，紧凑显示",
+      "states": "空服务器、未选择、已选择无会话、窄窗回退、锁定；顶部标签默认、悬停、按下、选中、跨分栏定位、溢出横向滚动；侧栏展开和收窄；端口转发图标常驻，包括无运行服务时",
+      "source": "internal/desktop/app.go; internal/desktop/window_chrome.go; internal/desktop/workspace_menu.go; internal/desktop/layout.go; internal/desktop/workspace_canvas.go; internal/desktop/terminal_group_view.go; internal/desktop/workspace_tab_width.go; internal/desktop/terminal_colors.go; internal/desktop/components/theme.go; internal/desktop/tunnel_activity.go",
+      "limits": "不等于独立设置或工具窗口；顶栏高48，常规图标按钮32×32；终端与功能卡片标题高32，单标题左留16、右留12，卡片标题显示当前视图；画布和普通模式共用终端网格内边距，纵向6、横向16；画布模式不得隐藏顶部选项卡，视图切换仅在窗口顶部；卡片内部不显示选项卡；顶部标签的状态底色覆盖名称和关闭按钮，关闭按钮单独处理点击；选中底色为6%强调色，活动画布标题底色为3.5%，文字/状态点保留；顶栏首个标签相对主内容左边界内缩8，不向侧栏探出；随侧栏宽度调整，紧凑macOS原生控件区优先；运行代理入口与相邻动作同为32×32，图形14、数量9，紧凑显示",
       "design_pages": [
         "02 工作台 / 终端与底部文件",
+        "02 工作台 / 连接侧栏收窄",
         "02 工作台 / 四个混合分栏",
         "02 工作台 / 六个混合分栏",
         "02 工作台 / 画布与功能开关",
@@ -51,14 +52,15 @@
     {
       "id": "server-rail",
       "name": "服务器列表",
-      "host": "主窗全高侧栏/紧凑栏",
+      "host": "主窗连接侧栏与窄栏",
       "entry": "工作台左侧",
       "actions": "搜索、分组展开；单击选择，双击或选中后按 Enter 打开新终端（经未保存连接守卫）；方向键 / Home / End 跳过分组标题；右键连接、文件、编辑、AI策略、备注、中转与服务、删除；新建连接位于顶部左侧，紧邻连接侧栏开关；新建终端通过服务器操作、菜单或快捷键；右键→终端连接→默认、直连、已连接SSH服务器或已启动SOCKS5入口及已保存线路，一点即另开终端；分隔线区分已就绪通道和新建中转，新建可直接选已保存服务器，不改默认线路；拖动分组排序、组内连接排序、连接跨组移动，落到折叠/过滤分组时保留未显示成员",
       "states": "首帧加载显示骨架，读取失败提示正在重试，成功后区分真实空列表；无连接、搜索无结果、折叠、连接中可取消；本次线路子菜单、未保存表单守卫、同服务器多线路并存；可用来源随会话和SOCKS5服务启停更新；未知目标当场确认指纹，取消不认证",
       "source": "internal/desktop/app.go; internal/desktop/connection_rail.go; internal/desktop/layout.go; internal/desktop/workspace_menu.go; internal/desktop/components/sidebar_split.go; internal/desktop/components/theme.go; internal/desktop/session_route.go; internal/client/route.go; internal/connectcfg/route_selection.go; internal/desktop/connection_order.go; internal/vault/connection_order.go; internal/client/workspace.go; internal/desktop/connection_live_routes.go; internal/desktop/connection_trust_plan.go; internal/broker/live_routes.go",
-      "limits": "收藏未实现；松手即显示新位置，等待加密保存时忽略旧列表快照；保存失败恢复已确认顺序并报告原因，重启沿用成功保存的顺序；侧栏Surface背景从窗口顶部延伸到底部，四周8且与右侧按钮外边距统一，16圆角；列表内边距6、搜索框28；展开/收起共用头像槽和滚动状态，侧栏不常驻整行新建",
+      "limits": "收藏未实现；松手即显示新位置，等待加密保存时忽略旧列表快照；保存失败恢复已确认顺序并报告原因，重启沿用成功保存的顺序；展开态侧栏底板始于窗口顶边8，收窄态始于顶栏下沿，底边固定、圆角16；顶部用180毫秒缓入缓出切换，减少动态效果时直接切换；列表内边距6、搜索框28；展开/收起共用头像槽和滚动状态，侧栏不常驻整行新建",
       "design_pages": [
         "02 工作台 / 终端与底部文件",
+        "02 工作台 / 连接侧栏收窄",
         "03 连接 / 服务器连接菜单",
         "03 连接 / 本次线路菜单",
         "03 连接 / 新建 SSH 中转",
@@ -322,6 +324,10 @@
         "08 设置 / 维护准备授权",
         "08 设置 / 会话内操作确认",
         "08 设置 / 授权中心 · 无请求",
+        "11 连接与授权评审 / 独立授权 · 服务器操作",
+        "11 连接与授权评审 / 独立授权 · 完整控制",
+        "11 连接与授权评审 / 独立授权 · 更改期限",
+        "11 连接与授权评审 / 独立授权 · 本次操作",
         "11 连接与授权评审 / 授权验证 · 样式对照",
         "11 连接与授权评审 / 独立授权 · 输入主密码",
         "11 连接与授权评审 / 独立授权 · 主密码框验证中"
@@ -1755,6 +1761,28 @@
       "source": "internal/desktop/connections.go; internal/desktop/identities.go; internal/desktop/connection_options.go"
     },
     {
+      "name": "11 连接与授权评审 / SmallSSH 密钥 · USB 安全密钥",
+      "status": "review-candidate",
+      "presentation": "dialog",
+      "file": "smallssh.smallpen/pages/11 连接与授权评审/SmallSSH 密钥 · USB 安全密钥.html",
+      "source_id": "connection-general",
+      "entry": "Windows/Linux → 登录方式 → SmallSSH 密钥",
+      "states": "USB 安全密钥",
+      "actions": "读取设备、创建或取消",
+      "source": "internal/desktop/identities.go; internal/identityagent/usb_backend.go"
+    },
+    {
+      "name": "11 连接与授权评审 / SmallSSH 密钥 · USB 设备不可用",
+      "status": "review-candidate",
+      "presentation": "dialog",
+      "file": "smallssh.smallpen/pages/11 连接与授权评审/SmallSSH 密钥 · USB 设备不可用.html",
+      "source_id": "connection-general",
+      "entry": "Windows/Linux → 登录方式 → SmallSSH 密钥",
+      "states": "USB 设备不可用",
+      "actions": "接入设备后重新读取",
+      "source": "internal/desktop/identities.go; internal/identityagent/usb_backend.go"
+    },
+    {
       "name": "11 连接与授权评审 / SmallSSH 密钥 · 新建",
       "status": "review-candidate",
       "presentation": "dialog",
@@ -2466,7 +2494,29 @@
       "source_id": "approval-pending",
       "entry": "独立审批窗口",
       "states": "限时受控授权，系统验证与主密码入口可见",
-      "actions": "核对目标、有效期与配对码；点最右侧指纹直接发起验证，也可用主密码或拒绝",
+      "actions": "核对申请端、服务器、风险规则和配对码。点更改展开期限选项，左侧拒绝，右侧使用主密码或系统验证。",
+      "source": "internal/desktop/approval.go; internal/desktop/approval_auth.go; internal/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html"
+    },
+    {
+      "name": "11 连接与授权评审 / 独立授权 · 更改期限",
+      "status": "review-candidate",
+      "presentation": "window",
+      "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 更改期限.html",
+      "source_id": "approval-pending",
+      "entry": "独立服务器操作授权 → 更改",
+      "states": "展开有效期和闲置断开选项",
+      "actions": "调整期限后点收起，摘要显示生效的选择",
+      "source": "internal/desktop/approval.go; internal/desktop/approval_auth.go; internal/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html"
+    },
+    {
+      "name": "11 连接与授权评审 / 独立授权 · 完整控制",
+      "status": "review-candidate",
+      "presentation": "window",
+      "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 完整控制.html",
+      "source_id": "approval-pending",
+      "entry": "独立审批窗口收到完整控制请求",
+      "states": "显示目标服务器及 SSH 账户可执行的操作",
+      "actions": "核对权限与期限，拒绝或验证后批准本次申请",
       "source": "internal/desktop/approval.go; internal/desktop/approval_auth.go; internal/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {

@@ -14,14 +14,14 @@
       </div>
     </div>
     <div data-name="操作" class="flex flex-row items-center gap-space-sm w-full h-authentication-action">
-      <sp-use data-name="使用主密码" class="shrink-0 hidden" component="按钮" props="样式: 轻量">
-        <p data-name="文字">使用主密码</p>
-      </sp-use>
-      <div data-name="间隔" class="flex-1 min-w-0 h-review-divider"></div>
-      <p data-name="等待提示" class="type-native-hint text-muted w-fit shrink-0 hidden">请将手指放在读取器上</p>
       <sp-use data-name="拒绝" class="shrink-0" component="按钮" props="样式: 轻量">
         <p data-name="文字">拒绝</p>
       </sp-use>
+      <div data-name="间隔" class="flex-1 min-w-0 h-review-divider"></div>
+      <sp-use data-name="使用主密码" class="shrink-0 hidden" component="按钮" props="样式: 轻量">
+        <p data-name="文字">使用主密码</p>
+      </sp-use>
+      <p data-name="等待提示" class="type-native-hint text-muted w-fit shrink-0 hidden">请将手指放在读取器上</p>
       <sp-use data-name="系统验证" class="shrink-0" component="系统验证入口" props="样式: 确认"></sp-use>
       <sp-use data-name="正在验证" class="shrink-0 hidden" component="系统验证入口" props="样式: 等待"></sp-use>
       <sp-use data-name="允许" class="shrink-0 hidden" component="按钮" props="样式: 主操作">

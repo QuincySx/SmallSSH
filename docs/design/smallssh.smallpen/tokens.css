@@ -136,6 +136,7 @@
   --size-titlebar: 48px;
   --size-row: 26px;
   --size-sidebar: 204px;
+  --size-workspace-rail: 48px;
   --size-panel-bar: 36px;
   --size-panel-tab: 28px;
   --size-file-action: 28px;
@@ -192,7 +193,7 @@
   --type-menu: 400 12px/1.5 "SmallSSH UI";
   --border-menu-icon: 1.333333px;
   --spacing-terminal-inline: 16px;
-  --spacing-terminal-block: 2px;
+  --spacing-terminal-block: 6px;
   --font-icons: "SmallSSH Icons";
   --text-icon-compact: 14px;
   --text-icon-security: 22px;
@@ -232,6 +233,8 @@
   --color-checkbox-border: #b3b6bd;
   --color-canvas: #f3f4f7;
   --color-surface: #ffffff;
+  --color-surface-hover: #e9ebf0;
+  --color-surface-pressed: #dfe2e9;
   --color-connection-skeleton: #f2f3f6;
   --color-subtle: #f8f9fb;
   --color-text: #272a34;
@@ -268,6 +271,8 @@
   --color-checkbox-border: #5e646d;
   --color-canvas: #14161b;
   --color-surface: #1c1f26;
+  --color-surface-hover: #2c313c;
+  --color-surface-pressed: #333947;
   --color-connection-skeleton: #252a32;
   --color-subtle: #232731;
   --color-text: #eaecf3;
