@@ -9,7 +9,7 @@
 // ignored, so a build leaves the working tree as it found it.
 //
 // Two generated files are committed on purpose and rewritten here only when their
-// content changes: internal/systemauth/native-hashes.json pins the native
+// content changes: internal/platform/systemauth/native-hashes.json pins the native
 // components the app rejects if they do not match, and
 // resources/THIRD_PARTY_NOTICES.txt must ship with the app. -check verifies both
 // without writing, for review and CI.
@@ -42,13 +42,13 @@ import (
 
 const (
 	resourcesDir = "resources"
-	hashesPath   = "internal/systemauth/native-hashes.json"
+	hashesPath   = "internal/platform/systemauth/native-hashes.json"
 	noticesPath  = "resources/THIRD_PARTY_NOTICES.txt"
 	entitlements = "native/macos/Desktop.entitlements"
 )
 
 // nativeComponents are the macOS components in the app's resources, with the
-// signing identifiers internal/systemauth requires of release-signed copies.
+// signing identifiers internal/platform/systemauth requires of release-signed copies.
 // codesign derives a new identifier on every re-sign unless told otherwise.
 var nativeComponents = []struct{ name, identifier string }{
 	{"biometric-helper", "dev.quincy.sshworkbench.biometric-helper"},
@@ -223,14 +223,14 @@ func stageNotices(check bool) error {
 	if e != nil {
 		return e
 	}
-	licensePath := "internal/desktop/components/lucide/LICENSE"
+	licensePath := "internal/ui/desktop/components/lucide/LICENSE"
 	license, err := os.ReadFile(licensePath)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(&notices, "\n===== Lucide icons (ISC and Feather-derived MIT) =====\n\n%s\n", license)
 	const (
-		noVNCRoot = "internal/vncview/web/novnc/"
+		noVNCRoot = "internal/ui/vncview/web/novnc/"
 		fontRoot  = "docs/design/font-notices/"
 	)
 	for _, p := range []string{

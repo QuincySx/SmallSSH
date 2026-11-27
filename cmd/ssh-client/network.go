@@ -10,11 +10,11 @@ import (
 	"os"
 	"time"
 
-	"sshclient/internal/approval"
-	"sshclient/internal/client"
-	"sshclient/internal/connectcfg"
-	"sshclient/internal/hardware"
-	"sshclient/internal/vault"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/core/vault"
+	"sshclient/internal/platform/hardware"
+	"sshclient/internal/shared/client"
+	"sshclient/internal/shared/connectcfg"
 )
 
 func tunnelCommand(ctx context.Context, c client.Client, label string, args []string) (int, error) {

@@ -14,15 +14,12 @@ import (
 // about another's.
 var frontendTargets = []target{{"darwin", "arm64"}, {"linux", "amd64"}, {"windows", "amd64"}}
 
-// Backend packages are matched with their subpackages; a new
-// internal/sshconn/... package must not slip past the gate.
+// Whole layers are matched with their subpackages, so a new package under
+// internal/daemon or internal/testkit cannot slip past the gate. The daemon
+// layer is the background service's code; testkit is test fixtures.
 var forbiddenFrontendPackages = []string{
-	"sshclient/internal/broker",
-	"sshclient/internal/identityagent",
-	"sshclient/internal/netroute",
-	"sshclient/internal/service",
-	"sshclient/internal/sshconn",
-	"sshclient/internal/terminalcodec",
+	"sshclient/internal/daemon",
+	"sshclient/internal/testkit",
 	"github.com/pkg/sftp",
 	"google.golang.org/grpc",
 	"github.com/refraction-networking/utls",
@@ -81,10 +78,12 @@ func forbiddenFrontendDependency(path string) bool {
 }
 
 // The wire contract describes profiles, routes and requests; it must not link
-// the engine that stores or encrypts them, nor any connection backend. Package
-// vaultmodel carries the shared data types so this holds.
+// the engine that stores or encrypts them, the UI, the test fixtures, nor any
+// connection backend. Package vaultmodel carries the shared data types so this
+// holds.
 var forbiddenProtocolPackages = []string{
-	"sshclient/internal/vault",
+	"sshclient/internal/core/vault",
+	"sshclient/internal/ui",
 	"golang.org/x/crypto/argon2",
 }
 
@@ -98,7 +97,7 @@ func forbiddenProtocolDependency(path string) bool {
 }
 
 func verifyProtocolContractDependencies(out *tee) error {
-	cmd := exec.Command("go", "list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}", "./internal/protocol")
+	cmd := exec.Command("go", "list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}", "./internal/shared/protocol")
 	var result bytes.Buffer
 	cmd.Stdout = &result
 	cmd.Stderr = out
@@ -107,9 +106,58 @@ func verifyProtocolContractDependencies(out *tee) error {
 	}
 	for _, path := range strings.Fields(result.String()) {
 		if forbiddenProtocolDependency(path) {
-			return fmt.Errorf("internal/protocol 不得依赖存储引擎或连接后端: %s", path)
+			return fmt.Errorf("internal/shared/protocol 不得依赖存储引擎、界面、测试夹具或连接后端: %s", path)
 		}
 	}
-	fmt.Fprintln(out, "== internal/protocol 依赖图通过：无保险库引擎、argon2 或连接后端")
+	fmt.Fprintln(out, "== internal/shared/protocol 依赖图通过：无保险库引擎、界面、测试夹具、argon2 或连接后端")
+	return nil
+}
+
+// Layers below the UI never link it, and the two binaries never link the UI
+// or the test fixtures, whatever the platform. The check runs the transitive
+// graph, so a violation hidden behind an intermediate package is still found.
+var (
+	uiBelowLayers = []string{"./internal/daemon/...", "./internal/core/...", "./internal/platform/...", "./internal/shared/..."}
+	binaryEntries = []string{"./cmd/smallsshd", "./cmd/ssh-client"}
+	uiLayer       = "sshclient/internal/ui"
+	testkitLayer  = "sshclient/internal/testkit"
+)
+
+func layerViolation(path string, forbidden ...string) bool {
+	for _, p := range forbidden {
+		if path == p || strings.HasPrefix(path, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyLayerDependencies(out *tee) error {
+	for _, t := range frontendTargets {
+		checks := []struct {
+			patterns  []string
+			forbidden []string
+		}{
+			{uiBelowLayers, []string{uiLayer}},
+			{binaryEntries, []string{uiLayer, testkitLayer}},
+		}
+		for _, check := range checks {
+			args := append([]string{"list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}"}, check.patterns...)
+			cmd := exec.Command("go", args...)
+			cmd.Env = proxyProbeEnv(os.Environ(), map[string]string{"GOOS": t.goos, "GOARCH": t.goarch})
+			var result bytes.Buffer
+			cmd.Stdout = &result
+			cmd.Stderr = out
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("层级依赖图检查 %s（%s）: %w", strings.Join(check.patterns, " "), t, err)
+			}
+			for _, path := range strings.Fields(result.String()) {
+				if layerViolation(path, check.forbidden...) {
+					return fmt.Errorf("层级依赖违规（%s）：%s 不得依赖 %s", t, strings.Join(check.patterns, " "), path)
+				}
+			}
+		}
+		fmt.Fprintf(out, "== %s 层级依赖图通过：底层不依赖 ui，cmd 不依赖 ui 与 testkit\n", t)
+	}
 	return nil
 }

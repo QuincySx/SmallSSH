@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/approval"
+	"sshclient/internal/core/approval"
 )
 
 func TestLegacySessionEnvironmentIsRecognizedForExplicitRefusal(t *testing.T) {

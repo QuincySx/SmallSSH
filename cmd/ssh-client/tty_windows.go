@@ -4,7 +4,7 @@ import (
 	"context"
 	"golang.org/x/term"
 	"os"
-	"sshclient/internal/client"
+	"sshclient/internal/shared/client"
 	"time"
 )
 

@@ -5277,7 +5277,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-===== internal/vncview/web/novnc/LICENSE.txt =====
+===== internal/ui/vncview/web/novnc/LICENSE.txt =====
 
 noVNC is Copyright (C) 2022 The noVNC authors
 (./AUTHORS)
@@ -5343,7 +5343,7 @@ Or alternatively the license texts may be found here:
     https://opensource.org/licenses/MIT
 
 
-===== internal/vncview/web/novnc/docs/LICENSE.MPL-2.0 =====
+===== internal/ui/vncview/web/novnc/docs/LICENSE.MPL-2.0 =====
 
 Mozilla Public License Version 2.0
 ==================================
@@ -5720,7 +5720,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 
-===== internal/vncview/web/novnc/docs/LICENSE.BSD-2-Clause =====
+===== internal/ui/vncview/web/novnc/docs/LICENSE.BSD-2-Clause =====
 
 Copyright (c) <year>, <copyright holder>
 All rights reserved.
@@ -5746,7 +5746,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-===== internal/vncview/web/novnc/docs/LICENSE.BSD-3-Clause =====
+===== internal/ui/vncview/web/novnc/docs/LICENSE.BSD-3-Clause =====
 
 Copyright (c) <year>, <copyright holder>
 All rights reserved.
@@ -5774,7 +5774,7 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
-===== internal/vncview/web/novnc/docs/LICENSE.OFL-1.1 =====
+===== internal/ui/vncview/web/novnc/docs/LICENSE.OFL-1.1 =====
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
@@ -5869,7 +5869,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
-===== internal/vncview/web/novnc/vendor/pako/LICENSE =====
+===== internal/ui/vncview/web/novnc/vendor/pako/LICENSE =====
 
 (The MIT License)
 

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"io"
 
-	"sshclient/internal/approval"
-	"sshclient/internal/client"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/shared/client"
 )
 
 // Recognize legacy selections so operation commands fail closed with migration

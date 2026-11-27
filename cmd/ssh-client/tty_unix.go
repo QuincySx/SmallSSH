@@ -7,7 +7,7 @@ import (
 	"golang.org/x/term"
 	"os"
 	"os/signal"
-	"sshclient/internal/client"
+	"sshclient/internal/shared/client"
 	"syscall"
 )
 

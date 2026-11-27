@@ -50,7 +50,7 @@
         <p data-name="操作" class="w-full text-text type-detail">操作：直连或SSH通道；预填服务器主机，端口独立输入默认5900；协商后按需登录；右侧全部图标直显，只有放不下才显示⋯；Ctrl/Alt/Shift/Win按住切换、常用按键直发；剪贴板双图标；收纳菜单仅放溢出的操作；同连接全屏</p>
         <p data-name="状态" class="w-full text-text type-detail">状态：直连/SSH、IP/端口校验、按需VNC登录、无认证、身份核对、已连接、右侧栏收纳/恢复、菜单与按键互斥、修饰键按住/自动松开、剪贴板原生接收/发送、Unicode/旧式编码、只读禁用、密码失败、服务不可达、断开、取消、锁定</p>
         <p data-name="边界" class="w-full text-text type-detail">边界：服务器需已有兼容VNC服务或控制台，主机默认当前服务器、端口5900；直连不使用SSH或代理，SSH方式复用保存配置；最多8个桌面；密码可加密保存、自动填入与清除；基础RFB亦可发送组合键，动作由远端决定；不安装远端软件，不含RDP/图片文件剪贴板/系统剪贴板自动同步</p>
-        <p data-name="源码" class="w-full text-text type-detail">源码：internal/desktop/vnc.go; internal/desktop/connection_rail.go; internal/vncview/server.go; internal/vncview/web/viewer.js</p>
+        <p data-name="源码" class="w-full text-text type-detail">源码：internal/ui/desktop/vnc.go; internal/ui/desktop/connection_rail.go; internal/ui/vncview/server.go; internal/ui/vncview/web/viewer.js</p>
         <sp-use component="按钮" props="样式: 普通" data-name="查看 VNC 连接" data-click="09 工具/VNC 远程桌面连接"><p data-name="文字">查看 VNC 连接</p></sp-use>
 <sp-use component="按钮" props="样式: 普通" data-name="查看 VNC 收纳状态" data-click="09 工具/VNC 工具栏收纳"><p data-name="文字">查看收纳状态</p></sp-use>
       </div>

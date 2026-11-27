@@ -9,9 +9,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"sshclient/internal/hardware"
-	"sshclient/internal/localipc"
-	"sshclient/internal/service"
+	"sshclient/internal/daemon/service"
+	"sshclient/internal/platform/hardware"
+	"sshclient/internal/platform/localipc"
 )
 
 func main() {

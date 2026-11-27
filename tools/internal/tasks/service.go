@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"sshclient/internal/client"
-	"sshclient/internal/localipc"
-	"sshclient/internal/protocol"
+	"sshclient/internal/platform/localipc"
+	"sshclient/internal/shared/client"
+	"sshclient/internal/shared/protocol"
 )
 
 // runService checks the real SDK identity handshake without opening a desktop

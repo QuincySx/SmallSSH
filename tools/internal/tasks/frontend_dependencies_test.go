@@ -8,15 +8,15 @@ import (
 )
 
 func TestFrontendExcludesConnectionRuntimesWhileAllowingWebSocketCodec(t *testing.T) {
-	if !forbiddenFrontendDependency("sshclient/internal/identityagent") {
+	if !forbiddenFrontendDependency("sshclient/internal/daemon/identityagent") {
 		t.Fatal("native signing runtime may be linked into a frontend")
 	}
-	for _, path := range []string{"sshclient/internal/broker", "sshclient/internal/service", "sshclient/internal/sshconn", "sshclient/internal/netroute", "github.com/sagernet/sing", "github.com/sagernet/sing-box/outbound", "github.com/anytls/sing-anytls", "github.com/sagernet/ws/unknown"} {
+	for _, path := range []string{"sshclient/internal/daemon/broker", "sshclient/internal/daemon/service", "sshclient/internal/daemon/sshconn", "sshclient/internal/daemon/netroute", "github.com/sagernet/sing", "github.com/sagernet/sing-box/outbound", "github.com/anytls/sing-anytls", "github.com/sagernet/ws/unknown"} {
 		if !forbiddenFrontendDependency(path) {
 			t.Errorf("frontend may link backend runtime %s", path)
 		}
 	}
-	for _, path := range []string{"github.com/sagernet/ws", "github.com/sagernet/ws/wsutil", "sshclient/internal/vncview"} {
+	for _, path := range []string{"github.com/sagernet/ws", "github.com/sagernet/ws/wsutil", "sshclient/internal/ui/vncview"} {
 		if forbiddenFrontendDependency(path) {
 			t.Errorf("standalone viewer dependency rejected: %s", path)
 		}
@@ -25,13 +25,13 @@ func TestFrontendExcludesConnectionRuntimesWhileAllowingWebSocketCodec(t *testin
 
 func TestFrontendGateCoversSubpackagesAndTransportLibraries(t *testing.T) {
 	for _, path := range []string{
-		"sshclient/internal/broker/workspace",
-		"sshclient/internal/service/quickunlock",
-		"sshclient/internal/sshconn/internal/x",
-		"sshclient/internal/netroute/embedded",
-		"sshclient/internal/identityagent/usb",
-		"sshclient/internal/terminalcodec",
-		"sshclient/internal/terminalcodec/gbk",
+		"sshclient/internal/daemon/broker/workspace",
+		"sshclient/internal/daemon/service/quickunlock",
+		"sshclient/internal/daemon/sshconn/internal/x",
+		"sshclient/internal/daemon/netroute/embedded",
+		"sshclient/internal/daemon/identityagent/usb",
+		"sshclient/internal/daemon/terminalcodec",
+		"sshclient/internal/daemon/terminalcodec/gbk",
 		"github.com/pkg/sftp",
 		"github.com/pkg/sftp/internal/encoding/ssh/filexfer",
 		"google.golang.org/grpc",
@@ -49,11 +49,11 @@ func TestFrontendGateCoversSubpackagesAndTransportLibraries(t *testing.T) {
 	// Exact-or-subpackage matching must not reject unrelated siblings that
 	// merely share a name prefix.
 	for _, path := range []string{
-		"sshclient/internal/sshdata",
-		"sshclient/internal/sshkey",
-		"sshclient/internal/serverops",
+		"sshclient/internal/shared/sshdata",
+		"sshclient/internal/shared/sshkey",
+		"sshclient/internal/shared/serverops",
 		"sshclient/internal/brokerclient",
-		"sshclient/internal/fileattrs",
+		"sshclient/internal/shared/fileattrs",
 		"github.com/pkg/sftpx",
 		"google.golang.org/grpcfake",
 		"google.golang.org/protobuf/proto",
@@ -66,12 +66,12 @@ func TestFrontendGateCoversSubpackagesAndTransportLibraries(t *testing.T) {
 }
 
 func TestProtocolContractExcludesStorageEngineAndBackends(t *testing.T) {
-	for _, path := range []string{"sshclient/internal/vault", "sshclient/internal/vault/internal/x", "golang.org/x/crypto/argon2", "sshclient/internal/broker", "sshclient/internal/sshconn", "github.com/pkg/sftp"} {
+	for _, path := range []string{"sshclient/internal/core/vault", "sshclient/internal/core/vault/internal/x", "golang.org/x/crypto/argon2", "sshclient/internal/daemon/broker", "sshclient/internal/daemon/sshconn", "github.com/pkg/sftp"} {
 		if !forbiddenProtocolDependency(path) {
 			t.Errorf("protocol contract may link %s", path)
 		}
 	}
-	for _, path := range []string{"sshclient/internal/vaultmodel", "sshclient/internal/sshdata", "sshclient/internal/approval", "golang.org/x/crypto/ssh"} {
+	for _, path := range []string{"sshclient/internal/shared/vaultmodel", "sshclient/internal/shared/sshdata", "sshclient/internal/core/approval", "golang.org/x/crypto/ssh"} {
 		if forbiddenProtocolDependency(path) {
 			t.Errorf("protocol contract rejects %s", path)
 		}
@@ -112,5 +112,29 @@ func TestFrontendDependencyGraphsPassOnEveryPlatform(t *testing.T) {
 	if err := verifyFrontendDependencies(&tee{file: log, stdout: log}); err != nil {
 		data, _ := os.ReadFile(log.Name())
 		t.Fatalf("%v\n%s", err, data)
+	}
+}
+
+// Whole-layer rules: a package added under daemon or testkit is covered without
+// a list edit, and the wire contract may not reach the UI or the fixtures.
+func TestLayerGatesCoverWholeLayers(t *testing.T) {
+	for _, path := range []string{"sshclient/internal/daemon/future/x", "sshclient/internal/testkit/future"} {
+		if !forbiddenFrontendDependency(path) {
+			t.Errorf("frontend may link %s", path)
+		}
+	}
+	for _, path := range []string{"sshclient/internal/ui/desktop", "sshclient/internal/testkit/testserver", "sshclient/internal/core/vault"} {
+		if !forbiddenProtocolDependency(path) {
+			t.Errorf("protocol contract may link %s", path)
+		}
+	}
+	if forbiddenProtocolDependency("sshclient/internal/shared/vaultmodel") {
+		t.Error("protocol contract rejects the shared data model")
+	}
+	if !layerViolation("sshclient/internal/ui/desktop", uiLayer) || layerViolation("sshclient/internal/uiharness", uiLayer) {
+		t.Error("layer rule must match the ui subtree and not a sibling with the same prefix")
+	}
+	if !layerViolation("sshclient/internal/testkit", testkitLayer) {
+		t.Error("layer rule missed the testkit root")
 	}
 }

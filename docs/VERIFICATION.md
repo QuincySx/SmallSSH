@@ -480,3 +480,23 @@ SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。Small
 - 五平台编译通过；`build -generate-only -platform all` 更新 `native-hashes.json`（Swift 改动导致），随后 `build -check -platform all` 通过。[五平台编译](../build/logs/compile-20261127-134113-2331238209.log)
 - `go run ./tools build -platform darwin/arm64` 以 ad-hoc 身份实际打包成功，`codesign --verify --deep --strict` 通过，重打包后哈希清单不变。`build` 任务只输出到终端，没有 `build/logs` 日志；未安装、未启动 App。
 - 本地成立边界：Windows 上的 `privatefs` 测试只会在 CI 实跑；Developer ID 正式签名分支（`releaseSigned` 为真）仍需在发行机验证；版本 0 下载兼容只在 `sshconn` 单元层验证，未用旧版 CLI 实连；工作树未提交。
+
+## 2026-11-27 · internal 六层目录搬家
+
+按任务卡把 `internal/` 下 38 个包用 `git mv` 移入 `ui`、`daemon`、`core`、`platform`、`shared`、`testkit` 六层，包名和业务逻辑不变：
+
+- **导入路径**：`cmd/`、`internal/`、`tools/` 中 505 个 Go 文件共改写 1381 处导入和 11 处注释或字符串中的路径；221 个文件因导入排序变化重新 `gofmt`。
+- **相对路径**：两处 `agent_test.go` 的夹具目录多加一层 `..`。任务卡没有列出的同类问题也一并修正：12 处 `"../../build/…"` 测试路径、`hardware_timeout_test.go` 中的 `hardware/testdata`，以及 `build_signing_test.go` 中拆成多段的 `"internal", "systemauth"`。
+- **构建常量**：`build.go` 中原生指纹、Lucide 许可和 noVNC 根目录改为新路径；重新生成 `THIRD_PARTY_NOTICES.txt`，只有 6 行 noVNC 许可标题路径变化，`native-hashes.json` 内容不变。
+- **依赖门禁**：前端依赖图改为整层禁止 `internal/daemon`、`internal/testkit`；协议门禁禁止 `core/vault`、`internal/ui`、`argon2`；新增层级门禁：`daemon`、`core`、`platform`、`shared` 不得依赖 `internal/ui`，`cmd/smallsshd`、`cmd/ssh-client` 不得依赖 `internal/ui` 和 `internal/testkit`，三个发布平台分别检查。
+- **CI 与文档**：`checks.yml` 中的竞态与 core 矩阵保留原有的显式包列表，只改路径，覆盖面不变；`.gitignore`、`ARCHITECTURE.md`（新增分层一节）、`COMPONENTS.md`、`DEVELOPMENT.md`、`USAGE.md` 同步更新。`docs/archive/`、ADR 0001–0003 和本文件此前的章节保持原样。
+- **设计源码映射**：`pages.json` 的 173 行、618 处源码路径改为新路径，159 个唯一路径全部存在；七张「页面地图」HTML 中的源码文字同步修改，`smallpen check` 结果为 0 错误、0 警告，修订号变为 `925d5b60be4710b44c12283dd9fba53d9c64a7b759a6694a28ba97efdcc41735`（只改了源码文字，页面视觉不变）。
+
+验证证据与本地成立边界：
+
+- 全量检查通过，含三平台前端依赖图、协议依赖图和新增的三平台层级依赖图。[全量检查](../build/logs/check-20261127-161007-1192001664.log)
+- `-race` 覆盖 `core`、`daemon`、`shared`、`localipc`、`privatefs`、`vncview` 和 `tools`，全部通过。[竞态日志](../build/logs/test-20261127-161315-race-3060534080.log)
+- 五平台编译通过。[五平台编译](../build/logs/compile-20261127-161203-590711388.log)重新生成后，`build -check -platform all` 确认生成文件为最新（只输出到终端）。
+- 带标签的编译检查：`preview_qa`（desktop）、`service_integration`（client）、`browser_integration`（vncview）均通过。[preview_qa](../build/logs/test-20261127-161920-3351434781.log)、[service_integration](../build/logs/test-20261127-161935-17263590.log)、[browser_integration](../build/logs/test-20261127-161937-2120048936.log)
+- 已知未解决问题：非测试代码中 `shared` 与 `core`、`platform` 之间仍有层级双向依赖（如 `core/vault` → `shared/connectcfg`，而 `shared/client` → `core/vault`），现有门禁未禁止，本次只搬家不拆分。
+- 本地成立边界：Windows、Linux 只做交叉编译和依赖图检查；未启动窗口，未打包 App，未重跑 `identity-qa`（原生代码未改）；工作树未提交。

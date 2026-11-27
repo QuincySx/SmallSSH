@@ -72,7 +72,7 @@ go run ./tools service -executable /Applications/SmallSSH.app/Contents/Resources
 
 ```sh
 go run ./tools compile -platform darwin/arm64
-SSH_CLIENT_TEST_DAEMON="$PWD/build/compile/darwin-arm64/smallsshd" go run ./tools test -pkg ./internal/client -tags service_integration -race -run TestDaemonProcessSharesOneCoreAcrossFrontendsAndProxyProtocols
+SSH_CLIENT_TEST_DAEMON="$PWD/build/compile/darwin-arm64/smallsshd" go run ./tools test -pkg ./internal/shared/client -tags service_integration -race -run TestDaemonProcessSharesOneCoreAcrossFrontendsAndProxyProtocols
 ```
 
 该测试只启动真实无界面守护进程、合成 loopback 服务器和临时私有目录，覆盖六种代理 SSH/SFTP、多前端共用、单个管理会话关闭及明确锁定。可将 daemon 路径换为打包产物；macOS 上再设置 SSH_CLIENT_TEST_CLI 指向包内 CLI，并将 run 选择器加上 TestPackagedCLIAgentUsesDaemonAndLocksOnInterrupt，可用私有伪终端验证 agent 解锁/中断锁定，不打开桌面或读取真实凭据。
@@ -82,7 +82,7 @@ SSH_CLIENT_TEST_DAEMON="$PWD/build/compile/darwin-arm64/smallsshd" go run ./tool
 终端集成测试默认不参与 `check`：
 
 ```sh
-go run ./tools test -race -tags terminal_integration -run TestGhostty -pkg ./internal/desktop
+go run ./tools test -race -tags terminal_integration -run TestGhostty -pkg ./internal/ui/desktop
 ```
 
 该测试需要 Ghostty 库，MyGo 构建会从其官方发布下载并核对固定 SHA256。
@@ -91,7 +91,7 @@ go run ./tools test -race -tags terminal_integration -run TestGhostty -pkg ./int
 
 ```sh
 SSH_CLIENT_PREVIEW_QA=1 SSH_CLIENT_UI_SNAPSHOT_DIR="$PWD/build/snapshots/connection-capabilities" \
-  go run ./tools test -pkg ./internal/desktop -tags preview_qa -run TestConnectionCapabilitiesSnapshotsWithoutWindows
+  go run ./tools test -pkg ./internal/ui/desktop -tags preview_qa -run TestConnectionCapabilitiesSnapshotsWithoutWindows
 ```
 
 `-tags` 同时传给 vet 和测试；`check` 也接受这些测试参数。PKCS#11 的 macOS / Linux 原生 ABI 与卡住签名回归需要本机 C 编译器，只编译仓库内合成令牌夹具，产物位于 `build/test-fixtures/`。它们不枚举或访问真实硬件。Windows / Linux 的交叉编译不替代各系统的运行验收。
@@ -100,17 +100,17 @@ SSH_CLIENT_PREVIEW_QA=1 SSH_CLIENT_UI_SNAPSHOT_DIR="$PWD/build/snapshots/connect
 可用 Linux Docker / Compose 测试主机验证更新保留数据和未选中的服务。管理页面快照使用合成数据，无需真实服务器。
 
 ```sh
-SSH_CLIENT_DOCKER_QA=1 go run ./tools test -pkg ./internal/broker -run TestLiveDockerComposeUpdatePreservesDataAndUnselectedService -timeout 300s
+SSH_CLIENT_DOCKER_QA=1 go run ./tools test -pkg ./internal/daemon/broker -run TestLiveDockerComposeUpdatePreservesDataAndUnselectedService -timeout 300s
 SSH_CLIENT_PREVIEW_QA=1 SSH_CLIENT_UI_SNAPSHOT_DIR="$PWD/build/snapshots/management" \
-  go run ./tools test -tags preview_qa,terminal_integration -pkg ./internal/desktop -run TestManagementResourceSnapshotsWithoutWindows
+  go run ./tools test -tags preview_qa,terminal_integration -pkg ./internal/ui/desktop -run TestManagementResourceSnapshotsWithoutWindows
 ```
 
 ### noVNC 客户端与无窗口浏览器回归
 
-noVNC 源码随 `internal/vncview/web/novnc/` 保存，版本、官方 commit、归档哈希及逐文件哈希在 `ORIGIN.json`；上游源码保持未修改，测试复核哈希，构建生成许可文本。无需 npm 安装、打包或运行时 CDN。Go 复用已固定的独立 WebSocket 编解码库；前端仍不得引入 SSH 或代理内核。
+noVNC 源码随 `internal/ui/vncview/web/novnc/` 保存，版本、官方 commit、归档哈希及逐文件哈希在 `ORIGIN.json`；上游源码保持未修改，测试复核哈希，构建生成许可文本。无需 npm 安装、打包或运行时 CDN。Go 复用已固定的独立 WebSocket 编解码库；前端仍不得引入 SSH 或代理内核。
 
 ```sh
-SMALLSSH_BROWSER_TEST=1 go run ./tools test -pkg ./internal/vncview -tags browser_integration -run TestNoVNCBrowser -race
+SMALLSSH_BROWSER_TEST=1 go run ./tools test -pkg ./internal/ui/vncview -tags browser_integration -run TestNoVNCBrowser -race
 ```
 
 默认查找本机 Chrome，也可用 `SMALLSSH_BROWSER_PATH` 指定 Chromium。测试使用 build/test-fixtures 下的临时独立配置、headless 模式、合成 RFB 服务器及凭据，覆盖密码成功 / 失败、原始像素、组合键、只读和断开，不使用个人浏览器配置或系统窗口。默认输出截图在 build/snapshots/novnc，可用 SSH_CLIENT_UI_SNAPSHOT_DIR 指定 build 内的绝对路径；这不替代各平台 WebView 的实机验收。无浏览器时不能把跳过当作通过。
@@ -126,7 +126,7 @@ SMALLSSH_BROWSER_TEST=1 go run ./tools test -pkg ./internal/vncview -tags browse
 | `build/logs/`、`build/snapshots/` | `check` / `test` / 无窗口快照测试 | 否（同上） |
 | `build/compile/`、`build/test-fixtures/` | 交叉编译 / 原生测试夹具 | 否（同上） |
 | `resources/<goos>-<goarch>/`（`biometric-helper`、`libsmallssh-auth.dylib`、`cli/smallssh`、`ssh-client`） | `tools build` 暂存 | 否（`/resources/*-*/`） |
-| `internal/systemauth/native-hashes.json` | `tools build` | **是**，app 会拒绝与它不匹配的原生组件 |
+| `internal/platform/systemauth/native-hashes.json` | `tools build` | **是**，app 会拒绝与它不匹配的原生组件 |
 | `resources/THIRD_PARTY_NOTICES.txt` | `tools build` | **是**，随包分发许可证 |
 | `.mygo/` | `tools dev` | 否 |
 | 保险库 / 审计 / 传输 / 套接字 | 运行时 | 否，默认位于仓库外的数据目录 |
@@ -166,9 +166,9 @@ CI 只做检查，从不发版：没有 tag 或 release 触发；`Publisher` 也
 
 ## 本地化
 
-- 代码里的默认界面文案使用简体中文。界面词条由 `internal/localize/zh-Hans.json` 和 `internal/localize/en.json` 管理。使用 `tr(c, source)` 从当前界面语言取词。添加文案时同时更新两份目录，保持 ICU 与 Go 格式化参数一致。
+- 代码里的默认界面文案使用简体中文。界面词条由 `internal/ui/localize/zh-Hans.json` 和 `internal/ui/localize/en.json` 管理。使用 `tr(c, source)` 从当前界面语言取词。添加文案时同时更新两份目录，保持 ICU 与 Go 格式化参数一致。
 - 连接名称、命令与输出、路径和服务返回的数据保留原值。语言切换需覆盖同一个窗口打开时的刷新和重启后的设置恢复。
-- 用 `go run ./tools test -pkg ./internal/localize` 验证词条。离屏语言快照使用 `TestInternationalizationSnapshotsWithoutWindows`，启用 `preview_qa`。MyGo 版本由 `go.mod` 固定。
+- 用 `go run ./tools test -pkg ./internal/ui/localize` 验证词条。离屏语言快照使用 `TestInternationalizationSnapshotsWithoutWindows`，启用 `preview_qa`。MyGo 版本由 `go.mod` 固定。
 
 ## 发布前检查（手动，不由 CI 触发）
 

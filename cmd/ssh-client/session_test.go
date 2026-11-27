@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/accesspolicy"
-	"sshclient/internal/approval"
-	"sshclient/internal/auditlog"
-	"sshclient/internal/broker"
-	"sshclient/internal/client"
-	"sshclient/internal/localipc"
-	"sshclient/internal/testserver"
-	"sshclient/internal/transfer"
-	"sshclient/internal/vault"
+	"sshclient/internal/core/accesspolicy"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/core/auditlog"
+	"sshclient/internal/core/vault"
+	"sshclient/internal/daemon/broker"
+	"sshclient/internal/platform/localipc"
+	"sshclient/internal/shared/client"
+	"sshclient/internal/shared/transfer"
+	"sshclient/internal/testkit/testserver"
 )
 
 func sessionFixture(t *testing.T) (client.Client, context.Context) {

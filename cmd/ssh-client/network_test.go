@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"sshclient/internal/connectcfg"
-	"sshclient/internal/vault"
+	"sshclient/internal/core/vault"
+	"sshclient/internal/shared/connectcfg"
 )
 
 func TestHostOptionsProxyCredentialRetentionAndExplicitClear(t *testing.T) {

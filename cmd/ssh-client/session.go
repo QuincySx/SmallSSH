@@ -12,12 +12,12 @@ import (
 	"os"
 	"time"
 
-	"sshclient/internal/approval"
-	"sshclient/internal/client"
-	"sshclient/internal/fileattrs"
-	"sshclient/internal/protocol"
-	"sshclient/internal/sshdata"
-	"sshclient/internal/transfer"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/shared/client"
+	"sshclient/internal/shared/fileattrs"
+	"sshclient/internal/shared/protocol"
+	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/shared/transfer"
 )
 
 func sessionCommand(ctx context.Context, c client.Client, label string, args []string) (int, error) {

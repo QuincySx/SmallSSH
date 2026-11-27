@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/localipc"
+	"sshclient/internal/platform/localipc"
 )
 
 func TestInstallIdentityChild(t *testing.T) {

@@ -56,7 +56,7 @@ SmallSSH 将终端、SFTP、远程桌面和服务器管理放在同一个工作�
 
 进程、systemd 服务与容器操作先核对目标。容器详情可查看、搜索和跟随日志，或打开容器终端。Compose 更新先选服务并确认计划，拉取后再次核对配置，再重建选中的服务。进度和失败阶段显示在「任务中心 → 服务器操作」。CLI 参数见 [Docker 与 Compose](CLI.md#docker-与-compose)。
 
-服务器右键「备注」保留手写内容。点「检测服务和域名」才采集自动概览。服务分类在本地匹配，独立规则见 [catalog.json](../internal/servernotes/catalog.json)。自定义服务保留其名称。系统服务、端口和扫描范围在检测详情展开。
+服务器右键「备注」保留手写内容。点「检测服务和域名」才采集自动概览。服务分类在本地匹配，独立规则见 [catalog.json](../internal/ui/servernotes/catalog.json)。自定义服务保留其名称。系统服务、端口和扫描范围在检测详情展开。
 
 ## VNC 远程桌面
 

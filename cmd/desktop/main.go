@@ -6,10 +6,10 @@ import (
 	"os"
 
 	"github.com/egoist/mygo"
-	"sshclient/internal/desktop"
-	"sshclient/internal/desktopcontrol"
-	"sshclient/internal/hardware"
-	"sshclient/internal/localipc"
+	"sshclient/internal/platform/hardware"
+	"sshclient/internal/platform/localipc"
+	"sshclient/internal/ui/desktop"
+	"sshclient/internal/ui/desktopcontrol"
 )
 
 func main() {

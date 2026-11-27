@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"sshclient/internal/approval"
-	"sshclient/internal/client"
-	"sshclient/internal/localipc"
-	"sshclient/internal/protocol"
-	"sshclient/internal/transfer"
-	"sshclient/internal/vault"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/core/vault"
+	"sshclient/internal/platform/localipc"
+	"sshclient/internal/shared/client"
+	"sshclient/internal/shared/protocol"
+	"sshclient/internal/shared/transfer"
 )
 
 // commandEnv carries what run() resolves from the global flags and hands to a

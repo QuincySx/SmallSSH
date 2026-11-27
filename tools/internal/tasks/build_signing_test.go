@@ -90,15 +90,15 @@ func TestReleaseEntitlementsKeepLibraryValidation(t *testing.T) {
 	}
 }
 
-// internal/systemauth requires these identifiers of release-signed components.
+// internal/platform/systemauth requires these identifiers of release-signed components.
 func TestNativeIdentifiersMatchTheAppsRequirements(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join(repositoryRoot, "internal", "systemauth", "darwin.go"))
+	source, err := os.ReadFile(filepath.Join(repositoryRoot, "internal", "platform", "systemauth", "darwin.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, component := range nativeComponents {
 		if !strings.Contains(string(source), `"`+component.identifier+`"`) {
-			t.Fatalf("%s is signed as %s, which internal/systemauth does not require", component.name, component.identifier)
+			t.Fatalf("%s is signed as %s, which internal/platform/systemauth does not require", component.name, component.identifier)
 		}
 	}
 }

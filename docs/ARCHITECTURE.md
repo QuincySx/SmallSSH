@@ -3,29 +3,45 @@
 SmallSSH 由桌面、CLI 和本机连接后台组成。三个入口从同一个源码仓库构建。
 
 ```text
-cmd/desktop ────┐
-                 ├─ internal/client + 本机 IPC ── smallsshd ── SSH / SFTP / 隧道 ── 服务器
-cmd/ssh-client ─┘                                      │
-                                                       ├─ 保险库、授权与审计
-                                                       └─ 本机 SSH Agent 与签名组件
+cmd/desktop ────┬─ internal/ui/*  ─┐
+                │                  ├─ internal/shared/client + 本机 IPC ── cmd/smallsshd
+cmd/ssh-client ─┴──────────────────┘          (internal/daemon/*)           │
+                                                                           ├─ internal/core/*  保险库、授权与审计
+                                                                           ├─ internal/platform/*  本机 IPC、私有文件、系统认证
+                                                                           └─ SSH / SFTP / 隧道 ── 服务器
 ```
 
-## 模块职责
+## 分层
 
-| 模块 | 职责 |
+`internal/` 只有六个顶层目录。门禁约束的是边界而不是严格的单向顺序：
+
+| 层 | 目录 | 边界约束（由 `go run ./tools check` 执行） | 职责 |
+| --- | --- | --- | --- |
+| 界面 | `internal/ui/` | 只被 `cmd/desktop` 使用；其他层不得依赖它 | MyGo 原生窗口、工作区、终端与文件工具、设置、审批，以及随界面打包的资源。 |
+| 后台 | `internal/daemon/` | 只被 `cmd/smallsshd` 使用；前端依赖图不得编入 | 本机守护进程：服务编排、broker、SSH 连接池、线路、终端编码和本机 SSH Agent。 |
+| 核心 | `internal/core/` | 不依赖界面与后台 | 安全与状态：保险库、审计、审批、访问策略、操作风险判定、所有者能力。 |
+| 平台 | `internal/platform/` | 不依赖界面与后台 | 跨平台能力：本机 IPC、私有文件、系统认证与安全存储、硬件与原生签名组件。 |
+| 共享 | `internal/shared/` | 不依赖界面；协议包不依赖保险库引擎（`core/vault`）与 `argon2` | 前后端契约与领域模型：协议、客户端 SDK、传输模型、连接配置、监控与服务器操作。 |
+| 测试 | `internal/testkit/` | 仅 `*_test.go` 使用 | 合成服务器、代理与 Docker 夹具。 |
+
+当前非测试代码中，`shared`、`core`、`platform` 之间仍有双向依赖：`core/vault` 使用 `shared/connectcfg`，而 `shared/client` 使用 `core/vault`；`platform/systemauth` 使用 `core/vault`，而 `core/vault` 使用 `platform/privatefs`。Go 的包级编译保证没有包循环，但层级之间还不是严格的单向关系。解开这一环需要另行拆分，本次只做搬家。
+
+各层的具体包与职责：
+
+| 包 | 职责 |
 | --- | --- |
-| `cmd/desktop`、`internal/desktop` | MyGo 原生窗口、工作区、终端与文件工具、设置和审批。界面布局与入口见 [桌面设计](design/DESIGN.md)。 |
+| `cmd/desktop`、`internal/ui/desktop` | MyGo 原生窗口、工作区、终端与文件工具、设置和审批。界面布局与入口见 [桌面设计](design/DESIGN.md)。 |
 | `cmd/ssh-client` | 人类 CLI 和受托调用。所有者验证与受托会话沿用各自的授权入口。 |
-| `internal/client`、`internal/protocol` | SDK、进程和连接绑定、请求及响应类型。 |
-| `cmd/smallsshd`、`internal/service` | 本机守护进程、后台身份、解锁交接、管理会话和锁定。 |
-| `internal/broker` | 统一协调授权、目标、SSH 连接池、传输、服务采样和操作审计。 |
-| `internal/approval`、`internal/accesspolicy`、`internal/operationrisk` | 会话与子操作、服务器策略、风险判定。 |
-| `internal/vault`、`internal/auditlog` | 加密保存连接和策略，持久化本机审计及校验链。 |
-| `internal/sshconn`、`internal/netroute`、`internal/serverops` | SSH/SFTP 执行、网络线路、结构化服务器操作。 |
-| `internal/identityagent`、`native/macos` | 本机 SSH Agent 与 macOS 原生签名授权。 |
-| `internal/transfer`、`internal/monitor` | 持久化传输任务、状态采样和有界数据模型。 |
+| `internal/shared/client`、`internal/shared/protocol`、`internal/shared/vaultmodel` | SDK、进程和连接绑定、请求与响应类型，以及保险库数据模型（协议不依赖保险库引擎）。 |
+| `cmd/smallsshd`、`internal/daemon/service` | 本机守护进程、后台身份、解锁交接、管理会话和锁定。 |
+| `internal/daemon/broker` | 统一协调授权、目标、SSH 连接池、传输、服务采样和操作审计。 |
+| `internal/core/approval`、`internal/core/accesspolicy`、`internal/core/operationrisk` | 会话与子操作、服务器策略、风险判定。 |
+| `internal/core/vault`、`internal/core/auditlog` | 加密保存连接和策略，持久化本机审计及校验链。 |
+| `internal/daemon/sshconn`、`internal/daemon/netroute`、`internal/shared/serverops` | SSH/SFTP 执行、网络线路、结构化服务器操作。 |
+| `internal/daemon/identityagent`、`internal/platform/systemauth`、`native/macos` | 本机 SSH Agent 与 macOS 原生签名授权。 |
+| `internal/shared/transfer`、`internal/shared/monitor` | 持久化传输任务、状态采样和有界数据模型。 |
 
-构建门禁检查前端依赖图。生产桌面与 CLI 通过 SDK 调用同一个后台，SSH、SFTP、代理出站和端口转发编入 `smallsshd`。更多构建约束见 [开发与发布](DEVELOPMENT.md)。
+`go run ./tools check` 执行三类依赖门禁：前端依赖图（`cmd/desktop`、`cmd/ssh-client`）禁止编入 `internal/daemon` 与 `internal/testkit`；协议包禁止依赖 `core/vault`、`internal/ui` 与 `argon2`；`internal/daemon`、`core`、`platform`、`shared` 与两个入口（`cmd/smallsshd`、`cmd/ssh-client`）禁止依赖 `internal/ui`，入口还禁止依赖 `internal/testkit`。门禁按各发布平台（darwin/arm64、linux/amd64、windows/amd64）的传递依赖图检查。生产桌面与 CLI 通过 SDK 调用同一个后台，SSH、SFTP、代理出站和端口转发编入 `smallsshd`。更多构建约束见 [开发与发布](DEVELOPMENT.md)。
 
 ## 请求、窗口与连接
 

@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"sshclient/internal/approval"
-	"sshclient/internal/client"
-	"sshclient/internal/protocol"
-	"sshclient/internal/serverops"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/shared/client"
+	"sshclient/internal/shared/protocol"
+	"sshclient/internal/shared/serverops"
 )
 
 func dockerOperation(label string, args []string) (approval.Operation, error) {

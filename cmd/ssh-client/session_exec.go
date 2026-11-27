@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"sshclient/internal/approval"
-	"sshclient/internal/client"
+	"sshclient/internal/core/approval"
+	"sshclient/internal/shared/client"
 )
 
 // execSession keeps the approving process and control connection alive for

@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"sshclient/internal/desktopcontrol"
+	"sshclient/internal/ui/desktopcontrol"
 	"sshclient/tools/internal/project"
 )
 

@@ -15,10 +15,10 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/term"
-	"sshclient/internal/client"
-	"sshclient/internal/hardware"
-	"sshclient/internal/localipc"
-	"sshclient/internal/vault"
+	"sshclient/internal/core/vault"
+	"sshclient/internal/platform/hardware"
+	"sshclient/internal/platform/localipc"
+	"sshclient/internal/shared/client"
 )
 
 const help = `SmallSSH · 开发预览版

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/accesspolicy"
-	"sshclient/internal/broker"
-	"sshclient/internal/client"
+	"sshclient/internal/core/accesspolicy"
+	"sshclient/internal/daemon/broker"
+	"sshclient/internal/shared/client"
 )
 
 func TestCommandSessionRunsSeveralLinesWithOneApprovalAndRevokesOnExit(t *testing.T) {
