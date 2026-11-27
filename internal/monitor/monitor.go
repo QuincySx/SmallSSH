@@ -9,7 +9,45 @@ import (
 	"time"
 )
 
-const Command = `LC_ALL=C; export LC_ALL
+// Command is the fixed Linux sampler. It is a variable only because the
+// /bin/sh wrapper is computed; callers must compare it, never modify it.
+var Command = posixShell(linuxSampler + portCommand + "true\n")
+
+// posixShell runs script with /bin/sh whatever the account's login shell is.
+// Quotes and backslashes are spliced in double quotes, never left inside single
+// quotes, so sh, bash, zsh (including RC_QUOTES) and fish pass identical bytes.
+func posixShell(script string) string {
+	var b strings.Builder
+	b.WriteString("/bin/sh -c ")
+	open := false
+	for i := 0; i < len(script); i++ {
+		switch c := script[i]; c {
+		case '\'', '\\':
+			if open {
+				b.WriteByte('\'')
+				open = false
+			}
+			if c == '\'' {
+				b.WriteString(`"'"`)
+			} else {
+				b.WriteString(`"\\"`)
+			}
+		default:
+			if !open {
+				b.WriteByte('\'')
+				open = true
+			}
+			b.WriteByte(c)
+		}
+	}
+	if open {
+		b.WriteByte('\'')
+	}
+	b.WriteByte('\n')
+	return b.String()
+}
+
+const linuxSampler = `LC_ALL=C; export LC_ALL
 if [ ! -r /proc/stat ]; then printf 'Linux /proc is required\n' >&2; exit 69; fi
 printf '\n@@CPU\n'; sed -n '/^cpu/p' /proc/stat
 printf '\n@@MEM\n'; cat /proc/meminfo
@@ -21,6 +59,7 @@ printf '\n@@DISK\n'; if ! df -PTk 2>/dev/null; then df -Pk 2>/dev/null; fi
 printf '\n@@MOUNT_FLAGS\n'; cat /proc/mounts
 printf '\n@@BLOCK\n'
 for block in /sys/block/*; do
+  [ -e "$block" ] || continue
   name=${block##*/}
   case "$name" in loop*|ram*|fd*|sr*) continue;; esac
   set -- "$block"/slaves/*
@@ -37,12 +76,11 @@ printf '\n@@PROCESS_IDENTITY\n'
 printf '%s\n' "$process_rows" | awk '$1 ~ /^[0-9]+$/ && !seen[$1]++ {print $1}' | while IFS= read -r pid; do
  [ -r "/proc/$pid/stat" ] || continue
  IFS= read -r stat_line < "/proc/$pid/stat" || continue
- rest=${stat_line##*) }; set -- $rest
+ rest=${stat_line##*) }; set -f; set -- $rest; set +f
  [ "$#" -ge 20 ] || continue
  shift 19
  printf '%s %s\n' "$pid" "$1"
 done
-` + portCommand + `true
 `
 
 type Disk struct {

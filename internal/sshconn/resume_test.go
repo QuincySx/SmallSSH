@@ -69,7 +69,7 @@ func TestResumeInterruptionPrefixesAndNoOverwrite(t *testing.T) {
 	if _, e = c.PrepareUpload(ctx, target, vault.ShortID(), digest([]byte("other")), 5); e == nil {
 		t.Fatal("overwrite accepted")
 	}
-	d, e := c.PrepareDownload(ctx, target, cut, digest(body[:cut]), hash)
+	d, e := c.PrepareDownload(ctx, target, cut, digest(body[:cut]), hash, false)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -81,13 +81,13 @@ func TestResumeInterruptionPrefixesAndNoOverwrite(t *testing.T) {
 	if !bytes.Equal(out.Bytes(), body[cut:]) {
 		t.Fatal("bad resumed download")
 	}
-	if _, e = c.PrepareDownload(ctx, target, cut, digest([]byte("corrupted")), hash); e == nil {
+	if _, e = c.PrepareDownload(ctx, target, cut, digest([]byte("corrupted")), hash, false); e == nil {
 		t.Fatal("corrupt prefix accepted")
 	}
 	changed := append([]byte(nil), body...)
 	changed[len(changed)-1] ^= 1
 	os.WriteFile(testserver.LocalPath(target), changed, 0600)
-	if _, e = c.PrepareDownload(ctx, target, cut, digest(body[:cut]), hash); e == nil {
+	if _, e = c.PrepareDownload(ctx, target, cut, digest(body[:cut]), hash, false); e == nil {
 		t.Fatal("changed source accepted")
 	}
 	_ = io.Discard

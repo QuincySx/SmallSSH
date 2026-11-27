@@ -17,6 +17,40 @@ var rootlessSocket = regexp.MustCompile(`^/run/user/[0-9]+/docker\.sock$`)
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
+// posixShell runs script with /bin/sh whatever the account's login shell is.
+// Quotes and backslashes are spliced in double quotes, never left inside single
+// quotes, so sh, bash, zsh (including RC_QUOTES) and fish pass identical bytes.
+func posixShell(script string) string {
+	var b strings.Builder
+	b.WriteString("/bin/sh -c ")
+	open := false
+	for i := 0; i < len(script); i++ {
+		switch c := script[i]; c {
+		case '\'', '\\':
+			if open {
+				b.WriteByte('\'')
+				open = false
+			}
+			if c == '\'' {
+				b.WriteString(`"'"`)
+			} else {
+				b.WriteString(`"\\"`)
+			}
+		default:
+			if !open {
+				b.WriteByte('\'')
+				open = true
+			}
+			b.WriteByte(c)
+		}
+	}
+	if open {
+		b.WriteByte('\'')
+	}
+	b.WriteByte('\n')
+	return b.String()
+}
+
 // KillProcess checks a sampled process lifetime and boot before signalling one
 // positive PID. It never signals a process group, PID 1, or retries with KILL.
 func KillProcess(pid int, ticks uint64, boot, name, signal string) (string, error) {
@@ -26,18 +60,18 @@ func KillProcess(pid int, ticks uint64, boot, name, signal string) (string, erro
 	if signal != "TERM" && signal != "KILL" {
 		return "", errors.New("不支持的进程信号")
 	}
-	return fmt.Sprintf(`expected_boot=%s
+	return posixShell(fmt.Sprintf(`expected_boot=%s
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$expected_boot" ] || { printf '服务器已重启，请刷新后重试\n' >&2; exit 75; }
 pid=%d
 IFS= read -r line < "/proc/$pid/stat" || { printf '进程已退出\n' >&2; exit 76; }
-rest=${line##*) }; set -- $rest
+rest=${line##*) }; set -f; set -- $rest; set +f
 [ "$#" -ge 20 ] || exit 77
 shift 19
 [ "$1" = %s ] || { printf 'PID 已被其他进程使用，请刷新后重试\n' >&2; exit 77; }
 IFS= read -r comm < "/proc/$pid/comm" || exit 76
 [ "$comm" = %s ] || { printf '进程名称已变化，请刷新后重试\n' >&2; exit 77; }
 kill -%s "$pid"
-`, quote(boot), pid, quote(fmt.Sprint(ticks)), quote(name), signal), nil
+`, quote(boot), pid, quote(fmt.Sprint(ticks)), quote(name), signal)), nil
 }
 
 func Service(unit, action string) (string, error) {
@@ -70,12 +104,10 @@ func DockerContainer(socket, engine, id, action string) (string, error) {
 	if action != "start" {
 		args += " -t 10"
 	}
-	return fmt.Sprintf(`(
-unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
+	return posixShell(fmt.Sprintf(`unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH
 docker_local() { docker --host %s "$@"; }
 actual=$(docker_local info --format '{{.ID}}') || exit 69
 [ "$actual" = %s ] || { printf 'Docker 实例已变化，请刷新后重试\n' >&2; exit 78; }
 docker_local container %s %s
-)
-`, quote("unix://"+socket), quote(engine), args, quote(id)), nil
+`, quote("unix://"+socket), quote(engine), args, quote(id))), nil
 }

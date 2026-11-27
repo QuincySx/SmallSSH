@@ -309,21 +309,20 @@ func TestNoVNCBrowserClipboardTextBothWaysAndLifecycle(t *testing.T) {
 			}
 			cdp.evaluate(t, `window.nativeResponseBefore=window.nativeClipboardResponses; document.getElementById('disconnect').click(); true`, nil)
 			cdp.wait(t, `document.body.dataset.state==='disconnected' || document.body.dataset.state==='failed'`)
-			// The browser's disconnect event can precede the proxy handler's
-			// final socket cleanup. Start the next fixture only after release.
-			for len(session.viewer) != 0 {
-				select {
-				case <-ctx.Done():
-					t.Fatal("previous viewer did not release", ctx.Err())
-				case <-time.After(time.Millisecond):
-				}
-			}
+			// Reconnect immediately: the proxy may still be releasing the old
+			// bridge, which the new viewer replaces instead of being refused.
 			cdp.evaluate(t, `document.getElementById('connect').click(); true`, nil)
 			cdp.wait(t, `document.body.dataset.state==='connected'`)
 			pending <- "old session text"
 			cdp.wait(t, `window.nativeClipboardResponses>window.nativeResponseBefore`)
 			cdp.evaluate(t, `new Promise(resolve=>setTimeout(()=>resolve(true),50))`, nil)
 			cdp.wait(t, `document.getElementById('copy-clipboard').disabled && window.browserClipboardCalls===0`)
+			before := connections.Load()
+			cdp.evaluate(t, `document.getElementById('connect').click(); true`, nil)
+			cdp.wait(t, `document.body.dataset.state==='connected'`)
+			if connections.Load() != before+1 {
+				t.Fatal("connected reconnect did not replace the viewer", connections.Load()-before)
+			}
 		})
 	}
 }

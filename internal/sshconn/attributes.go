@@ -3,10 +3,21 @@ package sshconn
 import (
 	"context"
 	"errors"
+	"os"
 	"sshclient/internal/fileattrs"
 
 	"github.com/pkg/sftp"
 )
+
+// remoteSnapshot reads ownership from the SFTP attribute record. The vendored
+// client does not expose the record's UIDGID flag, so a decoded record is
+// treated as carrying ownership.
+func remoteSnapshot(f os.FileInfo) fileattrs.Snapshot {
+	if stat, ok := f.Sys().(*sftp.FileStat); ok && stat != nil {
+		return fileattrs.FromStatWithOwnership(f, stat.UID, stat.GID, true)
+	}
+	return fileattrs.FromStat(f)
+}
 
 func (c *Client) FileInfo(ctx context.Context, p string) (fileattrs.Info, error) {
 	return c.fileInfo(ctx, p, true)
@@ -31,7 +42,7 @@ func (c *Client) fileInfo(ctx context.Context, p string, accounts bool) (fileatt
 	if err != nil {
 		return fileattrs.Info{}, err
 	}
-	info := fileattrs.Info{Snapshot: fileattrs.FromStat(st), Name: st.Name()}
+	info := fileattrs.Info{Snapshot: remoteSnapshot(st), Name: st.Name()}
 	if !accounts {
 		return info, ctx.Err()
 	}
@@ -77,7 +88,7 @@ func (c *Client) SetFileAttributes(ctx context.Context, p string, change fileatt
 	if err != nil {
 		return fileattrs.Info{}, err
 	}
-	info := fileattrs.Info{Snapshot: fileattrs.FromStat(st), Name: st.Name()}
+	info := fileattrs.Info{Snapshot: remoteSnapshot(st), Name: st.Name()}
 	if !st.Mode().IsRegular() && !st.IsDir() {
 		return info, errors.New("仅修改普通文件和目录的属性；符号链接请选择真实目标")
 	}
@@ -89,6 +100,6 @@ func (c *Client) SetFileAttributes(ctx context.Context, p string, change fileatt
 		return info, err
 	}
 	defer f.Close()
-	info.Snapshot, err = fileattrs.Apply(f, change)
+	info.Snapshot, err = fileattrs.ApplyWith(f, change, remoteSnapshot)
 	return info, err
 }

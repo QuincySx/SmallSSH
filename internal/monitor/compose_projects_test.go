@@ -82,7 +82,7 @@ ready
 		t.Fatal(p)
 	}
 	for _, label := range []string{"com.docker.compose.project", "com.docker.compose.service", "com.docker.compose.project.working_dir", "com.docker.compose.project.config_files"} {
-		if !strings.Contains(DockerCommand, `.Label "`+label+`"`) {
+		if !strings.Contains(DockerCommand, `.Label \"`+label+`\"`) {
 			t.Fatal("required detection label not collected", label)
 		}
 	}

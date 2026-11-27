@@ -9,6 +9,7 @@ import (
 	"sshclient/internal/sshkey"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -99,15 +100,23 @@ func AgentIdentities(parent context.Context) ([]KeyInfo, error) {
 			}
 			return r
 		}, key.Comment)
-		if len(comment) > 128 {
-			comment = comment[:128]
-		}
-		out = append(out, KeyInfo{Algorithm: pub.Type(), Fingerprint: ssh.FingerprintSHA256(pub), Comment: comment})
+		out = append(out, KeyInfo{Algorithm: pub.Type(), Fingerprint: ssh.FingerprintSHA256(pub), Comment: truncateUTF8(comment, 128)})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("代理中还没有可使用的密钥")
 	}
 	return out, nil
+}
+
+// truncateUTF8 keeps at most limit bytes without splitting a character.
+func truncateUTF8(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }
 
 func ValidateTarget(host string, port int) error { return sshkey.ValidateTarget(host, port) }

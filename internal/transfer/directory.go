@@ -19,6 +19,7 @@ import (
 	"sshclient/internal/approval"
 	"sshclient/internal/client"
 	"sshclient/internal/connectcfg"
+	"sshclient/internal/sshdata"
 )
 
 const maxDirectoryFiles = 10000
@@ -74,6 +75,17 @@ func directoryName(name string) bool {
 		return false
 	}
 	return true
+}
+
+// regularListing accepts regular files including setuid, setgid and sticky
+// ones. FileMode.String writes those letters instead of "-", so the type is
+// whatever precedes the nine permission characters.
+func regularListing(file sshdata.File) bool {
+	if file.Directory || file.Irregular || file.Size < 0 || len(file.Mode) < 10 {
+		return false
+	}
+	kind := file.Mode[:len(file.Mode)-9]
+	return kind == "-" || strings.Trim(kind, "ugt") == ""
 }
 
 func (m *Manager) directoryStream(ctx context.Context, j Job, kind, remote, label string, owner client.OwnerProof) (*client.Stream, error) {
@@ -139,7 +151,7 @@ func (m *Manager) scanDirectory(ctx context.Context, j *Job, label string, owner
 				if file.Directory && strings.HasPrefix(file.Mode, "d") {
 					manifest.Folders = append(manifest.Folders, child)
 					queue = append(queue, child)
-				} else if !file.Directory && strings.HasPrefix(file.Mode, "-") && file.Size >= 0 {
+				} else if regularListing(file) {
 					manifest.Files = append(manifest.Files, directoryFile{child, file.Size})
 				} else {
 					stream.Close()

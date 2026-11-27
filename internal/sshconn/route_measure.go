@@ -42,10 +42,7 @@ func MeasureRoutes(parent context.Context, route []vault.Profile) ([]RouteMeasur
 			}
 			result := RouteMeasurement{Relay: relay, Available: e == nil, HandshakeMillis: max(1, time.Since(started).Milliseconds())}
 			if e != nil {
-				result.Error = e.Error()
-				if len(result.Error) > 1024 {
-					result.Error = result.Error[:1024]
-				}
+				result.Error = truncateUTF8(e.Error(), 1024)
 			}
 			measured[i] = result
 		})

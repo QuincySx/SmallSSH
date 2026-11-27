@@ -28,6 +28,12 @@ func (s *Session) handleClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "origin or method denied", http.StatusForbidden)
 		return
 	}
+	// The page's read-only toggle is advisory. A session the native frontend
+	// opened read-only never moves text in either direction.
+	if s.viewOnly {
+		http.Error(w, "read-only viewer", http.StatusForbidden)
+		return
+	}
 	var value struct {
 		Action string `json:"action"`
 		Text   string `json:"text"`
@@ -45,10 +51,8 @@ func (s *Session) handleClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "viewer unavailable", http.StatusGone)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
-	defer cancel()
+	ctx, cancel := s.requestContext(r)
+	defer cancel(context.Canceled)
 	text, err := access(ctx, value.Action == "write", value.Text)
 	if err != nil {
 		http.Error(w, "clipboard unavailable", http.StatusServiceUnavailable)

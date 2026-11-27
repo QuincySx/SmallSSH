@@ -42,7 +42,7 @@ func TestProtectedHostUploadFallsBackToABoundedRetry(t *testing.T) {
 	}
 	defer srv.Close()
 	ctx := context.Background()
-	cli := client.Client{Dir: dir, Owner: srv.Vault}
+	cli := client.Client{Dir: dir, Owner: srv.OwnerVault()}
 
 	source := filepath.Join(t.TempDir(), "source")
 	body := bytes.Repeat([]byte("bounded payload\n"), 50000)

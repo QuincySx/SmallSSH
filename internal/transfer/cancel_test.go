@@ -210,7 +210,7 @@ func TestCancelStopsALiveDownloadAndDeletesItsPartial(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer srv.Close()
-	cli := client.Client{Dir: dir, Owner: srv.Vault}
+	cli := client.Client{Dir: dir, Owner: srv.OwnerVault()}
 	body := bytes.Repeat([]byte("cancellable payload\n"), 50000)
 	remote := testserver.RemotePath(filepath.Join(t.TempDir(), "remote"))
 	if err := os.WriteFile(testserver.LocalPath(remote), body, 0600); err != nil {

@@ -52,7 +52,7 @@ func TestPersistentResumeRequiresFreshGrantAndChecksIntegrity(t *testing.T) {
 	}
 	defer srv.Close()
 	ctx := context.Background()
-	cli := client.Client{Dir: dir, Owner: srv.Vault}
+	cli := client.Client{Dir: dir, Owner: srv.OwnerVault()}
 	source := filepath.Join(t.TempDir(), "source")
 	body := bytes.Repeat([]byte("resumable payload\n"), 250000)
 	os.WriteFile(source, body, 0600)
@@ -205,7 +205,7 @@ func TestOwnerTransfersReuseSessionAndLeaveUnrelatedRequestPending(t *testing.T)
 	}
 	defer server.Close()
 	ctx := context.Background()
-	cli := client.Client{Dir: dir, Owner: server.Vault}
+	cli := client.Client{Dir: dir, Owner: server.OwnerVault()}
 	request, _, err := cli.Request(ctx, approval.Operation{Host: "fixture", Kind: "exec", Command: "external", Client: "desktop spoof"}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +221,7 @@ func TestOwnerTransfersReuseSessionAndLeaveUnrelatedRequestPending(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.RunWithOwner(ctx, up.ID, "desktop", server.Vault); err != nil {
+	if err = m.RunWithOwner(ctx, up.ID, "desktop", server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	dest := filepath.Join(t.TempDir(), "download.txt")
@@ -229,7 +229,7 @@ func TestOwnerTransfersReuseSessionAndLeaveUnrelatedRequestPending(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = m.RunWithOwner(ctx, down.ID, "desktop", server.Vault); err != nil {
+	if err = m.RunWithOwner(ctx, down.ID, "desktop", server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dest)

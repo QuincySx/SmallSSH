@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -385,19 +386,11 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 	if j.Directory {
 		return m.downloadDirectory(ctx, &j, label, owner, update)
 	}
-	localName := j.Local
-	lstat, open, openFile, link, remove := os.Lstat, os.Open, os.OpenFile, os.Link, os.Remove
-	if option.root != nil {
-		localName, e = filepath.Rel(option.base, j.Local)
-		if e != nil || !filepath.IsLocal(localName) {
-			return errors.New("目录下载路径越界")
-		}
-		lstat, open, openFile, link, remove = option.root.Lstat, option.root.Open, option.root.OpenFile, option.root.Link, option.root.Remove
-	}
 	var local *os.File
 	var offset int64
 	prefix := ""
-	var part string
+	var part, localName string
+	var root *os.Root
 	if j.Direction == "upload" {
 		local, e = os.Open(j.Local)
 		if e != nil {
@@ -412,14 +405,26 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 			return errors.New("本地源文件大小已变化，请新建任务")
 		}
 	} else {
+		// Every local name is resolved inside a root, so a replaced parent or
+		// partial path cannot redirect writes, commits or removals elsewhere.
+		root = option.root
+		if root == nil {
+			if root, e = os.OpenRoot(filepath.Dir(j.Local)); e != nil {
+				return e
+			}
+			defer root.Close()
+			localName = filepath.Base(j.Local)
+		} else if localName, e = filepath.Rel(option.base, j.Local); e != nil || !filepath.IsLocal(localName) {
+			return errors.New("目录下载路径越界")
+		}
 		part = filepath.Join(filepath.Dir(localName), "."+filepath.Base(localName)+".ssh-part-"+j.ID)
-		if st, statErr := lstat(localName); statErr == nil {
+		if st, statErr := root.Lstat(localName); statErr == nil {
 			// Recover a crash after no-clobber commit but before the final state
 			// write. Only an already complete, hash-matching target is accepted.
 			if !st.Mode().IsRegular() || st.Size() != j.Size || j.Hash == "" {
 				return errors.New("本地目标已存在，不会覆盖")
 			}
-			f, err := open(localName)
+			f, err := root.Open(localName)
 			if err != nil {
 				return err
 			}
@@ -432,28 +437,20 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 			if hex.EncodeToString(h.Sum(nil)) != j.Hash {
 				return errors.New("本地目标已存在且内容不同，不会覆盖")
 			}
-			if partial, err := lstat(part); err == nil && os.SameFile(st, partial) {
-				_ = remove(part)
+			if partial, err := root.Lstat(part); err == nil && os.SameFile(st, partial) {
+				_ = root.Remove(part)
 			}
 			return nil
 		} else if !os.IsNotExist(statErr) {
 			return statErr
 		}
-		st, e := lstat(part)
-		if os.IsNotExist(e) {
-			local, e = openFile(part, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-		} else if e == nil {
-			if !st.Mode().IsRegular() || (runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0) {
-				return errors.New("本地部分文件类型或权限不安全")
-			}
-			local, e = openFile(part, os.O_RDWR, 0)
-		}
+		local, e = openPartial(root, part)
 		if e != nil {
 			return e
 		}
 		defer local.Close()
 		defer local.Sync()
-		st, e = local.Stat()
+		st, e := local.Stat()
 		if e != nil {
 			return e
 		}
@@ -555,7 +552,11 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 			if j.ParentID != "" && meta.Size != j.Size {
 				return errors.New("目录内源文件大小已变化，请新建下载任务")
 			}
-			j.Hash = meta.Hash
+			// A first download has no hash yet: the broker computes it while
+			// streaming and reports it with "done".
+			if meta.Hash != "" {
+				j.Hash = meta.Hash
+			}
 			j.Size = meta.Size
 		}
 		j.Bytes = meta.Offset
@@ -613,8 +614,17 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 		if _, _, e = stream.Copy(&writer, io.Discard); e != nil {
 			return e
 		}
+		if stream.Meta != nil && stream.Meta.Hash != "" {
+			if j.Hash != "" && stream.Meta.Hash != j.Hash {
+				return errors.New("远程源文件在传输时发生变化，部分文件已保留")
+			}
+			j.Hash = stream.Meta.Hash
+		}
 		if j.Bytes != j.Size {
 			return io.ErrUnexpectedEOF
+		}
+		if j.Hash == "" {
+			return errors.New("代理没有返回下载完整性校验值，部分文件已保留")
 		}
 		if e = local.Sync(); e != nil {
 			return e
@@ -632,14 +642,72 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 		if e = local.Close(); e != nil {
 			return e
 		}
-		if e = link(part, localName); e != nil {
+		// Crash recovery after the commit below accepts the target only by hash.
+		if e = update(true); e != nil {
+			return e
+		}
+		if e = root.Link(part, localName); e != nil {
 			return fmt.Errorf("本地无覆盖提交失败，部分文件保留: %w", e)
 		}
-		if e = remove(part); e != nil {
+		if e = root.Remove(part); e != nil {
 			return e
 		}
 	}
 	return nil
+}
+
+// openPartial creates or reopens a download partial inside root. A reopened
+// partial must be the same private, single-link regular file that was checked
+// before opening, so a swapped symlink or a hard link to another file is never
+// appended to.
+func openPartial(root *os.Root, name string) (*os.File, error) {
+	before, e := root.Lstat(name)
+	if os.IsNotExist(e) {
+		return root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	}
+	if e != nil {
+		return nil, e
+	}
+	if !safePartial(before) {
+		return nil, errUnsafePartial
+	}
+	f, e := root.OpenFile(name, os.O_RDWR, 0)
+	if e != nil {
+		return nil, e
+	}
+	after, e := f.Stat()
+	if e == nil && (!os.SameFile(before, after) || !safePartial(after)) {
+		e = errUnsafePartial
+	}
+	if e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}
+
+var errUnsafePartial = errors.New("本地部分文件类型或权限不安全")
+
+func safePartial(st os.FileInfo) bool {
+	if !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
+		return false
+	}
+	return linkCount(st) <= 1
+}
+
+// linkCount reads Nlink from the platform stat structure where one exists.
+func linkCount(st os.FileInfo) uint64 {
+	v := reflect.ValueOf(st.Sys())
+	if v.Kind() == reflect.Pointer && !v.IsNil() {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 1
+	}
+	if n := v.FieldByName("Nlink"); n.IsValid() && n.CanUint() {
+		return n.Uint()
+	}
+	return 1
 }
 
 type countWriter struct {

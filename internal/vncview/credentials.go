@@ -31,6 +31,18 @@ func (s *Session) currentCredentials() Credentials {
 	return s.credentials
 }
 
+// takeCredentials serves the saved login once. The page keeps it for in-page
+// reconnects; a reload has to ask again. Go strings cannot be overwritten, so
+// dropping the reference is the strongest erasure available here.
+func (s *Session) takeCredentials() Credentials {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	value := s.credentials
+	s.credentials = Credentials{Remember: value.Remember}
+	s.credentialsServed = true
+	return value
+}
+
 func (s *Session) storeCredentials(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.Header.Get("Origin") != s.origin || r.Header.Get("Content-Type") != "application/json" {
 		http.Error(w, "origin or method denied", http.StatusForbidden)
@@ -50,14 +62,16 @@ func (s *Session) storeCredentials(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "viewer unavailable", http.StatusGone)
 		return
 	}
-	if err := save(r.Context(), value); err != nil {
+	ctx, cancel := s.requestContext(r)
+	defer cancel(context.Canceled)
+	if err := save(ctx, value); err != nil {
 		http.Error(w, "credentials not saved", http.StatusServiceUnavailable)
 		return
 	}
-	if !value.Remember {
+	s.mu.Lock()
+	if !value.Remember || s.credentialsServed {
 		value.Username, value.Password = "", ""
 	}
-	s.mu.Lock()
 	if !s.closed {
 		s.credentials = value
 	}

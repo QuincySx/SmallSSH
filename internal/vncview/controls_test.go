@@ -25,6 +25,7 @@ func TestVNCViewerControlsAreOriginBoundLimitedAndCancelled(t *testing.T) {
 		}
 		return "synthetic", nil
 	})
+	client := viewerClient(t, s)
 	for _, test := range []struct {
 		path, origin, body string
 		status             int
@@ -43,7 +44,7 @@ func TestVNCViewerControlsAreOriginBoundLimitedAndCancelled(t *testing.T) {
 		r, _ := http.NewRequest(http.MethodPost, s.URL()+test.path, strings.NewReader(test.body))
 		r.Header.Set("Origin", test.origin)
 		r.Header.Set("Content-Type", "application/json")
-		response, err := http.DefaultClient.Do(r)
+		response, err := client.Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +70,7 @@ func TestVNCViewerControlsAreOriginBoundLimitedAndCancelled(t *testing.T) {
 		r, _ := http.NewRequest(http.MethodPost, s.URL()+"fullscreen", strings.NewReader("{}"))
 		r.Header.Set("Origin", s.origin)
 		r.Header.Set("Content-Type", "application/json")
-		response, _ := http.DefaultClient.Do(r)
+		response, _ := client.Do(r)
 		if response != nil {
 			response.Body.Close()
 		}

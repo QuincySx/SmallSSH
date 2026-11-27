@@ -58,14 +58,14 @@ func TestTransferPersistsSourceRouteAndOverridesLaterTabSelection(t *testing.T) 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	ctx = client.WithRoute(ctx, p.ID, connectcfg.RouteSelection{Mode: "saved", ID: "different-tab"})
-	if err := manager.RunWithOwner(ctx, job.ID, "route test", server.Vault); err != nil {
+	if err := manager.RunWithOwner(ctx, job.ID, "route test", server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
 	actual, err := os.ReadFile(testserver.LocalPath(remote))
 	if err != nil || !bytes.Equal(body, actual) {
 		t.Fatal("upload changed", err)
 	}
-	stored, err := server.Vault.Profile(p.ID)
+	stored, err := server.OwnerVault().Profile(p.ID)
 	if err != nil || stored.Network != p.Network {
 		t.Fatal("job changed saved route", err)
 	}

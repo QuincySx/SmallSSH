@@ -2,10 +2,19 @@ package sshconn
 
 import (
 	"context"
-	"github.com/Microsoft/go-winio"
 	"io"
+	"os"
+	"strings"
+
+	"sshclient/internal/localipc"
 )
 
 func dialAgent(ctx context.Context) (io.ReadWriteCloser, error) {
-	return winio.DialPipeContext(ctx, `\\.\pipe\openssh-ssh-agent`)
+	const prefix = `\\.\pipe\`
+	endpoint := os.Getenv("SSH_AUTH_SOCK")
+	// Unix-style values inherited from Git Bash still use the OpenSSH default.
+	if len(endpoint) <= len(prefix) || !strings.EqualFold(endpoint[:len(prefix)], prefix) {
+		endpoint = prefix + "openssh-ssh-agent"
+	}
+	return localipc.DialEndpoint(ctx, endpoint)
 }

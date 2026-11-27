@@ -178,9 +178,16 @@ type DownloadSession struct {
 	s    *sftp.Client
 	file *sftp.File
 	stop func() bool
+	// hash continues over the streamed remainder when no full hash was known.
+	hash hash.Hash
 }
 
-func (c *Client) PrepareDownload(ctx context.Context, p string, offset int64, prefix, expected string) (*DownloadSession, error) {
+// PrepareDownload verifies the remote prefix. With a known full hash it also
+// verifies the whole source before streaming; otherwise Meta.Hash stays empty
+// until Copy has hashed the streamed remainder, so the file crosses SFTP once.
+// hashFirst keeps the older two-pass behaviour for a caller that only reads
+// the hash from the first reply and never from "done".
+func (c *Client) PrepareDownload(ctx context.Context, p string, offset int64, prefix, expected string, hashFirst bool) (*DownloadSession, error) {
 	if e := remotePath(p); e != nil {
 		return nil, e
 	}
@@ -218,30 +225,53 @@ func (c *Client) PrepareDownload(ctx context.Context, p string, offset int64, pr
 	if offset > 0 && ph != prefix {
 		return nil, errors.New("下载部分内容与远端前缀不同，拒绝混合文件")
 	}
-	n, e := io.Copy(h, d.file)
-	if e != nil {
-		return nil, e
+	d.Meta = TransferMeta{Size: info.Size(), Offset: offset, PrefixHash: ph}
+	if expected == "" && !hashFirst {
+		d.hash = h
+	} else {
+		n, e := io.Copy(h, d.file)
+		if e != nil {
+			return nil, e
+		}
+		if n+offset != info.Size() {
+			return nil, errors.New("远程文件在校验时发生变化")
+		}
+		full := hex.EncodeToString(h.Sum(nil))
+		if expected != "" && full != expected {
+			return nil, errors.New("远程文件内容已变化，请新建下载任务")
+		}
+		d.Meta.Hash = full
 	}
-	if n+offset != info.Size() {
-		return nil, errors.New("远程文件在校验时发生变化")
-	}
-	full := hex.EncodeToString(h.Sum(nil))
-	if expected != "" && full != expected {
-		return nil, errors.New("远程文件内容已变化，请新建下载任务")
-	}
-	d.Meta = TransferMeta{Size: info.Size(), Offset: offset, Hash: full, PrefixHash: ph}
 	if _, e = d.file.Seek(offset, io.SeekStart); e != nil {
 		return nil, e
 	}
 	success = true
 	return d, nil
 }
+
+// Copy fills Meta.Hash on success when PrepareDownload could not.
 func (d *DownloadSession) Copy(w io.Writer) error {
-	n, e := io.Copy(w, io.LimitReader(d.file, d.Meta.Size-d.Meta.Offset))
-	if e == nil && n != d.Meta.Size-d.Meta.Offset {
+	remaining := d.Meta.Size - d.Meta.Offset
+	var source io.Reader = io.LimitReader(d.file, remaining)
+	if d.hash != nil {
+		source = io.TeeReader(source, d.hash)
+	}
+	n, e := io.Copy(w, source)
+	if e != nil {
+		return e
+	}
+	if n != remaining {
 		return io.ErrUnexpectedEOF
 	}
-	return e
+	if d.hash != nil {
+		var extra [1]byte
+		if m, _ := d.file.Read(extra[:]); m != 0 {
+			return errors.New("远程文件在传输时变长，请新建下载任务")
+		}
+		d.Meta.Hash = hex.EncodeToString(d.hash.Sum(nil))
+		d.hash = nil
+	}
+	return nil
 }
 func (d *DownloadSession) Close() {
 	if d.stop != nil {

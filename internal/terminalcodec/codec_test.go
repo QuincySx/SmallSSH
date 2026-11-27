@@ -102,6 +102,49 @@ func TestGB18030SupplementaryMappingsMatchKnownBytes(t *testing.T) {
 	}
 }
 
+func decodeAll(t *testing.T, encoding string, raw []byte) string {
+	t.Helper()
+	reader, keyboard, e := New(iotest.OneByteReader(bytes.NewReader(raw)), io.Discard, connectcfg.Terminal{Encoding: encoding})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer reader.Close()
+	defer keyboard.Close()
+	text, e := io.ReadAll(reader)
+	if e != nil {
+		t.Fatalf("%s stream ended with %v after %q", encoding, e, text)
+	}
+	return string(text)
+}
+
+func TestInvalidLegacyBytesBecomeReplacementWithoutEndingTheStream(t *testing.T) {
+	for _, sample := range []struct {
+		encoding string
+		raw      []byte
+		want     string
+	}{
+		{"gbk", []byte{'a', 0xff, 0xd6, 0xd0, 0x80, 'b', 0xd6, '\n', 0xce, 0xc4}, "a\uFFFD中\uFFFDb\uFFFD\n文"},
+		{"gb18030", []byte{0xd6, 0xd0, 0x81, 0x30, 'x', 0xce, 0xc4, 0x81, 0x30, 0x81}, "中\uFFFD0x文\uFFFD0\uFFFD"},
+		{"gbk", []byte{'o', 'k', 0xd6}, "ok\uFFFD"},
+		{"gb18030", []byte{0xce, 0xc4, 0x94, 0x39, 0xfc}, "文\uFFFD9\uFFFD"},
+	} {
+		if got := decodeAll(t, sample.encoding, sample.raw); got != sample.want {
+			t.Errorf("%s %x: got %q, want %q", sample.encoding, sample.raw, got, sample.want)
+		}
+	}
+}
+
+func TestAutoIgnoresStrayBytesUntilItHasEvidence(t *testing.T) {
+	utf8Text := "ok 中文 done"
+	if got := decodeAll(t, "", append([]byte{0xff, 0x80}, utf8Text...)); got != "\uFFFD\uFFFD"+utf8Text {
+		t.Fatalf("stray bytes locked auto away from UTF-8: %q", got)
+	}
+	gb := []byte{0xff, 0xd6, 0xd0, 0xce, 0xc4, 0xd6}
+	if got := decodeAll(t, "", gb); got != "\uFFFD中文\uFFFD" {
+		t.Fatalf("GB18030 after a stray byte: %q", got)
+	}
+}
+
 func TestDefaultBackspaceDoesNotRewriteExplicitControlH(t *testing.T) {
 	var input bytes.Buffer
 	reader, keyboard, e := New(bytes.NewReader(nil), &input, connectcfg.Terminal{})

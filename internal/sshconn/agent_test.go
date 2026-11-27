@@ -1,5 +1,3 @@
-//go:build !windows
-
 package sshconn_test
 
 import (
@@ -11,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sshclient/internal/localipc"
 	"sshclient/internal/sshconn"
 	"sshclient/internal/testserver"
 	"testing"
@@ -19,13 +18,16 @@ import (
 
 func agentSocket(t *testing.T, serve func(net.Conn)) string {
 	t.Helper()
-	dir, e := os.MkdirTemp("", "ssh-agent-test-")
+	base := filepath.Join("..", "..", "build", "test-fixtures")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, e := os.MkdirTemp(base, "ssh-agent-test-")
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	name := filepath.Join(dir, "agent.sock")
-	l, e := net.Listen("unix", name)
+	l, e := localipc.Listen(dir)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -39,6 +41,7 @@ func agentSocket(t *testing.T, serve func(net.Conn)) string {
 			go func() { defer c.Close(); serve(c) }()
 		}
 	}()
+	name := l.Addr().String()
 	t.Setenv("SSH_AUTH_SOCK", name)
 	return name
 }

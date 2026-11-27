@@ -6,8 +6,9 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"os"
+
+	"sshclient/internal/localipc"
 )
 
 func dialAgent(ctx context.Context) (io.ReadWriteCloser, error) {
@@ -15,5 +16,5 @@ func dialAgent(ctx context.Context) (io.ReadWriteCloser, error) {
 	if p == "" {
 		return nil, errors.New("未配置SSH代理")
 	}
-	return (&net.Dialer{}).DialContext(ctx, "unix", p)
+	return localipc.DialEndpoint(ctx, p)
 }

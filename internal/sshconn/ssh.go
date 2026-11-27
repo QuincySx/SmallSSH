@@ -14,6 +14,7 @@ import (
 	"sshclient/internal/sshdata"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"sshclient/internal/connectcfg"
 	"sshclient/internal/hardware"
+	"sshclient/internal/localipc"
 	"sshclient/internal/netroute"
 	"sshclient/internal/terminalcodec"
 	"sshclient/internal/vault"
@@ -29,9 +31,9 @@ import (
 type Client struct {
 	SSH      *ssh.Client
 	cancel   func() bool
-	agent    io.Closer
 	upstream *Client
 	terminal connectcfg.Terminal
+	done     chan struct{}
 }
 
 func Dial(ctx context.Context, p vault.Profile) (*Client, error) {
@@ -89,7 +91,7 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 			if p.AgentSocket == "" {
 				return nil, errors.New("SmallSSH 密钥代理未解析")
 			}
-			agentConn, err = (&net.Dialer{}).DialContext(handshake, "unix", p.AgentSocket)
+			agentConn, err = localipc.DialEndpoint(handshake, p.AgentSocket)
 		} else {
 			agentConn, err = dialAgent(handshake)
 		}
@@ -126,11 +128,15 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 		authResource = resource
 		auth = ssh.PublicKeys(signer)
 	}
+	closeAuth := func() {}
+	if authResource != nil {
+		closeAuth = sync.OnceFunc(func() { authResource.Close() })
+	}
 	addr := net.JoinHostPort(p.Host, fmt.Sprint(p.Port))
-	cfg := &ssh.ClientConfig{User: p.User, Auth: []ssh.AuthMethod{auth}, Timeout: 15 * time.Second,
+	cfg := &ssh.ClientConfig{User: p.User, Auth: []ssh.AuthMethod{auth}, Timeout: 15 * time.Second, HostKeyAlgorithms: preferHostKeyAlgorithm(p.HostKeyAlgorithm),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if ssh.FingerprintSHA256(key) != p.Fingerprint {
-				return errors.New("服务器主机指纹与已确认记录不一致，连接已拒绝")
+				return sshdata.ErrHostKeyMismatch
 			}
 			return nil
 		}}
@@ -142,21 +148,18 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 		raw, err = upstream.SSH.DialContext(handshake, "tcp", addr)
 	}
 	if err != nil {
-		if authResource != nil {
-			authResource.Close()
-		}
+		closeAuth()
 		return nil, err
 	}
+	// handshake is derived from ctx, so this also covers operation cancellation
+	// until the transport is bound below.
 	abort := func() {
 		if upstream != nil {
 			upstream.closeTransport()
 		}
 		raw.Close()
-		if authResource != nil {
-			authResource.Close()
-		}
+		closeAuth()
 	}
-	stop := context.AfterFunc(ctx, abort)
 	stopHandshake := context.AfterFunc(handshake, abort)
 	defer stopHandshake()
 	raw.SetDeadline(time.Now().Add(handshakeTimeout))
@@ -166,26 +169,38 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 		err = handshake.Err()
 	}
 	if err != nil {
-		stop()
 		raw.Close()
-		if authResource != nil {
-			authResource.Close()
-		}
+		closeAuth()
 		return nil, err
 	}
 	raw.SetDeadline(time.Time{})
 	// Authentication has completed. Hardware PINs and agent sessions need not
 	// survive for the transport's lifetime or remain in the idle pool.
-	if authResource != nil {
-		authResource.Close()
-	}
+	closeAuth()
+	done := make(chan struct{})
+	go func() { _ = conn.Wait(); close(done) }()
+	client := &Client{SSH: ssh.NewClient(conn, ch, req), upstream: upstream, terminal: p.Terminal, done: done}
 	// The connection stays bound to the operation's context: a revoked or
 	// expired operation closes its own transport instead of leaving a wedged
 	// channel behind. A connection that outlives its operation is detached by
 	// the pool, not here.
-	client := &Client{SSH: ssh.NewClient(conn, ch, req), cancel: stop, agent: authResource, upstream: upstream, terminal: p.Terminal}
+	client.cancel = context.AfterFunc(ctx, client.closeTransport)
 	client.keepalive(p.Network)
 	return client, nil
+}
+
+// Alive reports whether the SSH transport is still open. It is safe to call
+// concurrently with any other method.
+func (c *Client) Alive() bool {
+	if c == nil || c.SSH == nil {
+		return false
+	}
+	select {
+	case <-c.done:
+		return false
+	default:
+		return true
+	}
 }
 
 // Detach ends the connection's tie to the operation context, so the pool can
@@ -211,9 +226,6 @@ func (c *Client) closeTransport() {
 	if c.SSH != nil {
 		c.SSH.Close()
 	}
-	if c.agent != nil {
-		c.agent.Close()
-	}
 	if c.upstream != nil {
 		c.upstream.closeTransport()
 	}
@@ -237,32 +249,54 @@ func (c *Client) keepalive(settings connectcfg.Network) {
 	if failures == 0 {
 		failures = 3
 	}
-	done := make(chan struct{})
-	go func() { c.SSH.Wait(); close(done) }()
+	wait := min(interval, 15*time.Second)
+	sshClient, upstream, done := c.SSH, c.upstream, c.done
+	closeTransport := func() {
+		if sshClient != nil {
+			_ = sshClient.Close()
+		}
+		if upstream != nil {
+			upstream.closeTransport()
+		}
+	}
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		missed := 0
+		// Global requests are answered in order, so a probe that is still
+		// unanswered counts as another miss rather than queueing a second one.
+		var reply chan error
 		for {
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
 			}
-			reply := make(chan error, 1)
-			go func() { _, _, e := c.SSH.SendRequest("keepalive@openssh.com", true, nil); reply <- e }()
-			timeout := time.NewTimer(interval * time.Duration(failures))
+			if reply == nil {
+				reply = make(chan error, 1)
+				go func(reply chan<- error) {
+					_, _, e := sshClient.SendRequest("keepalive@openssh.com", true, nil)
+					reply <- e
+				}(reply)
+			}
+			timeout := time.NewTimer(wait)
 			select {
 			case <-done:
 				timeout.Stop()
 				return
 			case e := <-reply:
 				timeout.Stop()
+				reply = nil
 				if e != nil {
-					c.closeTransport()
+					closeTransport()
 					return
 				}
+				missed = 0
+				continue
 			case <-timeout.C:
-				c.closeTransport()
+			}
+			if missed++; missed >= failures {
+				closeTransport()
 				return
 			}
 		}
@@ -274,17 +308,29 @@ type Result struct {
 	Stderr   string `json:"stderr"`
 	ExitCode int    `json:"exitCode"`
 }
+
+var errOutputLimit = errors.New("输出超过上限，请使用交互终端或下载文件")
+
+// bounded closes the session on overflow: a writer that only refused data
+// would stop draining the channel, and the remote command would then block on
+// a full SSH window while Wait never returns.
 type bounded struct {
-	buf   []byte
-	limit int
-	mu    sync.Mutex
+	buf        []byte
+	limit      int
+	mu         sync.Mutex
+	overflow   atomic.Bool
+	onOverflow func()
 }
 
 func (b *bounded) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(p) > b.limit-len(b.buf) {
-		return 0, errors.New("输出超过上限，请使用交互终端或下载文件")
+	if b.overflow.Load() || len(p) > b.limit-len(b.buf) {
+		b.overflow.Store(true)
+		if b.onOverflow != nil {
+			b.onOverflow()
+		}
+		return 0, errOutputLimit
 	}
 	b.buf = append(b.buf, p...)
 	return len(p), nil
@@ -297,11 +343,15 @@ func (c *Client) Exec(ctx context.Context, command string) (Result, error) {
 	defer s.Close()
 	stop := context.AfterFunc(ctx, func() { s.Close() })
 	defer stop()
-	out, eout := &bounded{limit: 8 << 20}, &bounded{limit: 8 << 20}
+	abort := sync.OnceFunc(func() { s.Close() })
+	out, eout := &bounded{limit: 8 << 20, onOverflow: abort}, &bounded{limit: 8 << 20, onOverflow: abort}
 	s.Stdout = out
 	s.Stderr = eout
 	err = s.Run(command)
 	r := Result{Stdout: string(out.buf), Stderr: string(eout.buf)}
+	if out.overflow.Load() || eout.overflow.Load() {
+		return r, errOutputLimit
+	}
 	if err != nil {
 		var exit *ssh.ExitError
 		if errors.As(err, &exit) {
@@ -425,7 +475,7 @@ func (c *Client) List(ctx context.Context, p string) ([]File, error) {
 	}
 	out := make([]File, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, File{Modified: e.ModTime(), Name: e.Name(), Size: e.Size(), Directory: e.IsDir(), Mode: e.Mode().String()})
+		out = append(out, File{Modified: e.ModTime(), Name: e.Name(), Size: e.Size(), Directory: e.IsDir(), Irregular: !e.IsDir() && !e.Mode().IsRegular(), Mode: e.Mode().String()})
 	}
 	return out, nil
 }
@@ -438,6 +488,8 @@ func (c *Client) Download(ctx context.Context, p string, w io.Writer) error {
 		return err
 	}
 	defer s.Close()
+	stop := context.AfterFunc(ctx, func() { s.Close() })
+	defer stop()
 	info, err := s.Stat(p)
 	if err != nil {
 		return err
@@ -454,8 +506,6 @@ func (c *Client) Download(ctx context.Context, p string, w io.Writer) error {
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("目标不是可读取的普通文件")
 	}
-	stop := context.AfterFunc(ctx, func() { f.Close(); s.Close() })
-	defer stop()
 	_, err = io.Copy(w, f)
 	return err
 }
@@ -470,6 +520,8 @@ func (c *Client) Upload(ctx context.Context, p string, r io.Reader, expectedHash
 		return err
 	}
 	defer s.Close()
+	stop := context.AfterFunc(ctx, func() { s.Close() })
+	defer stop()
 	if _, err = s.Lstat(p); err == nil {
 		return errors.New("目标已存在，初版拒绝覆盖")
 	}
@@ -486,8 +538,6 @@ func (c *Client) Upload(ctx context.Context, p string, r io.Reader, expectedHash
 	if err = f.Chmod(0600); err != nil {
 		return err
 	}
-	stop := context.AfterFunc(ctx, func() { f.Close(); s.Close() })
-	defer stop()
 	hash := sha256.New()
 	_, err = io.Copy(f, io.TeeReader(r, hash))
 	if err != nil {

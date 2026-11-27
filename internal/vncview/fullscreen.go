@@ -36,10 +36,8 @@ func (s *Session) toggleFullscreen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "viewer unavailable", http.StatusGone)
 		return
 	}
-	ctx, cancel := context.WithCancel(r.Context())
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
-	defer cancel()
+	ctx, cancel := s.requestContext(r)
+	defer cancel(context.Canceled)
 	if toggle(ctx) != nil {
 		http.Error(w, "fullscreen unavailable", http.StatusServiceUnavailable)
 		return

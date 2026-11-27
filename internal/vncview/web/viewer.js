@@ -277,6 +277,8 @@ try {
     if (!response.ok) throw new Error('configuration unavailable');
     const config = await response.json();
     $('view-only').checked = !!config.viewOnly;
+    // A session opened read-only stays read-only; the server refuses its clipboard.
+    $('view-only').disabled = !!config.viewOnly;
     viaSSH = !!config.viaSSH;
     savedCredentials = config.credentials || {};
     $('remember-password').checked = config.credentials?.remember !== false;

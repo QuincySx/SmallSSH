@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ func TestViewerAcceptsOnlyPrivateLoopbackTunnelAndLocalOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
+	client := viewerClient(t, s)
 	for _, test := range []struct {
 		path, host, origin string
 		status             int
@@ -38,7 +40,7 @@ func TestViewerAcceptsOnlyPrivateLoopbackTunnelAndLocalOrigin(t *testing.T) {
 			req.Host = test.host
 		}
 		req.Header.Set("Origin", test.origin)
-		response, err := http.DefaultClient.Do(req)
+		response, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -50,7 +52,7 @@ func TestViewerAcceptsOnlyPrivateLoopbackTunnelAndLocalOrigin(t *testing.T) {
 			t.Fatal("viewer lost its private content policy")
 		}
 	}
-	response, err := http.Get(s.URL() + "config.json")
+	response, err := client.Get(s.URL() + "config.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,10 +89,7 @@ func TestViewerBridgesBinaryPingAndFragmentedFramesAndClosesWithOwner(t *testing
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	endpoint, _ := url.Parse(s.URL() + "socket")
-	endpoint.Scheme = "ws"
-	dialer := ws.Dialer{Header: ws.HandshakeHeaderHTTP(http.Header{"Origin": []string{s.origin}})}
-	conn, buffered, _, err := dialer.Dial(ctx, endpoint.String())
+	conn, buffered, _, err := viewerSocketDialer(t, s, viewerClient(t, s)).Dial(ctx, viewerSocketURL(s))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,6 +138,38 @@ func TestViewerBridgesBinaryPingAndFragmentedFramesAndClosesWithOwner(t *testing
 	if _, err := wsutil.ReadServerMessage(conn, nil); err == nil {
 		t.Fatal("owner cancellation left the WebSocket alive")
 	}
+}
+
+// viewerClient loads the page like the WebView does and keeps its cookie.
+func viewerClient(t *testing.T, s *Session) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar}
+	response, err := client.Get(s.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || len(jar.Cookies(&url.URL{Scheme: "http", Host: s.host, Path: s.prefix})) != 1 {
+		t.Fatal("viewer page did not receive its grant", response.StatusCode)
+	}
+	return client
+}
+
+func viewerSocketURL(s *Session) string {
+	return "ws://" + s.host + s.prefix + "socket"
+}
+
+func viewerSocketDialer(t *testing.T, s *Session, client *http.Client) ws.Dialer {
+	t.Helper()
+	header := http.Header{"Origin": []string{s.origin}}
+	for _, cookie := range client.Jar.Cookies(&url.URL{Scheme: "http", Host: s.host, Path: s.prefix}) {
+		header.Add("Cookie", cookie.String())
+	}
+	return ws.Dialer{Header: ws.HandshakeHeaderHTTP(header)}
 }
 
 func TestBundledNoVNCFilesMatchPinnedOfficialSource(t *testing.T) {

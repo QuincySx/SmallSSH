@@ -42,24 +42,24 @@ exit 0
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, deny := range []string{"0", "1"} {
-		cmd := exec.Command("/bin/sh", "-c", DockerCommand)
-		cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "DOCKER_CONTEXT=remote", "DOCKER_HOST=tcp://remote", "TEST_DENY="+deny)
-		output, err := cmd.Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		d := ParseInventory(string(output)).Docker
-		if d == nil {
-			t.Fatal(string(output))
-		}
-		if deny == "1" {
-			if d.Status != "unavailable" || !strings.Contains(d.Note, "permission denied") {
-				t.Fatal(d)
+	for name, shell := range loginShells(t) {
+		for _, deny := range []string{"0", "1"} {
+			output, err := runShell(shell, DockerCommand, "PATH="+dir+":/usr/bin:/bin", "DOCKER_CONTEXT=remote", "DOCKER_HOST=tcp://remote", "TEST_DENY="+deny)
+			if err != nil {
+				t.Fatal(name, err)
 			}
-		} else {
-			if d.Status != "ready" || d.EngineID != "engine" || len(d.Containers) != 0 || d.Note != "" {
-				t.Fatal(d)
+			d := ParseInventory(string(output)).Docker
+			if d == nil {
+				t.Fatal(name, string(output))
+			}
+			if deny == "1" {
+				if d.Status != "unavailable" || !strings.Contains(d.Note, "permission denied") {
+					t.Fatal(name, d)
+				}
+			} else {
+				if d.Status != "ready" || d.EngineID != "engine" || len(d.Containers) != 0 || d.Note != "" {
+					t.Fatal(name, d)
+				}
 			}
 		}
 	}
@@ -102,18 +102,20 @@ esac
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("/bin/sh", "-c", DockerStatsCommand)
-	cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "TEST_IDS="+ids, "TEST_ARGS="+args)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatal(err, string(out))
-	}
-	s := ParseDockerSnapshot(string(out))
-	if len(s.Rows) != 128 || !strings.Contains(s.Note, "128") {
-		t.Fatal(len(s.Rows), s.Note, string(out))
-	}
-	log, _ := os.ReadFile(args)
-	if !strings.Contains(string(log), "--no-stream\n--no-trunc") || strings.Contains(string(log), fmt.Sprintf("%064x", 128)) {
-		t.Fatal(string(log))
+	for name, shell := range loginShells(t) {
+		cmd := exec.Command(shell[0], append(shell[1:], DockerStatsCommand)...)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "TEST_IDS="+ids, "TEST_ARGS="+args)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(name, err, string(out))
+		}
+		s := ParseDockerSnapshot(string(out))
+		if len(s.Rows) != 128 || !strings.Contains(s.Note, "128") {
+			t.Fatal(name, len(s.Rows), s.Note, string(out))
+		}
+		log, _ := os.ReadFile(args)
+		if !strings.Contains(string(log), "--no-stream\n--no-trunc") || strings.Contains(string(log), fmt.Sprintf("%064x", 128)) {
+			t.Fatal(name, string(log))
+		}
 	}
 }
