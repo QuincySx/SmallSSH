@@ -12,6 +12,7 @@ import (
 	"sshclient/internal/monitor"
 	"sshclient/internal/protocol"
 	"sshclient/internal/sshdata"
+	"strings"
 	"sync"
 	"time"
 )
@@ -58,6 +59,7 @@ func (c Client) call(ctx context.Context, q protocol.Message) (protocol.Message,
 		timeout = 2 * time.Minute
 	}
 	w.Conn.SetDeadline(time.Now().Add(timeout))
+	q.Version = protocol.Version
 	if e = w.Send(q); e != nil {
 		return protocol.Message{}, e
 	}
@@ -69,13 +71,39 @@ func (c Client) call(ctx context.Context, q protocol.Message) (protocol.Message,
 	return r, e
 }
 
+// legacyErrors are the failures a background service from before error codes
+// reported only as text, which it always built from the same sentinel message.
+var legacyErrors = []struct {
+	code string
+	err  error
+}{
+	{protocol.ErrorHostKeyMismatch, sshdata.ErrHostKeyMismatch},
+	{protocol.ErrorUploadTargetExists, sshdata.ErrUploadTargetExists},
+	{protocol.ErrorDirectoryNotRemovable, sshdata.ErrDirectoryNotRemovable},
+}
+
+// legacyErrorCode is the one place that still recognises those texts.
+func legacyErrorCode(text string) string {
+	for _, legacy := range legacyErrors {
+		if strings.Contains(text, legacy.err.Error()) {
+			return legacy.code
+		}
+	}
+	return ""
+}
+
 func responseError(r protocol.Message) error {
 	var e error
 	if r.Error != "" {
 		e = errors.New(r.Error)
-		switch r.ErrorCode {
-		case protocol.ErrorUploadTargetExists:
-			e = sshdata.ErrUploadTargetExists
+		code := r.ErrorCode
+		if code == "" {
+			code = legacyErrorCode(r.Error)
+		}
+		if sentinel := protocol.ErrorForCode(code); sentinel != nil {
+			return sentinel
+		}
+		switch code {
 		case "session_expired":
 			e = approval.ErrSessionExpired
 		case "session_renewing":
@@ -183,7 +211,7 @@ func (c Client) Start(ctx context.Context, id, ticket string, cols, rows int) (*
 	w := h.wire
 	stop := context.AfterFunc(ctx, h.close)
 	var e error
-	if e = w.Send(protocol.Message{Action: "run", ID: id, Ticket: ticket, Cols: cols, Rows: rows}); e != nil {
+	if e = w.Send(protocol.Message{Version: protocol.Version, Action: "run", ID: id, Ticket: ticket, Cols: cols, Rows: rows}); e != nil {
 		stop()
 		h.close()
 		return nil, e
@@ -254,6 +282,9 @@ func (s *Stream) Copy(out, stderr io.Writer) (int, []sshdata.File, error) {
 		case "files":
 			files = append(files, m.Files...)
 		case "done":
+			if m.Transfer != nil {
+				s.Meta = m.Transfer
+			}
 			return m.ExitCode, files, nil
 		}
 	}

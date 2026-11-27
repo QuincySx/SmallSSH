@@ -5,10 +5,10 @@ import (
 	"sshclient/internal/approval"
 	"sshclient/internal/auditlog"
 	"sshclient/internal/connectcfg"
-	"sshclient/internal/vault"
+	"sshclient/internal/vaultmodel"
 )
 
-func ProfileProof(challenge string, p vault.Profile, prove func([]byte) ([]byte, error)) ([]byte, error) {
+func ProfileProof(challenge string, p vaultmodel.Profile, prove func([]byte) ([]byte, error)) ([]byte, error) {
 	b, e := json.Marshal(p)
 	if e != nil {
 		return nil, e
@@ -16,7 +16,7 @@ func ProfileProof(challenge string, p vault.Profile, prove func([]byte) ([]byte,
 	return prove(append([]byte("ssh-client/profile-put/v1\x00"+challenge+"\x00"), b...))
 }
 
-func ProfileChangeProof(challenge string, p vault.ProfileChange, prove func([]byte) ([]byte, error)) ([]byte, error) {
+func ProfileChangeProof(challenge string, p vaultmodel.ProfileChange, prove func([]byte) ([]byte, error)) ([]byte, error) {
 	b, e := json.Marshal(p)
 	if e != nil {
 		return nil, e

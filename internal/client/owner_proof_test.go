@@ -94,7 +94,7 @@ func TestProofOnlySourceCanQueryAndSave(t *testing.T) {
 	server, _, dir, profile := ownerProofFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	proof := proofOnly{sign: server.Vault.Proof}
+	proof := proofOnly{sign: server.OwnerVault().Proof}
 	pin, err := localipc.ReadBrokerTrust(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +197,7 @@ func TestSaveConnectionKeepsCredentialsAndRejectsInvalidInput(t *testing.T) {
 	server, fixture, dir, profile := ownerProofFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	proof := proofOnly{sign: server.Vault.Proof}
+	proof := proofOnly{sign: server.OwnerVault().Proof}
 	pin, err := localipc.ReadBrokerTrust(dir)
 	if err != nil {
 		t.Fatal(err)

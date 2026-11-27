@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,9 +109,13 @@ func (s *LocalService) Ensure(ctx context.Context) error {
 	if err := localipc.Prepare(s.client.Dir); err != nil {
 		return err
 	}
-	release, err := localipc.Acquire(filepath.Join(s.client.Dir, "service-start"))
+	lockDir := filepath.Join(s.client.Dir, "service-start")
+	release, err := localipc.Acquire(lockDir)
 	if err != nil {
-		return s.waitReady(ctx)
+		if !serviceStartLockBusy(lockDir, err) {
+			return fmt.Errorf("获取本地服务启动锁: %w", err)
+		}
+		return s.pollReady(ctx, nil, "等待本地服务启动超时")
 	}
 	defer release()
 	if _, err := s.client.Status(ctx); err == nil {
@@ -123,40 +128,52 @@ func (s *LocalService) Ensure(ctx context.Context) error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- command.Wait() }()
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		if _, err := s.client.Status(ctx); err == nil {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case err := <-done:
-			return fmt.Errorf("本地服务未就绪即退出: %v", err)
-		case <-timer.C:
-			return errors.New("本地服务启动超时")
-		case <-tick.C:
-		}
-	}
+	return s.pollReady(ctx, done, "本地服务启动超时")
 }
-func (s *LocalService) waitReady(ctx context.Context) error {
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
+
+// serviceStartLockBusy reports whether Acquire failed only because another
+// frontend holds the start lock. A file or private-directory error would not
+// clear by waiting, so it is returned instead of polling for ten seconds.
+func serviceStartLockBusy(dir string, err error) bool {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		return false
+	}
+	return localipc.Prepare(dir) == nil
+}
+
+const (
+	serviceReadyFirstDelay = 25 * time.Millisecond
+	serviceReadyMaxDelay   = 200 * time.Millisecond
+)
+
+func nextServiceReadyDelay(delay time.Duration) time.Duration {
+	return min(2*delay, serviceReadyMaxDelay)
+}
+
+// pollReady waits for the service with a bounded exponential backoff. exited
+// is nil when another frontend started the process.
+func (s *LocalService) pollReady(ctx context.Context, exited <-chan error, timeout string) error {
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	delay := serviceReadyFirstDelay
 	for {
 		if _, err := s.client.Status(ctx); err == nil {
 			return nil
 		}
+		wait := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
+			wait.Stop()
 			return ctx.Err()
-		case <-timer.C:
-			return errors.New("等待本地服务启动超时")
-		case <-tick.C:
+		case err := <-exited:
+			wait.Stop()
+			return fmt.Errorf("本地服务未就绪即退出: %v", err)
+		case <-deadline.C:
+			wait.Stop()
+			return errors.New(timeout)
+		case <-wait.C:
 		}
+		delay = nextServiceReadyDelay(delay)
 	}
 }

@@ -486,26 +486,28 @@ func exchangeServiceHello(ctx context.Context, wire *localipc.Wire) (protocol.Se
 	return hello, nil
 }
 
+// serviceSend bounds only the write: an owner session's readLoop may be
+// blocked on the same connection and must not inherit this call's deadline.
 func serviceSend(ctx context.Context, wire *localipc.Wire, message protocol.ServiceMessage) error {
-	if err := setServiceExchangeDeadline(ctx, wire); err != nil {
+	if err := wire.Conn.SetWriteDeadline(serviceExchangeDeadline(ctx)); err != nil {
 		return err
 	}
 	return wire.Send(message)
 }
 
 func serviceReceive(ctx context.Context, wire *localipc.Wire, message *protocol.ServiceMessage) error {
-	if err := setServiceExchangeDeadline(ctx, wire); err != nil {
+	if err := wire.Conn.SetReadDeadline(serviceExchangeDeadline(ctx)); err != nil {
 		return err
 	}
 	return wire.Receive(message)
 }
 
-func setServiceExchangeDeadline(ctx context.Context, wire *localipc.Wire) error {
+func serviceExchangeDeadline(ctx context.Context) time.Time {
 	deadline := time.Now().Add(serviceCallTimeout)
 	if contextDeadline, ok := ctx.Deadline(); ok && contextDeadline.Before(deadline) {
 		deadline = contextDeadline
 	}
-	return wire.Conn.SetDeadline(deadline)
+	return deadline
 }
 
 func clearServiceMessageSecrets(message *protocol.ServiceMessage) {

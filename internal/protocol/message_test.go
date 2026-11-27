@@ -12,7 +12,7 @@ import (
 	"sshclient/internal/protocol"
 	"sshclient/internal/snippet"
 	"sshclient/internal/sshdata"
-	"sshclient/internal/vault"
+	"sshclient/internal/vaultmodel"
 )
 
 func TestMessageJSONFieldContract(t *testing.T) {
@@ -21,6 +21,7 @@ func TestMessageJSONFieldContract(t *testing.T) {
 		typ  string
 		tag  string
 	}{
+		{"Version", "int", `json:"v,omitempty"`},
 		{"RouteMeasurements", "[]sshdata.RouteMeasurement", `json:"routeMeasurements,omitempty"`},
 		{"ExpectedFingerprint", "string", `json:"expectedFingerprint,omitempty"`},
 		{"ListenAddress", "string", `json:"listenAddress,omitempty"`},
@@ -44,7 +45,7 @@ func TestMessageJSONFieldContract(t *testing.T) {
 		{"Delegation", "*approval.DelegationChallenge", `json:"delegation,omitempty"`},
 		{"HostIdentity", "*sshdata.HostIdentity", `json:"hostIdentity,omitempty"`},
 		{"Identities", "[]sshdata.KeyInfo", `json:"identities,omitempty"`},
-		{"ProfileChange", "*vault.ProfileChange", `json:"profileChange,omitempty"`},
+		{"ProfileChange", "*vaultmodel.ProfileChange", `json:"profileChange,omitempty"`},
 		{"Port", "int", `json:"port,omitempty"`},
 		{"MonitorError", "string", `json:"monitorError,omitempty"`},
 		{"MonitorActive", "bool", `json:"monitorActive,omitempty"`},
@@ -68,10 +69,10 @@ func TestMessageJSONFieldContract(t *testing.T) {
 		{"Rows", "int", `json:"rows,omitempty"`},
 		{"ExitCode", "int", `json:"exitCode,omitempty"`},
 		{"Error", "string", `json:"error,omitempty"`},
-		{"Profile", "*vault.Profile", `json:"profile,omitempty"`},
-		{"Routes", "[]vault.RouteSummary", `json:"routes,omitempty"`},
-		{"Connections", "[]vault.Summary", `json:"connections,omitempty"`},
-		{"Details", "*vault.Summary", `json:"details,omitempty"`},
+		{"Profile", "*vaultmodel.Profile", `json:"profile,omitempty"`},
+		{"Routes", "[]vaultmodel.RouteSummary", `json:"routes,omitempty"`},
+		{"Connections", "[]vaultmodel.Summary", `json:"connections,omitempty"`},
+		{"Details", "*vaultmodel.Summary", `json:"details,omitempty"`},
 		{"Target", "string", `json:"target,omitempty"`},
 		{"Workspace", "*protocol.WorkspaceQuery", `json:"workspace,omitempty"`},
 		{"WorkspaceResult", "*protocol.WorkspaceResult", `json:"workspaceResult,omitempty"`},
@@ -184,7 +185,7 @@ func TestMessageWorkspaceChangeJSONContract(t *testing.T) {
 		HostID:    "synthetic-host",
 		CommandID: "synthetic-command",
 		Command:   &snippet.Command{ID: "synthetic-command", Name: "Synthetic command", Body: "printf synthetic"},
-		Note:      &vault.ServerNote{Manual: "synthetic note", CheckedAt: time.Date(2026, 11, 5, 0, 0, 0, 123, time.UTC)},
+		Note:      &vaultmodel.ServerNote{Manual: "synthetic note", CheckedAt: time.Date(2026, 11, 5, 0, 0, 0, 123, time.UTC)},
 		Target:    "synthetic-target",
 		System:    "linux",
 		Inputs:    []string{"synthetic-input"},

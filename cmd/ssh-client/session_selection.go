@@ -18,7 +18,7 @@ func sessionForCommand(args []string, explicit string, flagSet bool, environment
 		return ""
 	}
 	switch args[0] {
-	case "exec", "shell", "ls", "get", "put", "replace", "monitor", "docker":
+	case "exec", "shell", "ls", "get", "put", "replace", "monitor", "docker", "tunnel":
 		return environment
 	case "transfer":
 		if len(args) > 1 && args[1] == "resume" {

@@ -55,7 +55,7 @@ func sessionFixtureWithPolicy(t *testing.T, policy accesspolicy.Policy) (client.
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	t.Cleanup(cancel)
-	return client.Client{Dir: dir, Owner: server.Vault}, ctx
+	return client.Client{Dir: dir, Owner: server.OwnerVault()}, ctx
 }
 
 func approveCLISession(t *testing.T, ctx context.Context, c client.Client, done <-chan error) approval.Request {

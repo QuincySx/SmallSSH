@@ -22,6 +22,10 @@ type ownerSessionWaiter struct {
 	action     string
 	generation uint64
 	response   chan protocol.ServiceMessage
+	// abandoned marks a non-terminal request whose caller gave up after the
+	// frame was written. readLoop drops its reply and then frees the request
+	// slot, so the next request never reads this one's response.
+	abandoned bool
 }
 
 // OwnerSession manages an in-memory signer over an already verified control
@@ -191,11 +195,14 @@ func (s *OwnerSession) exchange(ctx context.Context, request protocol.ServiceMes
 	if err := s.acquireRequest(ctx); err != nil {
 		return protocol.ServiceMessage{}, err
 	}
+	release := true
 	defer func() {
 		if terminal {
 			s.Close()
 		}
-		<-s.request
+		if release {
+			<-s.request
+		}
 	}()
 	if err := ctx.Err(); err != nil {
 		return protocol.ServiceMessage{}, err
@@ -220,8 +227,15 @@ func (s *OwnerSession) exchange(ctx context.Context, request protocol.ServiceMes
 	wire := s.wire
 	s.mu.Unlock()
 
-	stopCancel := context.AfterFunc(ctx, s.Close)
+	// Only a terminal command ends the session when its caller gives up. A
+	// cancelled ordinary call leaves the connection in frame sync; a failed
+	// write does not, and Wire.Send has already closed it.
+	stopCancel := func() bool { return false }
+	if terminal {
+		stopCancel = context.AfterFunc(ctx, s.Close)
+	}
 	sendErr := serviceSend(ctx, wire, request)
+	_ = wire.Conn.SetWriteDeadline(time.Time{})
 	if sendErr != nil {
 		s.mu.Lock()
 		if s.inflight == waiter {
@@ -229,7 +243,6 @@ func (s *OwnerSession) exchange(ctx context.Context, request protocol.ServiceMes
 		}
 		s.mu.Unlock()
 		stopCancel()
-		_ = wire.Conn.SetDeadline(time.Time{})
 		s.Close()
 		if err := ctx.Err(); err != nil {
 			return protocol.ServiceMessage{}, err
@@ -259,21 +272,31 @@ func (s *OwnerSession) exchange(ctx context.Context, request protocol.ServiceMes
 		}
 	}
 
-	s.mu.Lock()
-	if s.inflight == waiter {
-		s.inflight = nil
-	}
-	s.mu.Unlock()
 	stopCancel()
-	_ = wire.Conn.SetDeadline(time.Time{})
-	if !received {
-		s.Close()
-		if waitErr == nil {
-			waitErr = errOwnerSessionClosed
+	if received {
+		return response, nil
+	}
+	if waitErr == nil {
+		waitErr = errOwnerSessionClosed
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflight != waiter {
+		// readLoop delivered the reply while this call was giving up.
+		select {
+		case response = <-waiter.response:
+			return response, nil
+		default:
 		}
 		return protocol.ServiceMessage{}, waitErr
 	}
-	return response, nil
+	if terminal || s.closed {
+		s.inflight = nil
+		return protocol.ServiceMessage{}, waitErr
+	}
+	waiter.abandoned = true
+	release = false
+	return protocol.ServiceMessage{}, waitErr
 }
 
 func (s *OwnerSession) readLoop(wire *localipc.Wire) {
@@ -309,6 +332,11 @@ func (s *OwnerSession) readLoop(wire *localipc.Wire) {
 			return
 		}
 		s.inflight = nil
+		if waiter.abandoned {
+			s.mu.Unlock()
+			<-s.request
+			continue
+		}
 		waiter.response <- message
 		s.mu.Unlock()
 	}

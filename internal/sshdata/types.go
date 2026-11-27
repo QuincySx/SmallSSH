@@ -8,6 +8,20 @@ import (
 
 var ErrUploadTargetExists = errors.New("远程同名文件已存在")
 
+// ErrDirectoryNotEmpty is a local directory that still has entries.
+var ErrDirectoryNotEmpty = errors.New("目录不是空的")
+
+// ErrDirectoryNotRemovable is a remote directory the server refused to remove.
+// SFTP v3 only reports a generic failure, so the cause (not empty, permission)
+// is not distinguished.
+var ErrDirectoryNotRemovable = errors.New("无法删除目录，请检查目录是否为空及权限")
+
+// ErrHostKeyMismatch means the server presented a key other than the one the
+// owner confirmed. It is the one connection failure the owner can resolve, by
+// storing the new key, so every layer reports it as this value rather than as
+// text to be matched.
+var ErrHostKeyMismatch = errors.New("服务器主机指纹与已确认记录不一致，连接已拒绝")
+
 type HostIdentity struct {
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
@@ -26,7 +40,10 @@ type File struct {
 	Name      string    `json:"name"`
 	Size      int64     `json:"size"`
 	Directory bool      `json:"directory"`
-	Mode      string    `json:"mode"`
+	// Irregular marks symlinks, devices, pipes and sockets. Mode alone is not
+	// enough: FileMode.String writes setuid/setgid/sticky in place of "-".
+	Irregular bool   `json:"irregular,omitempty"`
+	Mode      string `json:"mode"`
 }
 
 type TransferMeta struct {

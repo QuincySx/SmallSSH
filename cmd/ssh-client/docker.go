@@ -64,6 +64,29 @@ func dockerOperation(label string, args []string) (approval.Operation, error) {
 	return op, errors.New("不支持的 Docker 子命令")
 }
 
+// withdrawUnlessStarted withdraws a request only while it is still pending:
+// once Start has consumed it, the broker owns the running operation.
+func withdrawUnlessStarted(started *bool, withdraw func()) func() {
+	return func() {
+		if !*started {
+			withdraw()
+		}
+	}
+}
+
+// dockerStartSize opens a container terminal at the local terminal's size,
+// falling back to 80x24; log and Compose streams keep the wide default.
+func dockerStartSize(kind string, size func() (int, int, error)) (int, int) {
+	if kind != "docker-terminal" {
+		return 100, 30
+	}
+	cols, rows, err := size()
+	if err != nil || cols <= 0 || rows <= 0 {
+		return 80, 24
+	}
+	return cols, rows
+}
+
 func dockerCommand(ctx context.Context, c client.Client, label string, args []string) (int, error) {
 	op, err := dockerOperation(label, args)
 	if err != nil {
@@ -76,19 +99,22 @@ func dockerCommand(ctx context.Context, c client.Client, label string, args []st
 	if err != nil {
 		return 1, err
 	}
-	defer func() {
+	started := false
+	defer withdrawUnlessStarted(&started, func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		c.Call(cleanup, protocol.Message{Action: "withdraw", ID: r.ID, Ticket: ticket})
-	}()
+	})()
 	writeApprovalNotice(os.Stderr, r)
 	if err = c.Wait(ctx, r.ID, ticket); err != nil {
 		return 1, err
 	}
-	stream, err := c.Start(ctx, r.ID, ticket, 100, 30)
+	cols, rows := dockerStartSize(op.Kind, func() (int, int, error) { return term.GetSize(int(os.Stdin.Fd())) })
+	stream, err := c.Start(ctx, r.ID, ticket, cols, rows)
 	if err != nil {
 		return 1, err
 	}
+	started = true
 	defer stream.Close()
 	if op.Kind == "docker-terminal" {
 		old, e := term.MakeRaw(int(os.Stdin.Fd()))

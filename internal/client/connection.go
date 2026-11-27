@@ -64,7 +64,7 @@ func (c Client) StartWithOwner(ctx context.Context, op approval.Operation, owner
 			_, _ = c.Call(cleanup, protocol.Message{Action: "withdraw", ID: r.ID, Ticket: ticket})
 		}
 	}()
-	if err = c.DecideWithOwner(ctx, r.ID, true, false, owner); err != nil {
+	if err = c.DecideReviewedWithOwner(ctx, r, true, false, owner); err != nil {
 		return nil, err
 	}
 	if ctx.Err() != nil {

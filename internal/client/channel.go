@@ -100,6 +100,7 @@ func (h *requestChannel) callLocked(ctx context.Context, q protocol.Message) (pr
 	}
 	h.wire.Conn.SetDeadline(deadline)
 	defer h.wire.Conn.SetDeadline(time.Time{})
+	q.Version = protocol.Version
 	if err := h.wire.Send(q); err != nil {
 		h.close()
 		return protocol.Message{}, err
