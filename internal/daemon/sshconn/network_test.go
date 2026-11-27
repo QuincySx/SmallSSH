@@ -13,7 +13,7 @@ import (
 
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/netroute"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/testkit/testserver"
 )
 

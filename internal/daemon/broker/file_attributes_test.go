@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sshclient/internal/core/approval"
-	"sshclient/internal/shared/fileattrs"
+	"sshclient/internal/model/fileattrs"
 	"sshclient/internal/testkit/testserver"
 	"testing"
 )

@@ -12,8 +12,8 @@ import (
 	"slices"
 	"time"
 
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/platform/privatefs"
-	"sshclient/internal/shared/identitymodel"
 )
 
 var missingUSBTools = errors.New("使用 USB 安全密钥需要系统安装 libfido2 工具。")

@@ -15,7 +15,7 @@ import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/auditlog"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/ui/desktop/components"
 	"sshclient/internal/ui/localize"
 )

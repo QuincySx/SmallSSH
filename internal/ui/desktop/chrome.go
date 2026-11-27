@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"runtime"
 	"slices"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 type menuAction struct {

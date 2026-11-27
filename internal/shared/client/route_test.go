@@ -2,7 +2,7 @@ package client
 
 import (
 	"context"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"testing"
 )
 

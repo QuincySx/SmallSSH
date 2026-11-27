@@ -9,7 +9,7 @@ import (
 	"fmt"
 
 	"sshclient/internal/core/accesspolicy"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 type Profile struct {

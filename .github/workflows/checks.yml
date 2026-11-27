@@ -40,9 +40,9 @@ jobs:
         run: >-
           go run ./tools test -race -serial -vet=false -pkg
           "./internal/core/accesspolicy ./internal/core/approval ./internal/core/auditlog ./internal/daemon/broker
-          ./internal/shared/client ./internal/shared/fileattrs ./internal/daemon/identityagent ./internal/platform/localipc
-          ./internal/shared/monitor ./internal/daemon/netroute ./internal/core/operationrisk ./internal/core/ownercap
-          ./internal/platform/privatefs ./internal/shared/protocol ./internal/shared/serverops ./internal/daemon/service ./internal/daemon/sshconn
+          ./internal/shared/client ./internal/model/fileattrs ./internal/daemon/identityagent ./internal/platform/localipc
+          ./internal/model/monitor ./internal/daemon/netroute ./internal/core/operationrisk ./internal/core/ownercap
+          ./internal/platform/privatefs ./internal/shared/protocol ./internal/model/serverops ./internal/daemon/service ./internal/daemon/sshconn
           ./internal/daemon/terminalcodec ./internal/shared/transfer ./internal/core/vault ./internal/ui/vncview
           ./cmd/ssh-client ./tools/..."
       # Pure in-memory authorization QA of the native signing module; no
@@ -81,10 +81,10 @@ jobs:
             race: -race
             packages: >-
               ./internal/core/accesspolicy ./internal/core/approval ./internal/core/auditlog ./internal/daemon/broker
-              ./internal/shared/client ./internal/shared/connectcfg ./internal/ui/dockerlog ./internal/shared/fileattrs
-              ./internal/platform/localipc ./internal/ui/localize ./internal/shared/monitor ./internal/daemon/netroute
-              ./internal/core/operationrisk ./internal/core/ownercap ./internal/platform/privatefs ./internal/shared/protocol ./internal/shared/proxyconfig
-              ./internal/ui/servernotes ./internal/shared/serverops ./internal/daemon/service ./internal/shared/snippet
+              ./internal/shared/client ./internal/model/connectcfg ./internal/ui/dockerlog ./internal/model/fileattrs
+              ./internal/platform/localipc ./internal/ui/localize ./internal/model/monitor ./internal/daemon/netroute
+              ./internal/core/operationrisk ./internal/core/ownercap ./internal/platform/privatefs ./internal/shared/protocol ./internal/model/proxyconfig
+              ./internal/ui/servernotes ./internal/model/serverops ./internal/daemon/service ./internal/model/snippet
               ./internal/daemon/sshconn ./internal/daemon/terminalcodec ./internal/shared/transfer ./internal/core/vault
               ./internal/ui/vncview ./cmd/smallsshd ./cmd/ssh-client ./tools/...
           # -race needs cgo and a C toolchain on Windows. localipc's Unix peer
@@ -94,10 +94,10 @@ jobs:
             race: ""
             packages: >-
               ./internal/core/accesspolicy ./internal/core/approval ./internal/core/auditlog ./internal/daemon/broker
-              ./internal/shared/client ./internal/shared/connectcfg ./internal/ui/dockerlog ./internal/shared/fileattrs
-              ./internal/ui/localize ./internal/shared/monitor ./internal/daemon/netroute
-              ./internal/core/operationrisk ./internal/core/ownercap ./internal/platform/privatefs ./internal/shared/protocol ./internal/shared/proxyconfig
-              ./internal/ui/servernotes ./internal/shared/serverops ./internal/daemon/service ./internal/shared/snippet
+              ./internal/shared/client ./internal/model/connectcfg ./internal/ui/dockerlog ./internal/model/fileattrs
+              ./internal/ui/localize ./internal/model/monitor ./internal/daemon/netroute
+              ./internal/core/operationrisk ./internal/core/ownercap ./internal/platform/privatefs ./internal/shared/protocol ./internal/model/proxyconfig
+              ./internal/ui/servernotes ./internal/model/serverops ./internal/daemon/service ./internal/model/snippet
               ./internal/daemon/sshconn ./internal/daemon/terminalcodec ./internal/shared/transfer ./internal/core/vault
               ./internal/ui/vncview ./cmd/smallsshd ./cmd/ssh-client ./tools/...
     steps:

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/proxyconfig"
 )
 
 func TestSavedRouteImportSnellV6ObjectAndArray(t *testing.T) {

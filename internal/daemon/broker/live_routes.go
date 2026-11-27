@@ -4,7 +4,7 @@ import (
 	"errors"
 
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // Runtime routes name an owner-approved live operation, never an arbitrary

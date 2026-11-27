@@ -15,7 +15,7 @@ import (
 	"runtime"
 	"sshclient/internal/core/accesspolicy"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 	"strconv"
 	"strings"
 	"sync"

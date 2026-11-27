@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 func compareText(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }

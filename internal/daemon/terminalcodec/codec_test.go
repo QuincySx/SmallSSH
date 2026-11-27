@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func TestLegacyTerminalEncodingAndBackspaceAcrossPacketBoundaries(t *testing.T) {

@@ -2,7 +2,7 @@
 // It neither installs an agent nor reads credentials, environments or TLS keys.
 package servernotes
 
-import "sshclient/internal/shared/monitor"
+import "sshclient/internal/model/monitor"
 
 const nginxDomains = `
  {line=$0; sub(/#.*/, "", line)

@@ -3,8 +3,8 @@ package vault
 import (
 	"errors"
 
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 )
 
 func (s *Session) Routes() []RouteSummary {

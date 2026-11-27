@@ -9,9 +9,9 @@ import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/auditlog"
 	"sshclient/internal/core/vault"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
 )
 
 const (

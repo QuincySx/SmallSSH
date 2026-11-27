@@ -8,8 +8,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"path"
 	"slices"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/sshdata"
 	"sshclient/internal/shared/transfer"
 	"sshclient/internal/ui/desktop/components"
 )

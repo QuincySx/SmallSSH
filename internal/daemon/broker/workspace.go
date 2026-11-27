@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"sort"
 
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
 )
 
 const (

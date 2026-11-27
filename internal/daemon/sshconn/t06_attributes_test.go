@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/fileattrs"
+	"sshclient/internal/model/fileattrs"
 
 	"github.com/pkg/sftp"
 )

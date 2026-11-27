@@ -3,7 +3,7 @@ package vault
 import (
 	"errors"
 
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 // Snippets share the encrypted payload, since saved commands may contain

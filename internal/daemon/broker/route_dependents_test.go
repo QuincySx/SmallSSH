@@ -6,7 +6,7 @@ import (
 
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // Editing a saved route changes the path of every connection that reaches its

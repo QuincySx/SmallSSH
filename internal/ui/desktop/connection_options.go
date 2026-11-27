@@ -14,8 +14,8 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"sshclient/docs/design"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/hardware"
-	"sshclient/internal/shared/connectcfg"
 	"sshclient/internal/shared/protocol"
 	"sshclient/internal/ui/desktop/components"
 )

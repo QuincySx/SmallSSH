@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 func TestErrorCodesRoundTripThroughWrapping(t *testing.T) {

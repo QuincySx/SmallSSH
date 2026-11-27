@@ -11,8 +11,8 @@ import (
 
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/testkit/testserver"
 )
 

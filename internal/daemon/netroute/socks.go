@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"time"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func dialSOCKS(ctx context.Context, target string, p connectcfg.Proxy, dialer *net.Dialer) (net.Conn, error) {

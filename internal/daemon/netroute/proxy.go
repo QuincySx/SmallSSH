@@ -14,8 +14,8 @@ import (
 	"net/url"
 	"time"
 
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 )
 
 func Dial(ctx context.Context, target string, p connectcfg.Proxy) (net.Conn, error) {

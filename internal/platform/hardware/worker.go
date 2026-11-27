@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 const workerFlag = "--smallssh-pkcs11-worker"

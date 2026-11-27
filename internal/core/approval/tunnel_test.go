@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func TestTunnelScopeCannotBeHiddenInOtherOperationsOrReadGrants(t *testing.T) {

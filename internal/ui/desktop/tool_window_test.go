@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/daemon/sshconn"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/shared/transfer"
 )
 

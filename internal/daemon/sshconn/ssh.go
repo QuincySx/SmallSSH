@@ -11,7 +11,7 @@ import (
 	"net"
 	"os"
 	"path"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,9 +23,9 @@ import (
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/netroute"
 	"sshclient/internal/daemon/terminalcodec"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/hardware"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/connectcfg"
 )
 
 type Client struct {

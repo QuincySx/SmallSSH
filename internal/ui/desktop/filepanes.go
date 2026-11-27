@@ -5,7 +5,7 @@ import (
 	"sshclient/internal/ui/desktop/components"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 // File panes share their one-line actions with existing context menus; all

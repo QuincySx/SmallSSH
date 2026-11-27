@@ -10,8 +10,8 @@ import (
 	"syscall"
 
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/sshdata"
 )
 
 func directoryContains(local bool, parent, name string) bool {

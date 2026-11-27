@@ -13,9 +13,9 @@ import (
 	"encoding/json"
 	"errors"
 	"sshclient/internal/core/operationrisk"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/fileattrs"
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/fileattrs"
+	"sshclient/internal/model/serverops"
 	"sync"
 	"time"
 )

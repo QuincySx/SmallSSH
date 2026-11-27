@@ -4,7 +4,7 @@ package terminalcodec
 import (
 	"errors"
 	"io"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"sync"
 	"unicode/utf8"
 )

@@ -12,7 +12,7 @@ import (
 	"os"
 	"path"
 	"regexp"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 type TransferMeta = sshdata.TransferMeta

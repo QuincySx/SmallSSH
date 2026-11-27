@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/proxyconfig"
 	"sshclient/internal/testkit/testproxy"
 	"sshclient/internal/testkit/testserver"
 )

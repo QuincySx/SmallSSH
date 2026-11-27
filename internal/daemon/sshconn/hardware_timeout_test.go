@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/hardware"
-	"sshclient/internal/shared/connectcfg"
 	"sshclient/internal/testkit/testserver"
 )
 

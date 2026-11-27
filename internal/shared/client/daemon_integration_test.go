@@ -12,7 +12,7 @@ import (
 
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/shared/protocol"
 	"sshclient/internal/testkit/testproxy"
 	"sshclient/internal/testkit/testserver"

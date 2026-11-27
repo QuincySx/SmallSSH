@@ -2,7 +2,7 @@ package desktop
 
 import (
 	"fmt"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 func filePaneCounts(files []sshdata.File, selected int) string {

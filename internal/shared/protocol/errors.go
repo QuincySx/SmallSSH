@@ -3,7 +3,7 @@ package protocol
 import (
 	"errors"
 
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 const (

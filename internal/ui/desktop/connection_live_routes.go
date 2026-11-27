@@ -2,7 +2,7 @@ package desktop
 
 import (
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 type liveConnectionRoute struct {

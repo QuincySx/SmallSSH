@@ -12,9 +12,9 @@ import (
 	"sshclient/internal/core/ownercap"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/connectcfg"
 	"sshclient/internal/testkit/testserver"
 )
 

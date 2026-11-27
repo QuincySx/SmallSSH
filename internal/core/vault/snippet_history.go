@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func (s *Session) ParameterHistory(id, target, system string, parameter int) []string {

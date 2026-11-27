@@ -12,8 +12,8 @@ import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/shared/protocol"
 	"sshclient/internal/testkit/testserver"
 )

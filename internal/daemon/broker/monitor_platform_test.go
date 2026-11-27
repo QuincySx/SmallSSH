@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/monitor"
 	"sshclient/internal/testkit/testserver"
 )
 

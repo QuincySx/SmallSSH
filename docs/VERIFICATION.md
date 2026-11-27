@@ -500,3 +500,22 @@ SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。Small
 - 带标签的编译检查：`preview_qa`（desktop）、`service_integration`（client）、`browser_integration`（vncview）均通过。[preview_qa](../build/logs/test-20261127-161920-3351434781.log)、[service_integration](../build/logs/test-20261127-161935-17263590.log)、[browser_integration](../build/logs/test-20261127-161937-2120048936.log)
 - 已知未解决问题：非测试代码中 `shared` 与 `core`、`platform` 之间仍有层级双向依赖（如 `core/vault` → `shared/connectcfg`，而 `shared/client` → `core/vault`），现有门禁未禁止，本次只搬家不拆分。
 - 本地成立边界：Windows、Linux 只做交叉编译和依赖图检查；未启动窗口，未打包 App，未重跑 `identity-qa`（原生代码未改）；工作树未提交。
+
+## 2026-11-27 · 数据模型移出 shared（新增 internal/model）
+
+上一轮搬家后，`shared` 同时放着纯数据结构和通信代码，与 `core`、`platform` 在目录级互相依赖。本轮把纯数据结构移出：
+
+- **`internal/model/`（新增，最底层）**：`connectcfg`、`proxyconfig`、`fileattrs`、`identitymodel`、`monitor`、`serverops`、`snippet`、`sshdata`、`sshkey`。这 9 个包的非测试依赖只有标准库、第三方库和彼此，没有指向 `core`、`platform` 的边。
+- **`internal/core/vaultmodel`**：保险库数据模型依赖 `core/accesspolicy`，不能放进最底层，改放到 `core`。`core` 对 `shared` 的依赖因此归零。
+- **`shared` 只剩通信**：`client`、`protocol`、`transfer`。
+- 只做 `git mv` 和路径改写（236 个文件、334 处），包名与业务逻辑不变；改写同时覆盖 CI 矩阵、`pages.json`（159 个唯一路径全部存在）、四张页面地图 HTML 和 `ARCHITECTURE.md`；`gofmt` 整理了 66 个文件的导入顺序。`smallpen check` 为 0 错误、0 警告，修订号为 `4819bd3e3be3968d1b2dae96673beb1f1364dc37941eb76ff34fb91fb9d76148`。
+- **层级门禁新增**：`model` 不得依赖任何其他 `internal` 层；`core`、`platform` 不得依赖 `shared`；`core`、`platform`、`shared`、`model` 不得依赖 `daemon`。三个发布平台均通过，并补充了对应单元测试。
+
+验证证据与本地成立边界：
+
+- 全量检查通过，含三平台前端依赖图、协议依赖图和新增层级门禁。[全量检查](../build/logs/check-20261127-173736-3482959919.log)
+- `-race` 覆盖 `model`、`core`、`daemon`、`shared`、`localipc`、`privatefs`、`vncview` 和 `tools`，无数据竞争。[竞态日志](../build/logs/test-20261127-174033-race-511880091.log)
+- 五平台编译通过。[五平台编译](../build/logs/compile-20261127-174713-15055516.log)`build -check -platform all` 确认生成文件为最新（只输出到终端，两个生成文件本轮没有变化）。
+- 带标签编译检查通过：[preview_qa](../build/logs/test-20261127-174757-1209332604.log)、[service_integration](../build/logs/test-20261127-174803-1672765520.log)、[browser_integration](../build/logs/test-20261127-174805-4266914403.log)。
+- 仍然存在的目录级双向边只剩 `platform/systemauth` → `core/vault` 与 `core/vault` → `platform/privatefs`，门禁不禁止，需要另行拆分。
+- 本地成立边界：Windows、Linux 只做交叉编译与依赖图检查；未启动窗口，未打包 App，原生代码未改；本轮已提交，尚未推送。

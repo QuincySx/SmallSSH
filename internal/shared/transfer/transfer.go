@@ -18,10 +18,10 @@ import (
 	"sort"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/sshdata"
 	"sync"
 	"time"
 )

@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"testing"
 )
 

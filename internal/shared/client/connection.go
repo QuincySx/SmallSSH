@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 	"errors"
-	"sshclient/internal/shared/sshkey"
+	"sshclient/internal/model/sshkey"
 	"time"
 
 	"sshclient/internal/core/approval"

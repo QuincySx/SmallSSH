@@ -1,7 +1,7 @@
 package approval
 
 import (
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"testing"
 	"time"
 )

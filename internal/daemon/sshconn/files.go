@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 
 	"github.com/pkg/sftp"
 )

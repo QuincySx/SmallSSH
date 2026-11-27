@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/monitor"
 )
 
 var errMonitorUnsupported = errors.New("当前服务器未提供 Linux 或 Windows 状态接口，终端仍可正常使用")

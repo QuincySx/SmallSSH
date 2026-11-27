@@ -1,6 +1,6 @@
 package desktop
 
-import "sshclient/internal/shared/monitor"
+import "sshclient/internal/model/monitor"
 
 // Source IDs are issued by the broker only after verifying the SSH transport.
 // Session fields remain aliases for rendering; this state owns the one history.

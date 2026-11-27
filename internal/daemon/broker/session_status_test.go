@@ -9,8 +9,8 @@ import (
 
 	"sshclient/internal/core/approval"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/monitor"
 )
 
 func TestTerminalStatusSharesGrantAndTransportAndStopsOnRevoke(t *testing.T) {

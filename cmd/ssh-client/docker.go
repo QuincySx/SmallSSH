@@ -14,9 +14,9 @@ import (
 
 	"golang.org/x/term"
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/serverops"
 )
 
 func dockerOperation(label string, args []string) (approval.Operation, error) {

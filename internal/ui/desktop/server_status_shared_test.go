@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"sshclient/internal/core/approval"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 func sharedStatusApp() (*app, *session, *session) {

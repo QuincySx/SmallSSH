@@ -6,7 +6,7 @@ import (
 
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/identityagent"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 )
 
 type identityController interface {

@@ -21,7 +21,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"golang.org/x/crypto/ssh"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func TestMain(m *testing.M) {

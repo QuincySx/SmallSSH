@@ -18,8 +18,8 @@ import (
 	"sshclient/internal/core/ownercap"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/connectcfg"
 	"sshclient/internal/shared/protocol"
 )
 

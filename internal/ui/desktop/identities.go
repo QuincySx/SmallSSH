@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/docs/design"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/ui/desktop/components"
 )
 

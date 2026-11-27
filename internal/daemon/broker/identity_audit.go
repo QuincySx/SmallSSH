@@ -6,7 +6,7 @@ import (
 
 	"sshclient/internal/core/auditlog"
 	"sshclient/internal/daemon/identityagent"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 )
 
 func (s *Server) auditSignature(e *identityagent.SignEvent) error {

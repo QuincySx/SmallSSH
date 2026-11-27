@@ -13,18 +13,19 @@ cmd/ssh-client ─┴──────────────────┘  
 
 ## 分层
 
-`internal/` 只有六个顶层目录。门禁约束的是边界而不是严格的单向顺序：
+`internal/` 只有七个顶层目录。门禁约束的是边界，不要求所有层严格排成一条线：
 
 | 层 | 目录 | 边界约束（由 `go run ./tools check` 执行） | 职责 |
 | --- | --- | --- | --- |
 | 界面 | `internal/ui/` | 只被 `cmd/desktop` 使用；其他层不得依赖它 | MyGo 原生窗口、工作区、终端与文件工具、设置、审批，以及随界面打包的资源。 |
 | 后台 | `internal/daemon/` | 只被 `cmd/smallsshd` 使用；前端依赖图不得编入 | 本机守护进程：服务编排、broker、SSH 连接池、线路、终端编码和本机 SSH Agent。 |
-| 核心 | `internal/core/` | 不依赖界面与后台 | 安全与状态：保险库、审计、审批、访问策略、操作风险判定、所有者能力。 |
-| 平台 | `internal/platform/` | 不依赖界面与后台 | 跨平台能力：本机 IPC、私有文件、系统认证与安全存储、硬件与原生签名组件。 |
-| 共享 | `internal/shared/` | 不依赖界面；协议包不依赖保险库引擎（`core/vault`）与 `argon2` | 前后端契约与领域模型：协议、客户端 SDK、传输模型、连接配置、监控与服务器操作。 |
+| 核心 | `internal/core/` | 不依赖界面、后台与 `shared` | 安全与状态：保险库及其数据模型、审计、审批、访问策略、操作风险判定、所有者能力。 |
+| 平台 | `internal/platform/` | 不依赖界面、后台与 `shared` | 跨平台能力：本机 IPC、私有文件、系统认证与安全存储、硬件与原生签名组件。 |
+| 共享 | `internal/shared/` | 不依赖界面与后台；协议包不依赖保险库引擎（`core/vault`）与 `argon2` | 前后端通信：协议、客户端 SDK、传输编排。 |
+| 模型 | `internal/model/` | 最底层，只依赖标准库和第三方库，不依赖任何其他 `internal` 层 | 纯数据结构与无 IO 的规则：连接配置、代理配置、文件属性、身份模型、监控、服务器操作、片段、SSH 数据与密钥。 |
 | 测试 | `internal/testkit/` | 仅 `*_test.go` 使用 | 合成服务器、代理与 Docker 夹具。 |
 
-当前非测试代码中，`shared`、`core`、`platform` 之间仍有双向依赖：`core/vault` 使用 `shared/connectcfg`，而 `shared/client` 使用 `core/vault`；`platform/systemauth` 使用 `core/vault`，而 `core/vault` 使用 `platform/privatefs`。Go 的包级编译保证没有包循环，但层级之间还不是严格的单向关系。解开这一环需要另行拆分，本次只做搬家。
+依赖大体自上而下：`ui`、`daemon` → `shared` → `core`、`platform` → `model`。已知的例外只有 `core` 与 `platform` 之间的一环：`platform/systemauth` 使用 `core/vault`，而 `core/vault` 使用 `platform/privatefs`。Go 的包级编译保证没有包循环，门禁不禁止这条目录级双向边。解开它需要让 `systemauth` 只负责密钥的封装与解封，不再直接依赖保险库。`vaultmodel` 依赖 `accesspolicy`，因此放在 `core` 而不是 `model`。
 
 各层的具体包与职责：
 
@@ -32,16 +33,16 @@ cmd/ssh-client ─┴──────────────────┘  
 | --- | --- |
 | `cmd/desktop`、`internal/ui/desktop` | MyGo 原生窗口、工作区、终端与文件工具、设置和审批。界面布局与入口见 [桌面设计](design/DESIGN.md)。 |
 | `cmd/ssh-client` | 人类 CLI 和受托调用。所有者验证与受托会话沿用各自的授权入口。 |
-| `internal/shared/client`、`internal/shared/protocol`、`internal/shared/vaultmodel` | SDK、进程和连接绑定、请求与响应类型，以及保险库数据模型（协议不依赖保险库引擎）。 |
+| `internal/shared/client`、`internal/shared/protocol`、`internal/core/vaultmodel` | SDK、进程和连接绑定、请求与响应类型，以及保险库数据模型（协议不依赖保险库引擎）。 |
 | `cmd/smallsshd`、`internal/daemon/service` | 本机守护进程、后台身份、解锁交接、管理会话和锁定。 |
 | `internal/daemon/broker` | 统一协调授权、目标、SSH 连接池、传输、服务采样和操作审计。 |
 | `internal/core/approval`、`internal/core/accesspolicy`、`internal/core/operationrisk` | 会话与子操作、服务器策略、风险判定。 |
 | `internal/core/vault`、`internal/core/auditlog` | 加密保存连接和策略，持久化本机审计及校验链。 |
-| `internal/daemon/sshconn`、`internal/daemon/netroute`、`internal/shared/serverops` | SSH/SFTP 执行、网络线路、结构化服务器操作。 |
+| `internal/daemon/sshconn`、`internal/daemon/netroute`、`internal/model/serverops` | SSH/SFTP 执行、网络线路、结构化服务器操作。 |
 | `internal/daemon/identityagent`、`internal/platform/systemauth`、`native/macos` | 本机 SSH Agent 与 macOS 原生签名授权。 |
-| `internal/shared/transfer`、`internal/shared/monitor` | 持久化传输任务、状态采样和有界数据模型。 |
+| `internal/shared/transfer`、`internal/model/monitor` | 持久化传输任务、状态采样和有界数据模型。 |
 
-`go run ./tools check` 执行三类依赖门禁：前端依赖图（`cmd/desktop`、`cmd/ssh-client`）禁止编入 `internal/daemon` 与 `internal/testkit`；协议包禁止依赖 `core/vault`、`internal/ui` 与 `argon2`；`internal/daemon`、`core`、`platform`、`shared` 与两个入口（`cmd/smallsshd`、`cmd/ssh-client`）禁止依赖 `internal/ui`，入口还禁止依赖 `internal/testkit`。门禁按各发布平台（darwin/arm64、linux/amd64、windows/amd64）的传递依赖图检查。生产桌面与 CLI 通过 SDK 调用同一个后台，SSH、SFTP、代理出站和端口转发编入 `smallsshd`。更多构建约束见 [开发与发布](DEVELOPMENT.md)。
+`go run ./tools check` 执行三类依赖门禁：前端依赖图（`cmd/desktop`、`cmd/ssh-client`）禁止编入 `internal/daemon` 与 `internal/testkit`；协议包禁止依赖 `core/vault`、`internal/ui` 与 `argon2`；层级门禁要求 `daemon`、`core`、`platform`、`shared`、`model` 与两个入口（`cmd/smallsshd`、`cmd/ssh-client`）不依赖 `internal/ui`，入口还不依赖 `internal/testkit`，`model` 不依赖其他任何 `internal` 层，`core` 与 `platform` 不依赖 `shared`，`core`、`platform`、`shared`、`model` 不依赖 `daemon`。门禁按各发布平台（darwin/arm64、linux/amd64、windows/amd64）的传递依赖图检查。生产桌面与 CLI 通过 SDK 调用同一个后台，SSH、SFTP、代理出站和端口转发编入 `smallsshd`。更多构建约束见 [开发与发布](DEVELOPMENT.md)。
 
 ## 请求、窗口与连接
 

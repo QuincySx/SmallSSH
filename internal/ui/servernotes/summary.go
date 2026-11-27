@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 func infrastructureService(name string) bool {

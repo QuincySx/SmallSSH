@@ -10,8 +10,8 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/daemon/broker"
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/snippet"
 )
 
 // The headless UI tests stop at the dialog and the closed-terminal guard. This

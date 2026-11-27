@@ -28,8 +28,8 @@ import (
 	sjson "github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
 
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 )
 
 func dialEmbedded(ctx context.Context, target string, p connectcfg.Proxy) (net.Conn, error) {

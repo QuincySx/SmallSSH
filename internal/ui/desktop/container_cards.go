@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/ui/desktop/components"
 )
 

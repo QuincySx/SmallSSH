@@ -17,8 +17,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/identitymodel"
 )
 
 // Synthetic software keys exercise the complete agent interface. These tests

@@ -15,9 +15,9 @@ import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/serverops"
 	"sshclient/internal/testkit/testdocker"
 	"sshclient/internal/testkit/testserver"
 )

@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/hardware"
-	"sshclient/internal/shared/connectcfg"
 	"sshclient/internal/ui/desktop/components"
 )
 

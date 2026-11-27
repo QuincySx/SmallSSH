@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 func TestRegularListingAcceptsSpecialPermissionBitsOnly(t *testing.T) {

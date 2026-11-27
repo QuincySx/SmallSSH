@@ -17,8 +17,8 @@ import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/platform/systemauth"
-	"sshclient/internal/shared/monitor"
 	"sshclient/internal/shared/transfer"
 )
 

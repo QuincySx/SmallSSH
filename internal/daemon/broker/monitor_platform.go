@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 // Healthy Linux sampling needs no extra remote commands. A failed Linux probe

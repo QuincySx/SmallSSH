@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func TestSavedConnectionImmediatelyReopensWithItsPublicOptions(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // forgetConnection drops everything the app still holds for a connection the

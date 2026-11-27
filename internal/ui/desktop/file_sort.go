@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 )
 
 // List data and selection share the same order, independently of the tree.

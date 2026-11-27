@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/ui/desktop/components"
 )
 

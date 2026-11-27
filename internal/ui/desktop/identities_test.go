@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 )
 
 func offlineIdentities() identitySettingsState {

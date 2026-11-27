@@ -11,7 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/ui/desktop/components"
 )
 

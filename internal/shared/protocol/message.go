@@ -5,12 +5,12 @@ package protocol
 import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/auditlog"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/fileattrs"
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/serverops"
-	"sshclient/internal/shared/sshdata"
-	"sshclient/internal/shared/vaultmodel"
+	"sshclient/internal/core/vaultmodel"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/fileattrs"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/serverops"
+	"sshclient/internal/model/sshdata"
 )
 
 // Version is the revision of the local wire protocol that this build speaks.

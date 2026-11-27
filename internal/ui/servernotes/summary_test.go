@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 func TestSummaryListsOnlyServicesAndDomains(t *testing.T) {

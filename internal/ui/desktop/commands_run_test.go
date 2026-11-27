@@ -8,7 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/daemon/broker"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func waitParameterHistoryBarrier(t *testing.T, started <-chan struct{}, message string) {

@@ -49,11 +49,11 @@ func TestFrontendGateCoversSubpackagesAndTransportLibraries(t *testing.T) {
 	// Exact-or-subpackage matching must not reject unrelated siblings that
 	// merely share a name prefix.
 	for _, path := range []string{
-		"sshclient/internal/shared/sshdata",
-		"sshclient/internal/shared/sshkey",
-		"sshclient/internal/shared/serverops",
+		"sshclient/internal/model/sshdata",
+		"sshclient/internal/model/sshkey",
+		"sshclient/internal/model/serverops",
 		"sshclient/internal/brokerclient",
-		"sshclient/internal/shared/fileattrs",
+		"sshclient/internal/model/fileattrs",
 		"github.com/pkg/sftpx",
 		"google.golang.org/grpcfake",
 		"google.golang.org/protobuf/proto",
@@ -71,7 +71,7 @@ func TestProtocolContractExcludesStorageEngineAndBackends(t *testing.T) {
 			t.Errorf("protocol contract may link %s", path)
 		}
 	}
-	for _, path := range []string{"sshclient/internal/shared/vaultmodel", "sshclient/internal/shared/sshdata", "sshclient/internal/core/approval", "golang.org/x/crypto/ssh"} {
+	for _, path := range []string{"sshclient/internal/core/vaultmodel", "sshclient/internal/model/sshdata", "sshclient/internal/core/approval", "golang.org/x/crypto/ssh"} {
 		if forbiddenProtocolDependency(path) {
 			t.Errorf("protocol contract rejects %s", path)
 		}
@@ -128,13 +128,21 @@ func TestLayerGatesCoverWholeLayers(t *testing.T) {
 			t.Errorf("protocol contract may link %s", path)
 		}
 	}
-	if forbiddenProtocolDependency("sshclient/internal/shared/vaultmodel") {
-		t.Error("protocol contract rejects the shared data model")
+	if forbiddenProtocolDependency("sshclient/internal/core/vaultmodel") {
+		t.Error("protocol contract rejects the vault data model")
 	}
 	if !layerViolation("sshclient/internal/ui/desktop", uiLayer) || layerViolation("sshclient/internal/uiharness", uiLayer) {
 		t.Error("layer rule must match the ui subtree and not a sibling with the same prefix")
 	}
 	if !layerViolation("sshclient/internal/testkit", testkitLayer) {
 		t.Error("layer rule missed the testkit root")
+	}
+	for _, path := range []string{"sshclient/internal/core/vault", "sshclient/internal/shared/client", "sshclient/internal/platform/localipc", "sshclient/internal/daemon/broker", "sshclient/internal/ui/desktop", "sshclient/internal/testkit/testserver"} {
+		if !layerViolation(path, uiLayer, daemonLayer, coreLayer, platformLayer, sharedLayer, testkitLayer) {
+			t.Errorf("the model layer may link %s", path)
+		}
+	}
+	if layerViolation("sshclient/internal/model/connectcfg", uiLayer, daemonLayer, coreLayer, platformLayer, sharedLayer, testkitLayer) {
+		t.Error("the model layer must be allowed to link itself")
 	}
 }

@@ -12,7 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/daemon/sshconn"
-	"sshclient/internal/shared/fileattrs"
+	"sshclient/internal/model/fileattrs"
 	"sshclient/internal/ui/desktop/components"
 )
 

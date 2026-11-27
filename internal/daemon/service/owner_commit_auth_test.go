@@ -9,10 +9,10 @@ import (
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
 	"sshclient/internal/daemon/service"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
 )
 
 type b04c3cPrepared struct {

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func proxyFixture(t *testing.T, serve func(net.Conn)) string {

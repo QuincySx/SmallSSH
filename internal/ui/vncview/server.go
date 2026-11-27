@@ -21,7 +21,7 @@ import (
 
 	"github.com/sagernet/ws"
 	"github.com/sagernet/ws/wsutil"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 //go:embed web

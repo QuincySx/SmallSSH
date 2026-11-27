@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // SavedRoute is encrypted with the vault. Only RouteSummary leaves the broker.

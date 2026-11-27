@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/platform/systemauth"
-	"sshclient/internal/shared/identitymodel"
 )
 
 type nativeBackend struct {

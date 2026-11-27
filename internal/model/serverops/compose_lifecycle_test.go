@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/testkit/testdocker"
 )
 

@@ -15,9 +15,9 @@ import (
 	"sshclient/internal/core/auditlog"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
 )
 
 func signedWorkspaceWrite(t *testing.T, cli client.Client, change *protocol.WorkspaceChange) broker.Message {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 	"sync"
 	"time"
 )

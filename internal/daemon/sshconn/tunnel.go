@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"sshclient/internal/daemon/netroute"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // Forward owns an approved listener, its SSH transport and all accepted sockets.

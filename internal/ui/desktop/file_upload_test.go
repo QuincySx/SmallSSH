@@ -8,8 +8,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/transfer"
 	"sshclient/internal/testkit/testserver"
 )

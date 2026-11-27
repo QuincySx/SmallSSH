@@ -15,9 +15,9 @@ import (
 	"sshclient/internal/core/ownercap"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/sshdata"
 	"sshclient/internal/testkit/testserver"
 )
 

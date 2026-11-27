@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/transfer"
 )
 

@@ -1,7 +1,7 @@
 package approval
 
 import (
-	"sshclient/internal/shared/fileattrs"
+	"sshclient/internal/model/fileattrs"
 	"testing"
 	"time"
 )

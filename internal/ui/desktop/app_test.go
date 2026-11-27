@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/shared/transfer"
 	"testing"
 	"time"

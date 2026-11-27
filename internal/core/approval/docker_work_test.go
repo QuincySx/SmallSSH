@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/serverops"
 )
 
 func TestDockerRequestsBindIdentityScopeAndOwnerLifetime(t *testing.T) {

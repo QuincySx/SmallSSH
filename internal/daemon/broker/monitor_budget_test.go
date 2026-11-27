@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"sshclient/internal/daemon/sshconn"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 	"sshclient/internal/testkit/testserver"
 )
 

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func TestProfileChangesPreserveDependentRelayRoutes(t *testing.T) {

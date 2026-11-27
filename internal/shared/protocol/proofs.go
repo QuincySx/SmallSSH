@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/auditlog"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/vaultmodel"
+	"sshclient/internal/core/vaultmodel"
+	"sshclient/internal/model/connectcfg"
 )
 
 func ProfileProof(challenge string, p vaultmodel.Profile, prove func([]byte) ([]byte, error)) ([]byte, error) {

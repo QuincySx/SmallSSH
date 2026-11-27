@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func TestConnectionOptionsEncryptRedactAndPreserveIndependentCredentials(t *testing.T) {

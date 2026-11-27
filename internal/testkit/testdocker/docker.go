@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/serverops"
 )
 
 type Fixture struct {

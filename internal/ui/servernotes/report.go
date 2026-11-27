@@ -15,7 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 type Domain struct {

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/ui/desktop/components"
 )
 

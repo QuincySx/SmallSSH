@@ -8,7 +8,7 @@ import (
 	"sshclient/internal/shared/protocol"
 
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 const (

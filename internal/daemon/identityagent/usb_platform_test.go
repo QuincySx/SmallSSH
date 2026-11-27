@@ -5,7 +5,7 @@ package identityagent
 import (
 	"context"
 	"errors"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 	"testing"
 )
 

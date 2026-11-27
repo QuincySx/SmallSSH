@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 func detailedStatusDemo() *app {

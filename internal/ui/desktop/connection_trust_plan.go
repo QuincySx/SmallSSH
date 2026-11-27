@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 type connectionTrustStep struct {

@@ -56,7 +56,7 @@
       "entry": "工作台左侧",
       "actions": "搜索、分组展开；单击选择，双击或选中后按 Enter 打开新终端（经未保存连接守卫）；方向键 / Home / End 跳过分组标题；右键连接、文件、编辑、AI策略、备注、中转与服务、删除；新建连接位于顶部左侧，紧邻连接侧栏开关；新建终端通过服务器操作、菜单或快捷键；右键→终端连接→默认、直连、已连接SSH服务器或已启动SOCKS5入口及已保存线路，一点即另开终端；分隔线区分已就绪通道和新建中转，新建可直接选已保存服务器，不改默认线路；拖动分组排序、组内连接排序、连接跨组移动，落到折叠/过滤分组时保留未显示成员",
       "states": "首帧加载显示骨架，读取失败提示正在重试，成功后区分真实空列表；无连接、搜索无结果、折叠、连接中可取消；本次线路子菜单、未保存表单守卫、同服务器多线路并存；可用来源随会话和SOCKS5服务启停更新；未知目标当场确认指纹，取消不认证",
-      "source": "internal/ui/desktop/app.go; internal/ui/desktop/connection_rail.go; internal/ui/desktop/layout.go; internal/ui/desktop/workspace_menu.go; internal/ui/desktop/components/sidebar_split.go; internal/ui/desktop/components/theme.go; internal/ui/desktop/session_route.go; internal/shared/client/route.go; internal/shared/connectcfg/route_selection.go; internal/ui/desktop/connection_order.go; internal/core/vault/connection_order.go; internal/shared/client/workspace.go; internal/ui/desktop/connection_live_routes.go; internal/ui/desktop/connection_trust_plan.go; internal/daemon/broker/live_routes.go",
+      "source": "internal/ui/desktop/app.go; internal/ui/desktop/connection_rail.go; internal/ui/desktop/layout.go; internal/ui/desktop/workspace_menu.go; internal/ui/desktop/components/sidebar_split.go; internal/ui/desktop/components/theme.go; internal/ui/desktop/session_route.go; internal/shared/client/route.go; internal/model/connectcfg/route_selection.go; internal/ui/desktop/connection_order.go; internal/core/vault/connection_order.go; internal/shared/client/workspace.go; internal/ui/desktop/connection_live_routes.go; internal/ui/desktop/connection_trust_plan.go; internal/daemon/broker/live_routes.go",
       "limits": "收藏未实现；松手即显示新位置，等待加密保存时忽略旧列表快照；保存失败恢复已确认顺序并报告原因，重启沿用成功保存的顺序；展开态侧栏底板始于窗口顶边8，收窄态始于顶栏下沿，底边固定、圆角16；顶部用180毫秒缓入缓出切换，减少动态效果时直接切换；列表内边距6、搜索框28；展开/收起共用头像槽和滚动状态，侧栏不常驻整行新建",
       "design_pages": [
         "02 工作台 / 终端与底部文件",
@@ -191,7 +191,7 @@
       "entry": "连接→终端设置",
       "actions": "编码、退格序列；说明SSH保活的用途、启用/关闭效果；选择探测间隔和无响应等待上限，并显示当前等待秒数",
       "states": "自动与显式编码；保活默认关闭，等待上限禁用；启用后按实际间隔及倍数显示等待时长；输入验证",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
       "limits": "编码仅转换终端；不改变文件字节；保活发出小型探测，帮助维持空闲链路并发现无响应；单次探测等待上限为间隔×倍数（默认3），超时断开后需手动重连；关闭不再发送探测，不保证空闲连接不被外部断开；分类区复用DialogSidebar整块面板，操作统一靠右",
       "design_pages": [
         "03 连接 / 编码与保活",
@@ -503,7 +503,7 @@
       "entry": "命令→新建/编辑",
       "actions": "名称、分组、模板、系统变体、参数及历史/发送时询问选项",
       "states": "表单校验、未保存、保存失败",
-      "source": "internal/ui/desktop/commands.go; internal/shared/snippet; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
+      "source": "internal/ui/desktop/commands.go; internal/model/snippet; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
       "limits": "加密保存；完整变量作用域体系未实现",
       "design_pages": [
         "05 命令 / 编辑命令模板"
@@ -529,7 +529,7 @@
       "entry": "工具→服务器状态",
       "actions": "概览、进程、自启服务、系统信息、Docker、端口",
       "states": "无会话、采集中、采集失败/过期、断开保留最后值；Linux / Windows 固定采样，Windows 按实际周期判断延迟；识别临时失败可重试",
-      "source": "internal/ui/desktop/diagnostics.go; internal/ui/desktop/status_resources.go; internal/shared/monitor/windows.go; internal/daemon/broker/monitor_platform.go",
+      "source": "internal/ui/desktop/diagnostics.go; internal/ui/desktop/status_resources.go; internal/model/monitor/windows.go; internal/daemon/broker/monitor_platform.go",
       "limits": "只支持Linux现有采样；不新开监控登录",
       "design_pages": [
         "06 状态 / 资源概览"
@@ -608,7 +608,7 @@
       "entry": "服务器状态→端口",
       "actions": "非回环监听/UDP绑定、本机监听、当前外部连接三种范围；协议、状态、本地/对端地址、进程/PID；搜索排序",
       "states": "工具不可用、部分进程不可见、解析不全、结果截断、无结果",
-      "source": "internal/ui/desktop/ports.go; internal/shared/monitor/ports.go",
+      "source": "internal/ui/desktop/ports.go; internal/model/monitor/ports.go",
       "limits": "非回环/通配不等于公网可达；不推断连接发起方",
       "design_pages": [
         "06 状态 / 端口与对外连接"
@@ -789,7 +789,7 @@
       "entry": "连接→新建并选用线路/编辑所选线路；设置→加速与代理→新建/编辑",
       "actions": "命名；粘贴分享链接或单节点/节点数组/含outbounds的整份JSON，解析并选择出站节点；重新导入；传统代理或SSH中转；保存/取消；从连接新建成功自动选用；Snell v6 保留 mode / reuse，旧v5 TCP兼容不变",
       "states": "导入输入、节点选择、脱敏预览、编辑保留凭据、重新导入、校验失败、传统代理、中转、保存中、取消、Snell v6 导入预览",
-      "source": "internal/ui/desktop/saved_routes.go; internal/shared/client/workspace.go; internal/shared/protocol/workspace.go; internal/core/vault/saved_routes.go; internal/ui/desktop/saved_route_import.go; internal/shared/proxyconfig; internal/daemon/netroute/embedded.go",
+      "source": "internal/ui/desktop/saved_routes.go; internal/shared/client/workspace.go; internal/shared/protocol/workspace.go; internal/core/vault/saved_routes.go; internal/ui/desktop/saved_route_import.go; internal/model/proxyconfig; internal/daemon/netroute/embedded.go",
       "limits": "复用当前窗口模态容器，不启动额外OS窗口；输入与保存交互以Go实现为准；SmallPen仅静态示例/链接；仅导入所支持的出站字段，整份JSON不执行全局配置；64KiB输入/128节点；凭据不回填；SSR与订阅URL不在范围内",
       "design_pages": [
         "03 连接 / 新建线路",
@@ -1681,7 +1681,7 @@
       "entry": "连接→终端设置",
       "states": "保活默认关闭，单次探测等待上限禁用",
       "actions": "查看保活作用；选择探测间隔开启",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go"
     },
     {
       "name": "11 连接与授权评审 / 访问策略",
@@ -2022,7 +2022,7 @@
       "entry": "新建线路→导入代理→悬停格式说明旁的叹号",
       "states": "提示分别列出分享链接和节点 JSON 支持的协议",
       "actions": "查看协议；移开鼠标关闭提示",
-      "source": "internal/shared/proxyconfig/import.go; internal/shared/proxyconfig/config.go"
+      "source": "internal/model/proxyconfig/import.go; internal/model/proxyconfig/config.go"
     },
     {
       "name": "11 连接与授权评审 / 线路 · 选择导入节点",
@@ -2396,7 +2396,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "15 秒探测间隔，单次等待 45 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 终端设置 · 保活 30 秒",
@@ -2407,7 +2407,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "30 秒探测间隔，单次等待 90 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭；选择等待上限",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 终端设置 · 保活 60 秒",
@@ -2418,7 +2418,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "60 秒探测间隔，单次等待 180 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 终端设置 · 保活 120 秒",
@@ -2429,7 +2429,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "120 秒探测间隔，单次等待 360 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 终端设置 · 保活 300 秒",
@@ -2440,7 +2440,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "300 秒探测间隔，单次等待 900 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 终端设置 · 等待 30 秒",
@@ -2451,7 +2451,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "30 秒探测间隔，单次等待 30 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭；选择等待上限",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 终端设置 · 等待 150 秒",
@@ -2462,7 +2462,7 @@
       "entry": "终端设置→SSH 保活",
       "states": "30 秒探测间隔，单次等待 150 秒",
       "actions": "查看发送频率与超时；选择保活间隔或关闭；选择等待上限",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 选择保活探测间隔",
@@ -2473,7 +2473,7 @@
       "entry": "终端设置→探测间隔",
       "states": "下拉选项",
       "actions": "选择任一项目，返回已应用该示例值的页面",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 选择保活等待上限",
@@ -2484,7 +2484,7 @@
       "entry": "终端设置→单次探测等待上限",
       "states": "下拉选项",
       "actions": "选择任一项目，返回已应用该示例值的页面",
-      "source": "internal/ui/desktop/connection_options.go; internal/shared/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
+      "source": "internal/ui/desktop/connection_options.go; internal/model/connectcfg/options.go; internal/daemon/sshconn/ssh.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 服务器操作",

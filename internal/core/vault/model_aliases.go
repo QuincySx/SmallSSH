@@ -1,6 +1,6 @@
 package vault
 
-import "sshclient/internal/shared/vaultmodel"
+import "sshclient/internal/core/vaultmodel"
 
 // The data types live in package vaultmodel so that the protocol and the
 // frontends need not link the engine that stores them. These aliases keep the

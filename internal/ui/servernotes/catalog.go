@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 //go:embed catalog.json

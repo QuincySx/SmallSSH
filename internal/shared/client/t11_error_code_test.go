@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/sshdata"
 )
 
 func TestResponseErrorRecognisesHostKeyMismatchByCode(t *testing.T) {

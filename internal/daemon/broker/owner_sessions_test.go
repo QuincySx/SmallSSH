@@ -11,10 +11,10 @@ import (
 	"sshclient/internal/core/ownercap"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
 	"sshclient/internal/testkit/testserver"
 )
 

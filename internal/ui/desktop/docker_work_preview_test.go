@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/ui/dockerlog"
 )
 

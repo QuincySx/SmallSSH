@@ -12,9 +12,9 @@ import (
 
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/hardware"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/connectcfg"
 )
 
 func tunnelCommand(ctx context.Context, c client.Client, label string, args []string) (int, error) {

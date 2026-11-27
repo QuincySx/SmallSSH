@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/monitor"
+	"sshclient/internal/model/monitor"
 )
 
 func terminalSplitFixture(t *testing.T, count int) (*app, []*terminalRecorder) {

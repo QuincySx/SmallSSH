@@ -45,8 +45,8 @@ import (
 	"github.com/sagernet/sing-box/protocol/vless"
 	sjson "github.com/sagernet/sing/common/json"
 
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 )
 
 const UUID = "5b1c2824-6f20-40c3-99f9-5b4a212d6a16"

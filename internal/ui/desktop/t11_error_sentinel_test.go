@@ -5,8 +5,8 @@ import (
 	"syscall"
 	"testing"
 
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/sshdata"
 )
 
 func TestHostKeyMismatchIsRecognisedByValueNotText(t *testing.T) {

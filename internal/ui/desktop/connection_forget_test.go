@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // Deleting a connection must end everything still attached to it — forwarded

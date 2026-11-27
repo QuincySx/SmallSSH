@@ -5,9 +5,9 @@ import (
 	"errors"
 
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/sshdata"
 	"sshclient/internal/ui/desktop/components"
 )
 

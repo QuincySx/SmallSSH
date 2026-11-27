@@ -5,7 +5,7 @@ import (
 	"slices"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/ui/desktop/components"
 )
 

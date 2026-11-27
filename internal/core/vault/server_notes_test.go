@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func TestServerNotesEncryptedPrivateAndPreservedAcrossWrites(t *testing.T) {

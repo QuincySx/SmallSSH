@@ -8,9 +8,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/fileattrs"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/fileattrs"
 	"sshclient/internal/ui/desktop/components"
 )
 

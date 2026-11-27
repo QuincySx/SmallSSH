@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func TestParameterHistoryIsEncryptedScopedBoundedAndSurvivesReopen(t *testing.T) {

@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/vault"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 // Locking revokes every credential and authority the window holds. Each state

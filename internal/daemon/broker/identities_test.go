@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"sshclient/internal/core/vault"
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/identitymodel"
 	"sshclient/internal/shared/protocol"
 )
 

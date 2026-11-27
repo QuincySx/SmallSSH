@@ -113,13 +113,22 @@ func verifyProtocolContractDependencies(out *tee) error {
 	return nil
 }
 
-// Layers below the UI never link it, and the two binaries never link the UI
-// or the test fixtures, whatever the platform. The check runs the transitive
-// graph, so a violation hidden behind an intermediate package is still found.
+// Layers below the UI never link it, the two binaries never link the UI or the
+// test fixtures, internal/model is the bottom layer and links no other internal
+// layer, and core and platform never link shared or the daemon, whatever the
+// platform. The check runs the transitive graph, so a violation hidden behind
+// an intermediate package is still found.
 var (
-	uiBelowLayers = []string{"./internal/daemon/...", "./internal/core/...", "./internal/platform/...", "./internal/shared/..."}
+	uiBelowLayers = []string{"./internal/daemon/...", "./internal/core/...", "./internal/platform/...", "./internal/shared/...", "./internal/model/..."}
 	binaryEntries = []string{"./cmd/smallsshd", "./cmd/ssh-client"}
+	modelLayer    = []string{"./internal/model/..."}
+	coreAndBelow  = []string{"./internal/core/...", "./internal/platform/..."}
+	noDaemon      = []string{"./internal/core/...", "./internal/platform/...", "./internal/shared/...", "./internal/model/..."}
 	uiLayer       = "sshclient/internal/ui"
+	daemonLayer   = "sshclient/internal/daemon"
+	coreLayer     = "sshclient/internal/core"
+	platformLayer = "sshclient/internal/platform"
+	sharedLayer   = "sshclient/internal/shared"
 	testkitLayer  = "sshclient/internal/testkit"
 )
 
@@ -140,6 +149,9 @@ func verifyLayerDependencies(out *tee) error {
 		}{
 			{uiBelowLayers, []string{uiLayer}},
 			{binaryEntries, []string{uiLayer, testkitLayer}},
+			{modelLayer, []string{uiLayer, daemonLayer, coreLayer, platformLayer, sharedLayer, testkitLayer}},
+			{coreAndBelow, []string{sharedLayer}},
+			{noDaemon, []string{daemonLayer}},
 		}
 		for _, check := range checks {
 			args := append([]string{"list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}"}, check.patterns...)
@@ -157,7 +169,7 @@ func verifyLayerDependencies(out *tee) error {
 				}
 			}
 		}
-		fmt.Fprintf(out, "== %s 层级依赖图通过：底层不依赖 ui，cmd 不依赖 ui 与 testkit\n", t)
+		fmt.Fprintf(out, "== %s 层级依赖图通过：底层不依赖 ui，cmd 不依赖 ui 与 testkit，model 不依赖其他层，core 与 platform 不依赖 shared，底层不依赖 daemon\n", t)
 	}
 	return nil
 }

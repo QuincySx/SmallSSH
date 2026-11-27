@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/snippet"
 )
 
 func TestDeletingSystemVariantsKeepsRemainingBodiesAndParameters(t *testing.T) {

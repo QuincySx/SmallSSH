@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func TestWorkspaceWritesPreserveAuditAnchor(t *testing.T) {

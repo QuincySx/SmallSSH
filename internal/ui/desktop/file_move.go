@@ -7,8 +7,8 @@ import (
 	"strings"
 
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/sshdata"
 )
 
 func (a *app) canMoveDroppedFiles(d fileDrag, p *filePane, dir string) bool {

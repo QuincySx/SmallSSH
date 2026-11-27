@@ -10,9 +10,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/monitor"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/monitor"
-	"sshclient/internal/shared/serverops"
 	"sshclient/internal/ui/desktop/components"
 	"sshclient/internal/ui/dockerlog"
 )

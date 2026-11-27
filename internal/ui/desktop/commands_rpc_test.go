@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/daemon/broker"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func queuedSnippetUpdate(t *testing.T, h *connectionFlowHarness) func() {

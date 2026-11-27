@@ -9,8 +9,8 @@ import (
 
 	"sshclient/internal/core/approval"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/serverops"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/serverops"
 )
 
 func readComposePlan(ctx context.Context, c *sshconn.Client, target serverops.ComposeRequest) (serverops.ComposePlan, error) {

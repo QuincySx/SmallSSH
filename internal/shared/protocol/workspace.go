@@ -2,9 +2,9 @@ package protocol
 
 import (
 	"sshclient/internal/core/approval"
-	"sshclient/internal/shared/identitymodel"
-	"sshclient/internal/shared/snippet"
-	"sshclient/internal/shared/vaultmodel"
+	"sshclient/internal/core/vaultmodel"
+	"sshclient/internal/model/identitymodel"
+	"sshclient/internal/model/snippet"
 )
 
 // WorkspaceQuery describes one owner-only read from the workbench. It carries

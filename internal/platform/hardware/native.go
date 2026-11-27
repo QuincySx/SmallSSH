@@ -18,7 +18,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"golang.org/x/crypto/ssh"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 // Function indexes and ABI are defined by OASIS PKCS#11 2.40. No provider's

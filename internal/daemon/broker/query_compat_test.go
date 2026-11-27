@@ -6,9 +6,9 @@ import (
 
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
 )
 
 const ownerQueryChallenge = "synthetic-challenge"

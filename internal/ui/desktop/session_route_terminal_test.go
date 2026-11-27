@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sshclient/internal/daemon/broker"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/testkit/testserver"
 	"testing"
 )

@@ -20,8 +20,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/identitymodel"
 )
 
 type nativeKey struct {

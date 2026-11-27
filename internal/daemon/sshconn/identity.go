@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"sshclient/internal/shared/sshdata"
-	"sshclient/internal/shared/sshkey"
+	"sshclient/internal/model/sshdata"
+	"sshclient/internal/model/sshkey"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/netroute"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 type HostIdentity = sshdata.HostIdentity

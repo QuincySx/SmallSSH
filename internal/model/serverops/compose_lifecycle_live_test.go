@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"sshclient/internal/shared/serverops"
+	"sshclient/internal/model/serverops"
 )
 
 // Disposable local project only: no ports or host mounts. The separate

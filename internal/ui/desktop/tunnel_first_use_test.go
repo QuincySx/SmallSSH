@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/testkit/testserver"
 )
 

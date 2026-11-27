@@ -13,8 +13,8 @@ import (
 	"sshclient/internal/core/operationrisk"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/fileattrs"
 	"sshclient/internal/platform/localipc"
-	"sshclient/internal/shared/fileattrs"
 	"sshclient/internal/shared/protocol"
 )
 

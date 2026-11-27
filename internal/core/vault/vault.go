@@ -17,8 +17,8 @@ import (
 	"strings"
 	"sync"
 
+	"sshclient/internal/model/snippet"
 	"sshclient/internal/platform/privatefs"
-	"sshclient/internal/shared/snippet"
 
 	"golang.org/x/crypto/argon2"
 )

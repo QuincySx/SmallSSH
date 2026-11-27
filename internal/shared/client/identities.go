@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 	"errors"
-	"sshclient/internal/shared/identitymodel"
+	"sshclient/internal/model/identitymodel"
 	"sshclient/internal/shared/protocol"
 )
 

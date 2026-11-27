@@ -4,7 +4,7 @@ package sshkey
 import (
 	"errors"
 	"golang.org/x/crypto/ssh"
-	"sshclient/internal/shared/sshdata"
+	"sshclient/internal/model/sshdata"
 	"strings"
 )
 

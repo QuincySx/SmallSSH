@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/proxyconfig"
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
+	"sshclient/internal/model/snippet"
 )
 
 func TestSavedRouteReferenceUpdatesEncryptsAndSurvivesOtherWrites(t *testing.T) {

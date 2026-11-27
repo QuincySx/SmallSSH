@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"sshclient/internal/shared/proxyconfig"
+	"sshclient/internal/model/proxyconfig"
 )
 
 type Terminal struct {

@@ -10,9 +10,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/connectcfg"
-	"sshclient/internal/shared/sshdata"
 	"sshclient/internal/ui/desktop/components"
 )
 

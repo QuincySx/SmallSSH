@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"sshclient/internal/shared/sshkey"
+	"sshclient/internal/model/sshkey"
 	"sshclient/internal/ui/desktop/components"
 	"strconv"
 	"strings"
@@ -19,11 +19,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/docs/design"
 	"sshclient/internal/core/vault"
+	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/platform/hardware"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/connectcfg"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/sshdata"
 )
 
 type connectionEditor struct {

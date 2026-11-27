@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"sshclient/internal/core/approval"
+	"sshclient/internal/core/vaultmodel"
+	"sshclient/internal/model/snippet"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/snippet"
-	"sshclient/internal/shared/sshdata"
-	"sshclient/internal/shared/vaultmodel"
 )
 
 func TestMessageJSONFieldContract(t *testing.T) {

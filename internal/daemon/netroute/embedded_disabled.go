@@ -7,7 +7,7 @@ import (
 	"errors"
 	"net"
 
-	"sshclient/internal/shared/connectcfg"
+	"sshclient/internal/model/connectcfg"
 )
 
 func dialEmbedded(context.Context, string, connectcfg.Proxy) (net.Conn, error) {

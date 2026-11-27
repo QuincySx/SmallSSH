@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"sshclient/internal/shared/snippet"
+	"sshclient/internal/model/snippet"
 )
 
 func TestParameterHistoryGlobalBudgetEvictsOldestContexts(t *testing.T) {

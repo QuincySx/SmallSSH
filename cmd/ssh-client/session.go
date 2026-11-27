@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"sshclient/internal/core/approval"
+	"sshclient/internal/model/fileattrs"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/client"
-	"sshclient/internal/shared/fileattrs"
 	"sshclient/internal/shared/protocol"
-	"sshclient/internal/shared/sshdata"
 	"sshclient/internal/shared/transfer"
 )
 
