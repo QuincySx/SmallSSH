@@ -1,4 +1,4 @@
-Production application icon redesign
+Archived terminal prompt icon. The current shield artwork is in logo/.
 Date: 2026-10-23
 Tool: built-in image_gen.imagegen (no API fallback)
 Mode: new generation; transparent_background=true

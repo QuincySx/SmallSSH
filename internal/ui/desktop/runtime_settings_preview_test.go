@@ -3,7 +3,11 @@
 package desktop
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -104,4 +108,40 @@ func TestRuntimeSettingsSnapshotsWithoutWindows(t *testing.T) {
 		}
 	}
 	write("runtime-approval-idle-off-420x620", tt)
+}
+
+// Preview the same 2x mask sent to the status item, without creating a tray.
+func TestTrayTemplateSnapshotWithoutWindows(t *testing.T) {
+	if os.Getenv("SSH_CLIENT_PREVIEW_QA") != "1" {
+		t.Skip("opt-in offline tray preview")
+	}
+	dir := os.Getenv("SSH_CLIENT_UI_SNAPSHOT_DIR")
+	if !filepath.IsAbs(dir) {
+		t.Fatal("absolute snapshot directory required")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	opts, err := trayOptions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mask, err := png.Decode(bytes.NewReader(opts.Icon))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := image.NewRGBA(image.Rect(0, 0, 192, 64))
+	for i, bg := range []color.Gray{{Y: 240}, {Y: 40}} {
+		bar := image.Rect(i*96, 0, (i+1)*96, 64)
+		draw.Draw(preview, bar, image.NewUniform(bg), image.Point{}, draw.Src)
+		box := mask.Bounds().Add(bar.Min.Add(image.Pt(30, 14)))
+		draw.DrawMask(preview, box, []*image.Uniform{image.Black, image.White}[i], image.Point{}, mask, image.Point{}, draw.Over)
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, preview); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tray-shield.png"), out.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
 }

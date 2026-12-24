@@ -1,4 +1,4 @@
-# SmallSSH
+# <img src="resources/icon.png" width="52" height="52" align="middle" alt=""> SmallSSH
 
 [English](README.md) | **简体中文**
 

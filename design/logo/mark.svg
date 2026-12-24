@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>SmallSSH</title>
+  <defs>
+    <linearGradient id="deep" gradientUnits="userSpaceOnUse" x1="230" y1="0" x2="696" y2="1024">
+      <stop stop-color="#139CAA"/>
+      <stop offset=".55" stop-color="#046980"/>
+      <stop offset="1" stop-color="#003D56"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(512 512) scale(1.35) translate(-512 -512)">
+    <path id="shield" fill="url(#deep)"
+        d="M479 157 Q512 139 545 157
+             Q659 218 777 239 C805 244 818 261 818 289 V410
+             Q818 472 808 523 H580 Q563 523 551 533 L479 593
+             Q463 607 485 607 H784 Q719 779 539 858 Q512 870 485 858
+             Q303 778 239 604 L418 456 Q432 444 418 432 L218 267
+             Q224 246 249 241 Q364 221 479 157 Z
+             M206 362 Q206 351 215 358 L311 437 Q319 444 311 451 L222 524 Q214 531 212 520 Q206 473 206 410 Z"/>
+  </g>
+</svg>

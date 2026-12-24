@@ -519,3 +519,16 @@ SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。Small
 - 带标签编译检查通过：[preview_qa](../build/logs/test-20261127-174757-1209332604.log)、[service_integration](../build/logs/test-20261127-174803-1672765520.log)、[browser_integration](../build/logs/test-20261127-174805-4266914403.log)。
 - 仍然存在的目录级双向边只剩 `platform/systemauth` → `core/vault` 与 `core/vault` → `platform/privatefs`，门禁不禁止，需要另行拆分。
 - 本地成立边界：Windows、Linux 只做交叉编译与依赖图检查；未启动窗口，未打包 App，原生代码未改；本轮已提交，尚未推送。
+
+## 2026-12-19 · SmallSSH 终端盾牌定稿
+
+- 按确认的 [A2 圆肩盾牌与青蓝配色](../build/review/smallssh-logo/a2-family.png)替换上一轮飞燕。应用、菜单栏、托盘与中英文 README 共用 [icon.png](../resources/icon.png)。[六份 SVG](../design/logo/) 校验通过，盾牌路径一致。已查看[明暗背景和小尺寸](../build/review/smallssh-logo/shield/inspect.png)，[素材包](../build/branding/SmallSSH-A2.zip)通过 ZIP 完整性检查。
+- `build -check -platform darwin/arm64`、[本机打包](../build/darwin-arm64/SmallSSH.app/)和严格深度签名验证通过。包内 PNG 和素材包的彩色 1024 像素图逐字节匹配仓库图标，已检查 ICNS 中的[盾牌](../build/review/smallssh-logo/shield/app.iconset/icon_128x128.png)。
+- 工作台、解锁、连接及设置页面仅评审，未改交互或主题。离屏[改前](../build/logs/test-20261219-173205-2441419078.log)和[改后](../build/logs/test-20261219-173400-2078214087.log)共 12 对明暗主题截图，[像素差异为零](../build/review/smallssh-logo/shield-ui/diff.json)。未启动桌面应用、安装或实测系统托盘及其他桌面平台。
+- 默认检查中模拟硬件密钥测试[首次](../build/logs/check-20261219-173400-51136631.log)和[第二次](../build/logs/check-20261219-173457-2510685033.log)在进入签名前超时。[单项复测](../build/logs/test-20261219-173454-3876475128.log)、[串行检查](../build/logs/check-20261219-173515-822316764.log)和最终 [`go run ./tools check`](../build/logs/check-20261219-173536-4222662634.log)均通过。未改测试或超时时限。
+
+## 2026-12-24 · 菜单栏单色终端盾牌
+
+- [桌面端](../internal/ui/desktop/branding.go)内嵌并复用[原版盾牌](../design/logo/mark-ink.svg)，取透明度生成 36 × 36 黑色透明 PNG，开启 MyGo 的 `IconIsTemplate`。菜单栏与系统托盘仅显示盾牌及镂空的 `>_`，沿用原来的位置标识、菜单及操作。应用图标、Dock 与应用内品牌图保持青蓝配色。
+- [驻留测试](../build/logs/test-20261224-151255-102420174.log)验证模板标记、尺寸、颜色、外缘和提示符的透明度。[明暗离屏预览](../build/snapshots/menu-shield-template/tray-shield.png)取自实际提交给 MyGo 的模板，[预览日志](../build/logs/test-20261224-151336-442308143.log)可查。运行与后台设置等页面的[改前](../build/logs/test-20261224-151108-4062171498.log)、[改后](../build/logs/test-20261224-151332-2604752889.log)截图共 12 张，[`ui-review -fail-on-diff` 对比](../build/review/menu-shield/diff.json)全部为 0 像素差异。[`go run ./tools check`](../build/logs/check-20261224-151335-2533687885.log) 与保留代理内核的 darwin/arm64 `build -check` 均通过。
+- 核实后台已锁定后正常退出正式桌面端，[安装](../build/logs/install-20261224-151450-3160269047.log)至 `/Applications/SmallSSH.app`。安装前后应用图标 `AppIcon.icns` 字节一致，后台程序保留原有 inode，运行实例在[安装前](../build/logs/service-20261224-151449-3215654070.log)和[安装后](../build/logs/service-20261224-151451-1476156383.log)一致。安装包严格深度签名校验通过，与本机候选包递归比较无差异。未自动启动桌面端。预览仅模拟深浅底色，未截取真实系统菜单栏，未在 Windows 和 Linux 实机检查。

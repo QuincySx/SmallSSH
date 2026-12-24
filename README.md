@@ -1,4 +1,4 @@
-# SmallSSH
+# <img src="resources/icon.png" width="52" height="52" align="middle" alt=""> SmallSSH
 
 A cross-platform SSH workbench: terminal, SFTP file management, server metrics, Docker/Compose, and an AI/CLI proxy with owner-approved operations or time-limited sessions. Native Go + MyGo UI, no account, no hosted credentials. Developer preview, not released.
 

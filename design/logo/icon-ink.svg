@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>SmallSSH</title>
+  <defs>
+    <filter id="shadow" color-interpolation-filters="sRGB" x="-12%" y="-10%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#0A2632" flood-opacity=".18"/>
+    </filter>
+  </defs>
+  <path fill="#FAF7F0" stroke="#DFDAD1" stroke-width="2" filter="url(#shadow)"
+        d="M391 102 H633
+             C731 102 780 102 833 134 C857 149 875 167 890 191 C922 244 922 293 922 391
+             V633 C922 731 922 780 890 833 C875 857 857 875 833 890 C780 922 731 922 633 922
+             H391 C293 922 244 922 191 890 C167 875 149 857 134 833 C102 780 102 731 102 633
+             V391 C102 293 102 244 134 191 C149 167 167 149 191 134 C244 102 293 102 391 102 Z"/>
+  <g transform="translate(100 100) scale(.8046875)">
+    <path id="shield" fill="#221B16"
+        d="M479 157 Q512 139 545 157
+             Q659 218 777 239 C805 244 818 261 818 289 V410
+             Q818 472 808 523 H580 Q563 523 551 533 L479 593
+             Q463 607 485 607 H784 Q719 779 539 858 Q512 870 485 858
+             Q303 778 239 604 L418 456 Q432 444 418 432 L218 267
+             Q224 246 249 241 Q364 221 479 157 Z
+             M206 362 Q206 351 215 358 L311 437 Q319 444 311 451 L222 524 Q214 531 212 520 Q206 473 206 410 Z"/>
+  </g>
+</svg>

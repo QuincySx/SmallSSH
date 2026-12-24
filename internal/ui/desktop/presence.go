@@ -3,8 +3,6 @@ package desktop
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 
 	"github.com/egoist/mygo"
@@ -84,18 +82,14 @@ func (a *app) installPresence() {
 		}, focus: func() { a.win.Focus() },
 		post: a.postUI, save: a.applyBehaviorPreferences,
 		createTray: func() (presenceTray, error) {
-			resources, err := mygo.App.Path(mygo.PathResources)
-			if err != nil {
-				return nil, err
-			}
-			icon, err := os.ReadFile(filepath.Join(resources, "icon.png"))
-			if err != nil {
-				return nil, err
-			}
 			show := &mygo.MenuItem{Label: tr(nil, "显示窗口"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showFromPresence() }}
 			lock := &mygo.MenuItem{Label: tr(nil, "立即锁定"), Click: func(*mygo.MenuItem, *mygo.Window) { a.lock() }}
 			quit := &mygo.MenuItem{Label: tr(nil, "退出应用"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}
-			tray, err := mygo.NewTray(mygo.TrayOptions{ID: "ssh-client-workbench", Icon: icon, IconIsTemplate: false, ToolTip: applicationName, Menu: mygo.NewMenu([]*mygo.MenuItem{show, lock, quit})})
+			opts, err := trayOptions(mygo.NewMenu([]*mygo.MenuItem{show, lock, quit}))
+			if err != nil {
+				return nil, err
+			}
+			tray, err := mygo.NewTray(opts)
 			if err != nil {
 				return nil, err
 			}
