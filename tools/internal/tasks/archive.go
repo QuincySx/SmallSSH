@@ -39,8 +39,8 @@ func runArchive(args []string) error {
 	defer out.Close()
 	for _, target := range targets {
 		name := target.goos + "-" + target.goarch
-		destination := filepath.Join("build", "dist", "smallssh-"+name+".tar.gz")
-		if err := archiveDirectory(filepath.Join("build", name), destination); err != nil {
+		destination := filepath.Join("build", "dist", "smallssh"+project.ArchiveSuffix+"-"+name+".tar.gz")
+		if err := archiveDirectory(filepath.Join(project.BundleDir, name), destination); err != nil {
 			return fmt.Errorf("%s 归档失败：%w", target, err)
 		}
 		fmt.Fprintln(out, "已归档："+destination)

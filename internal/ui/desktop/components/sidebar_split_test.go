@@ -29,9 +29,9 @@ func TestSidebarSplitPreservesContentIdentityAndInputAcrossWidths(t *testing.T) 
 		}
 		tt.Type("x")
 		input, _ := tt.Find("work input")
-		wantX := float32(228)
+		wantX := float32(220) + WorkspaceGap
 		if compact {
-			wantX = RailWidth + 8
+			wantX = RailWidth + WorkspaceGap
 		}
 		if input.X != wantX || input.W != 1000-wantX {
 			t.Fatal("content did not use exactly the remaining space", slim, input)

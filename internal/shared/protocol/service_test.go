@@ -41,7 +41,7 @@ func TestServiceContractUsesLowerCamelCase(t *testing.T) {
 		message.Status.UnlockNoticeUntil == nil || !message.Status.UnlockNoticeUntil.Equal(noticeUntil) {
 		t.Fatalf("service message round trip changed status: %#v", message)
 	}
-	if ServiceProtocolMajor != 1 || ServiceProtocolMinor != 3 {
+	if ServiceProtocolMajor != 1 || ServiceProtocolMinor != 5 {
 		t.Fatalf("unexpected service protocol version %d.%d", ServiceProtocolMajor, ServiceProtocolMinor)
 	}
 	raw, err = json.Marshal(ServiceMessage{QuickUnlock: []byte("e"), QuickUnlockState: &QuickUnlockState{Available: true, Expires: started}})

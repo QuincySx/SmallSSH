@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ func TestFileUploadConflictRequiresConfirmationAndPreservesPreviousFile(t *testi
 	if err := h.a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: profile}, h.server.OwnerVault()); err != nil {
 		t.Fatal(err)
 	}
+	h.a.connections = h.server.OwnerVault().Summaries()
 	h.a.transfers = transfer.New(h.dir)
 	h.ui = ui.NewTester(func(c *ui.Context) { h.a.promptForHost(c, dialogHostMain) }, 820, 420)
 	source := writeUploadFixture(t, "existing.txt")
@@ -49,7 +51,7 @@ func TestFileUploadConflictRequiresConfirmationAndPreservesPreviousFile(t *testi
 		}
 	}
 	writeRemote("previous file")
-	h.a.queueUploadPaths(profile.ID, testserver.RemotePath(destination), connectcfg.RouteSelection{}, []string{source})
+	h.a.queueUploadPaths(h.a.fileTarget(profile.ID, connectcfg.RouteSelection{}, nil), testserver.RemotePath(destination), []string{source})
 	waitForConflict := func() {
 		t.Helper()
 		h.wait(func() bool { return h.a.prompt.open || h.a.status != "" })
@@ -153,4 +155,31 @@ func TestNativeDropUploadsToRemoteFolderAndEmptyDirectory(t *testing.T) {
 		}
 	}
 	t.Fatal("drop in empty space missed the current remote directory", a.jobs)
+}
+
+func TestTransferPreparationIsIndependentAndKeepsOtherValidEntries(t *testing.T) {
+	a, p, finish := uploadFixture(t)
+	stale := a.transferJobsVersion.Add(1)
+	good := writeUploadFixture(t, "valid.txt")
+	bad := filepath.Join(t.TempDir(), "missing")
+	a.selectPaneUpload(p, func() ([]string, error) { return nil, nil })
+	if a.busy || !a.uploadPickerOpen {
+		t.Fatal("picker locked other operations")
+	}
+	a.queueUploadPaths(a.fileTarget(p.endpoint, p.route, p.browser()), "/one", []string{bad, good})
+	a.queueUploadPaths(a.fileTarget(p.endpoint, p.route, p.browser()), "/two", []string{good})
+	if a.busy || a.preparingTransfers != 3 || a.transfersOpen {
+		t.Fatal("transfer preparation blocked the workspace or stole focus")
+	}
+	for range 3 {
+		finish()
+	}
+	if len(a.jobs) != 2 || a.transfersOpen || a.preparingTransfers != 0 || !strings.Contains(a.transferHistoryError, "missing") {
+		t.Fatal("concurrent batches lost jobs or failure feedback", a.jobs, a.transferHistoryError)
+	}
+	jobs := a.jobs
+	a.applyTransferJobs(stale, nil)
+	if len(a.jobs) != len(jobs) {
+		t.Fatal("a stale scan replaced a newer job list")
+	}
 }

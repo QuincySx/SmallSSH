@@ -18,8 +18,13 @@ func (a *app) runningTunnels() []*tunnelRun {
 }
 
 func stopTunnel(run *tunnelRun) {
-	run.openWebsite, run.ready = false, false
-	if run.cancel != nil {
+	if run.stopping || !run.running {
+		return
+	}
+	run.openWebsite, run.ready, run.stopping = false, false, true
+	if run.requestStop != nil {
+		run.requestStop()
+	} else if run.cancel != nil {
 		run.cancel()
 	}
 	run.status = tr(nil, "正在停止…")
@@ -59,7 +64,7 @@ func (a *app) tunnelActivity(c *ui.Context) {
 		}
 		for _, run := range a.runningTunnels() {
 			label := tr(c, "停止 ") + a.tunnelServerName(run.host) + " · " + tr(c, run.label()) + " · " + run.address
-			if m.Item(label).ID(run.requestID).Disabled(run.status == tr(nil, "正在停止…")).Chosen() {
+			if m.Item(label).ID(run.requestID).Chosen() {
 				stopTunnel(run)
 			}
 		}

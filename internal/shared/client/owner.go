@@ -61,30 +61,18 @@ func (c Client) DecideReviewedWithTerms(ctx context.Context, r approval.Request,
 	if !HasOwnerProof(v) {
 		return approval.ErrDenied
 	}
-	if skipMediumReview {
-		if !allow || revoke || r.Operation.Kind != "grant" || r.Operation.Grant.Permission != "guarded" {
-			return approval.ErrDenied
-		}
+	if revoke && skipMediumReview {
+		return approval.ErrDenied
 	}
-	if allow && !revoke && r.Operation.Kind == "grant" {
-		r.Operation.Grant.SkipMediumReview = skipMediumReview
-	}
-	if allow && !revoke && lifetimeSeconds > 0 {
-		if r.Operation.Kind != "grant" {
-			// A one-shot operation has no session duration; ignore the value
-			// instead of refusing an otherwise valid decision.
-			lifetimeSeconds = 0
-		} else {
-			r.Operation.Grant.LifetimeSeconds = lifetimeSeconds
-			if idleSeconds > 0 && idleSeconds <= lifetimeSeconds {
-				r.Operation.Grant.IdleSeconds = idleSeconds
-			}
-			if r.Operation.Grant.IdleSeconds > lifetimeSeconds {
-				r.Operation.Grant.IdleSeconds = lifetimeSeconds
-			}
-		}
-	} else {
+	if !allow || revoke || r.Operation.Kind != "grant" {
 		lifetimeSeconds = 0
+	}
+	if !revoke {
+		var err error
+		r, err = approval.ReviewedTerms(r, allow, lifetimeSeconds, idleSeconds, skipMediumReview)
+		if err != nil {
+			return err
+		}
 	}
 	var proof []byte
 	var e error
@@ -98,8 +86,30 @@ func (c Client) DecideReviewedWithTerms(ctx context.Context, r approval.Request,
 	if e != nil {
 		return e
 	}
-	_, e = c.Call(ctx, protocol.Message{Action: action, ID: r.ID, Allow: allow, TTL: lifetimeSeconds, Idle: idleSeconds, SkipMediumReview: skipMediumReview, Proof: proof})
+	var certificate []byte
+	if src, ok := v.(interface{ InitialReviewCertificate() []byte }); ok && !revoke && r.InitialGrant() {
+		certificate = src.InitialReviewCertificate()
+	}
+	var denial []byte
+	if src, ok := v.(interface{ DenialCertificate() []byte }); ok && !allow && !revoke && r.PendingExternalOperation() {
+		denial = src.DenialCertificate()
+	}
+	_, e = c.Call(ctx, protocol.Message{OperationReviewCertificate: denial, InitialReviewCertificate: certificate, Action: action, ID: r.ID, Allow: allow, TTL: lifetimeSeconds, Idle: idleSeconds, SkipMediumReview: skipMediumReview, Proof: proof})
 	return e
+}
+
+// DecideUnlockedCommand completes the one command the user selected while
+// unlocking. Both the live owner's signature and the command certificate are required.
+func (c Client) DecideUnlockedCommand(ctx context.Context, r approval.Request, owner OwnerProof, certificate []byte) error {
+	if !r.LockedCommand() || !HasOwnerProof(owner) || len(certificate) == 0 {
+		return approval.ErrDenied
+	}
+	proof, err := approval.DecisionProof(r, true, owner.Proof)
+	if err != nil {
+		return err
+	}
+	_, err = c.Call(ctx, protocol.Message{Action: "decide", ID: r.ID, Allow: true, Proof: proof, OperationReviewCertificate: certificate})
+	return err
 }
 
 // Describe quotes terminal control characters so an untrusted request cannot
@@ -116,6 +126,9 @@ func (c Client) PutProfile(ctx context.Context, p vault.Profile, pass []byte) er
 	challenge, e := c.Call(ctx, protocol.Message{Action: "profileChallenge"})
 	if e != nil {
 		return e
+	}
+	if challenge.Version == 0 {
+		p.HostKeyAlgorithm = ""
 	}
 	proof, e := protocol.ProfileProof(challenge.ID, p, v.Proof)
 	if e != nil {
@@ -224,6 +237,9 @@ func (c Client) PutDetails(ctx context.Context, d vault.Summary, owner OwnerProo
 	challenge, e := c.Call(ctx, protocol.Message{Action: "profileChallenge"})
 	if e != nil {
 		return e
+	}
+	if challenge.Version == 0 {
+		d.HostKeyAlgorithm = ""
 	}
 	b, _ := json.Marshal(d)
 	proof, e := owner.Proof(append([]byte("ssh-client/profile-details/v1\x00"+challenge.ID+"\x00"), b...))

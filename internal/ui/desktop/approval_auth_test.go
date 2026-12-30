@@ -238,7 +238,7 @@ func TestApprovalAutomaticReadinessInterruptionRetriesOnce(t *testing.T) {
 	awaitApprovalValue(t, h.started)
 	h.results <- approvalAuthResult{err: notReady}
 	awaitApprovalValue(t, h.ui)()
-	if h.state.status == "" || !h.state.passwordMode {
+	if h.state.status != "" || !h.state.passwordMode {
 		t.Fatal("the second readiness interruption did not offer the master password")
 	}
 	h.state.queueAutomatic(h.request, approvalReady(), func() time.Time { return retryAt.Add(time.Hour) }, post, current)
@@ -493,5 +493,25 @@ func TestApprovalTypingPasswordCancelsEmbeddedTouchIDInPlace(t *testing.T) {
 	tt.Key(0, ui.KeyEnter)
 	if passwordApprovals != 1 {
 		t.Fatal("password did not submit after an in-place biometric cancellation")
+	}
+}
+
+func TestApprovalBiometricMismatchFocusesPasswordWithoutSubmitting(t *testing.T) {
+	for _, failure := range []error{systemauth.ErrFingerprintNotRecognized, &systemauth.EmbeddedError{Code: "authenticationFailed"}} {
+		h := newApprovalAuthHarness(t)
+		a, _ := reviewFixture("full")
+		a.authStatus = systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}
+		tt := ui.NewTester(func(c *ui.Context) {
+			a.approvalPrompt(c, h.request, h.state, func(bool, bool) {}, func() {})
+		}, 420, approvalWindowHeight)
+		h.state.start(h.request, true, true, true)
+		awaitApprovalValue(t, h.started)
+		h.results <- approvalAuthResult{err: failure}
+		awaitApprovalValue(t, h.ui)()
+		tt.Frame()
+		tt.Type("synthetic")
+		if !h.state.passwordMode || !h.state.autoAttempted || h.state.status != "" || h.state.password != "synthetic" || len(h.submitted) != 0 || h.done != 0 {
+			t.Fatal("mismatch must focus password without a notice, approval or retry")
+		}
 	}
 }

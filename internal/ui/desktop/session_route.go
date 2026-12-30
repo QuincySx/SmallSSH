@@ -63,23 +63,3 @@ func (a *app) activeFileRoute() connectcfg.RouteSelection {
 	}
 	return connectcfg.RouteSelection{}
 }
-
-func (a *app) fileRoute(endpoint string, explicit ...connectcfg.RouteSelection) connectcfg.RouteSelection {
-	if len(explicit) != 0 {
-		return explicit[0]
-	}
-	if p := a.activeFilePane; p != nil && p.endpoint == endpoint {
-		return p.route
-	}
-	if endpoint == a.activeFileEndpoint() {
-		return a.activeFileRoute()
-	}
-	return connectcfg.RouteSelection{}
-}
-
-func transferRoute(from string, source, destination connectcfg.RouteSelection) connectcfg.RouteSelection {
-	if from == localEndpoint {
-		return destination
-	}
-	return source
-}

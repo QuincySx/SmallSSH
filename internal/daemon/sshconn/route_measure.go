@@ -36,7 +36,7 @@ func MeasureRoutes(parent context.Context, route []vault.Profile) ([]RouteMeasur
 			} else {
 				network.Relay = ""
 			}
-			identity, e := ProbeRoute(ctx, target.Host, target.Port, network, hops)
+			identity, e := probeRoute(ctx, target.Host, target.Port, network, hops, target.HostKeyAlgorithm)
 			if e == nil && identity.Fingerprint != target.Fingerprint {
 				e = errors.New("候选路径的目标主机指纹不匹配，未认证也未推荐该路径")
 			}

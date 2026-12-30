@@ -36,10 +36,25 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # A manual run can target any ref, independently of the merge checks.
+      # Verify both configurations on this checkout before creating archives.
+      # Run one package at a time so timing-sensitive suites do not compete.
+      - name: Check and scan the default build
+        run: |
+          go run ./tools check -serial -nocache
+          go run ./tools security -snapshot -platform "$SMALLSSH_PLATFORM"
+      - name: Check and scan the proxy core build
+        run: |
+          go run -tags with_proxy_core ./tools check -serial -nocache
+          go run -tags with_proxy_core ./tools security -snapshot -platform "$SMALLSSH_PLATFORM"
       - name: go run ./tools build
         run: go run ./tools build -platform "$SMALLSSH_PLATFORM"
       - name: One tarball per platform
         run: go run ./tools archive -platform "$SMALLSSH_PLATFORM"
+      - name: Build and archive with proxy core support
+        run: |
+          go run -tags with_proxy_core ./tools build -platform "$SMALLSSH_PLATFORM"
+          go run -tags with_proxy_core ./tools archive -platform "$SMALLSSH_PLATFORM"
       - uses: actions/upload-artifact@v7
         with:
           name: smallssh-dist

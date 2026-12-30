@@ -1,4 +1,4 @@
-//go:build with_utls && with_quic && !with_grpc
+//go:build with_proxy_core && !with_grpc
 
 package netroute
 

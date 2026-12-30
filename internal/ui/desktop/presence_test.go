@@ -4,6 +4,8 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/egoist/mygo"
 )
 
 type fakePresenceTray struct{ events *[]string }
@@ -25,8 +27,9 @@ func fakePresence(a *app, events *[]string) {
 				*events = append(*events, "dock-off")
 			}
 		},
-		hide: func() { *events = append(*events, "hide") }, mainNeedsRestore: func() bool { return true }, show: func() { *events = append(*events, "show") }, focus: func() { *events = append(*events, "focus") },
-		post: func(f func()) { f() }, save: func(p behaviorPreferences) error { *events = append(*events, "save"); a.behavior = p; return nil },
+		showUnlockPanel: func() { *events = append(*events, "panel") },
+		hide:            func() { *events = append(*events, "hide") }, mainNeedsRestore: func() bool { return true }, show: func() { *events = append(*events, "show") }, focus: func() { *events = append(*events, "focus") },
+		quit: func() { *events = append(*events, "quit") }, save: func(p behaviorPreferences) error { *events = append(*events, "save"); a.behavior = p; return nil },
 	}
 }
 
@@ -77,22 +80,15 @@ func TestPresenceEntryTransactionAndFailures(t *testing.T) {
 func TestPresenceCloseQuitVetoAndRestore(t *testing.T) {
 	a := &app{appShell: appShell{behavior: behaviorPreferences{BackgroundMode: "application"}}}
 	var events []string
-	var pending []func()
 	fakePresence(a, &events)
-	a.presence.effects.post = func(f func()) { pending = append(pending, f) }
 	if !a.presenceClose(func() { events = append(events, "prevent") }) || !reflect.DeepEqual(events, []string{"prevent", "hide", "dock-on"}) {
 		t.Fatal("normal close did not hide", events)
 	}
-	a.beginPresenceQuit()
-	if a.presenceClose(func() { events = append(events, "prevent") }) {
+	a.beforeQuit(&mygo.QuitEvent{})
+	if !a.presence.quitting || a.presenceClose(func() { events = append(events, "prevent") }) {
 		t.Fatal("quit was vetoed")
 	}
-	a.beginPresenceQuit()
-	pending[0]()
-	if !a.presence.quitting || a.presenceClose(func() { events = append(events, "prevent") }) {
-		t.Fatal("old reset changed a newer quit")
-	}
-	pending[1]()
+	a.quitCanceled()
 	if !a.presenceClose(func() { events = append(events, "prevent") }) {
 		t.Fatal("veto did not restore close behavior")
 	}
@@ -166,7 +162,7 @@ func TestPresenceActivateRestoresMainEvenWhenOtherWindowVisible(t *testing.T) {
 	}
 }
 
-func TestPresenceBackgroundKeepsApprovalQueuedUntilUserRestores(t *testing.T) {
+func TestResidentApprovalCanPromptWithoutRestoringWorkbench(t *testing.T) {
 	a, r, now := popupFixture()
 	a.behavior.BackgroundMode = "application"
 	a.requests = append(a.requests, r)
@@ -175,16 +171,16 @@ func TestPresenceBackgroundKeepsApprovalQueuedUntilUserRestores(t *testing.T) {
 	if !a.presenceClose(func() {}) || !a.presence.backgrounded {
 		t.Fatal("close did not enter background")
 	}
-	if _, ok := a.nextApprovalPopup(now); ok || a.notified[approvalNoticeKey(r)] {
-		t.Fatal("background request consumed a notification")
+	events = nil
+	if got, ok := a.nextApprovalPopup(now); !ok || got.ID != r.ID || !a.presence.backgrounded || len(events) != 0 {
+		t.Fatal("resident approval must be eligible without restoring the workbench", events)
 	}
-	a.showApproval(r) // The background guard must return before native UI calls.
 	a.showFromPresence()
 	if a.presence.backgrounded {
 		t.Fatal("explicit restore did not leave background")
 	}
-	if got, ok := a.nextApprovalPopup(now); !ok || got.ID != r.ID {
-		t.Fatal("restored request did not become eligible")
+	if _, ok := a.nextApprovalPopup(now); ok {
+		t.Fatal("restoring repeated the notification")
 	}
 }
 

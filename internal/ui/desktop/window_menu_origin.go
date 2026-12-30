@@ -32,12 +32,12 @@ func (a *app) captureWindowMenuOrigin() windowMenuOrigin {
 	return origin
 }
 func (a *app) runHostedWindowMenuAction(action menuAction, origin windowMenuOrigin) {
-	if origin.generation != a.epoch.Load() {
+	if origin.generation != a.epoch.Load() || a.departure != nil {
 		return
 	}
 	close := action.shortcut == "Cmd+W" || action.shortcut == "Ctrl+Shift+W"
 	if !close {
-		a.runMenu(action.run)
+		a.runWindowMenuAction(action, false, origin.sequence)
 		return
 	}
 	switch origin.host {

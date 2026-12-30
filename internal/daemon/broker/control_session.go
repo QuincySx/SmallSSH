@@ -83,7 +83,7 @@ func (s *Server) ctlDelegationChallenge(q Message, channel *callerChannel) (Mess
 	challenge, e := s.auth.approvals.DelegationChallengeForChannel(q.ID, q.Operation, time.Duration(q.TTL)*time.Second, destination.id)
 	if e != nil {
 		if !errors.Is(e, approval.ErrSessionExpired) && !errors.Is(e, approval.ErrSessionRenewing) {
-			e = s.recordRefusal(q.Operation, q.ID, "scope_denied", p.Name, e)
+			e = s.recordRefusal(q.Operation, q.ID, "scope_denied", p.Name, e, peer)
 		}
 		return Message{}, e
 	}
@@ -115,6 +115,9 @@ func (s *Server) ctlDelegate(q Message, channel *callerChannel) (Message, error)
 	if e != nil {
 		if errors.Is(e, approval.ErrReviewPending) {
 			return Message{}, e
+		}
+		if errors.Is(e, approval.ErrContextHighRisk) {
+			return Message{}, s.recordRefusal(op, parent, "high_risk_operation", p.Name, e, peer)
 		}
 		return Message{}, recordAuthorityFailure(op, parent, "invalid_authority", e)
 	}
@@ -227,7 +230,7 @@ func (s *Server) ctlRequest(q Message, channel *callerChannel) (Message, error) 
 	}
 	r, t, e := s.auth.approvals.CreateFromPeer(q.Operation, time.Duration(q.TTL)*time.Second, bucket, peer)
 	if e != nil {
-		return Message{}, s.recordRefusal(q.Operation, "", "invalid_operation", p.Name, e)
+		return Message{}, s.recordRefusal(q.Operation, "", "invalid_operation", p.Name, e, peer)
 	}
 	s.bindRequest(channel, r.ID)
 	if r.Operation.Kind == "grant" {

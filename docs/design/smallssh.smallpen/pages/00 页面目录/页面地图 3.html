@@ -27,7 +27,7 @@
         <p data-name="名称" class="w-full text-text type-section">工作区设置</p>
         <p data-name="入口" class="w-full text-muted type-detail">入口：设置→工作区</p>
         <p data-name="操作" class="w-full text-text type-detail">操作：语言、侧栏和工具显隐、停靠位置、画布 / 标签聚合、恢复默认布局</p>
-        <p data-name="状态" class="w-full text-muted type-detail">状态：明暗/语言切换、布局恢复确认相关状态；分段选择的当前项用强调色浅底与强调色文字标出</p>
+        <p data-name="状态" class="w-full text-muted type-detail">状态：语言与布局分组显示，设置行最小高度48，分段选择以青蓝底色和文字标出当前项，保留明暗主题、语言切换与恢复确认</p>
         <p data-name="边界" class="w-full text-muted type-detail">边界：自定义主题/字体/快捷键设置尚未实现</p>
         <p data-name="源码" class="w-full text-muted type-detail">源码：internal/ui/desktop/settings.go; internal/ui/desktop/settings_language.go</p>
         <p data-name="画布" class="w-full text-accent type-detail">画布：08 设置 / 工作区</p>
@@ -36,16 +36,16 @@
         <p data-name="名称" class="w-full text-text type-section">安全与解锁</p>
         <p data-name="入口" class="w-full text-muted type-detail">入口：设置→安全与解锁</p>
         <p data-name="操作" class="w-full text-text type-detail">操作：保险库闲置锁定与新CLI会话默认闲置断开分别配置开关和等待时间；快速解锁（默认开）：关闭无需密码并立即清除，开启或立即启用需确认主密码；重新检测、本机代理身份与CLI配对</p>
-        <p data-name="状态" class="w-full text-muted type-detail">状态：不可用、已就绪、下次用主密码解锁后生效、已关闭、验证中、取消、密码错误、系统验证反馈</p>
+        <p data-name="状态" class="w-full text-muted type-detail">状态：闲置锁定、会话断开、快速解锁和本机代理身份分别成组。快速解锁可显示不可用、已就绪、下次用主密码解锁后生效、已关闭、验证中、取消、密码错误及系统验证反馈</p>
         <p data-name="边界" class="w-full text-muted type-detail">边界：设备/平台可用性不同；快速解锁记录只在本机后台内存、绑定桌面程序身份，开机/更新/48小时需主密码；CLI 不使用系统验证；不等同服务器登录公钥</p>
-        <p data-name="源码" class="w-full text-muted type-detail">源码：internal/ui/desktop/workspace.go; internal/ui/desktop/quick_unlock.go; internal/ui/desktop/idle.go; internal/ui/desktop/settings.go; internal/daemon/service/quick_unlock.go</p>
+        <p data-name="源码" class="w-full text-muted type-detail">源码：internal/ui/desktop/workspace.go; internal/ui/desktop/quick_unlock.go; internal/ui/desktop/idle.go; internal/ui/desktop/settings.go; internal/ui/desktop/settings_idle.go; internal/daemon/service/quick_unlock.go</p>
         <p data-name="画布" class="w-full text-accent type-detail">画布：08 设置 / 安全与解锁</p>
       </div>
       <div data-name="settings-presence" class="flex flex-col gap-space-xs p-space-md w-full bg-subtle rounded-control">
         <p data-name="名称" class="w-full text-text type-section">运行与后台</p>
         <p data-name="入口" class="w-full text-muted type-detail">入口：设置→运行与后台</p>
         <p data-name="操作" class="w-full text-text type-detail">操作：驻留方式、窗口关闭行为、托盘/Dock等系统可用选项</p>
-        <p data-name="状态" class="w-full text-muted type-detail">状态：托盘不可用、后台关闭、平台差异；保存失败只显示本页错误并可关闭，不再混入应用其他状态提示</p>
+        <p data-name="状态" class="w-full text-muted type-detail">状态：关闭行为与可用的驻留入口分组显示。托盘不可用、后台关闭、平台差异；保存失败只显示本页错误并可关闭，不再混入应用其他状态提示</p>
         <p data-name="边界" class="w-full text-muted type-detail">边界：独立后台架构仍有后续需求，勿等同UDP加速</p>
         <p data-name="源码" class="w-full text-muted type-detail">源码：internal/ui/desktop/settings_presence.go; internal/ui/desktop/presence.go</p>
         <p data-name="画布" class="w-full text-accent type-detail">画布：08 设置 / 运行与后台</p>
@@ -57,7 +57,7 @@
         <p data-name="名称" class="w-full text-text type-section">本机代理身份配对</p>
         <p data-name="入口" class="w-full text-muted type-detail">入口：安全与解锁→信任本机代理</p>
         <p data-name="操作" class="w-full text-text type-detail">操作：核对/复制公钥指纹；确认替换本机代理配对</p>
-        <p data-name="状态" class="w-full text-muted type-detail">状态：首次配对、不同身份、错误</p>
+        <p data-name="状态" class="w-full text-muted type-detail">状态：首次配对、不同身份、错误，等宽指纹可选择复制</p>
         <p data-name="边界" class="w-full text-muted type-detail">边界：仅信任本机代理，不授予服务器访问</p>
         <p data-name="源码" class="w-full text-muted type-detail">源码：internal/ui/desktop/workspace.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go</p>
         <p data-name="画布" class="w-full text-accent type-detail">画布：08 设置 / 本机 CLI 配对确认</p>

@@ -93,6 +93,7 @@ type fileMenuLocation struct {
 	endpoint string
 	browser  *directoryBrowser
 	dir      string
+	target   fileTarget
 }
 
 type fileContextPopup struct {
@@ -134,7 +135,8 @@ func (a *app) fileContextPopupValid(p *filePane, popup *fileContextPopup) bool {
 		return false
 	}
 	for i, location := range popup.locations {
-		if panes[i] != location.pane || location.pane.endpoint != location.endpoint || location.pane.browser() != location.browser || location.browser.dir != location.dir {
+		if panes[i] != location.pane || location.pane.endpoint != location.endpoint || location.pane.browser() != location.browser || location.browser.dir != location.dir ||
+			!location.target.matches(a.fileTarget(location.endpoint, location.pane.route, location.browser)) {
 			return false
 		}
 	}
@@ -165,6 +167,13 @@ func (a *app) fileCellContextMenu(c *ui.Context, cell ui.Element, p *filePane, b
 				p.contextPopup.open = false
 				p.contextPopup = nil
 			}
+			if event.Mods&ui.Shift != 0 && b.dir == dir && row < len(b.fileRows) && b.fileRows[row].Name == name {
+				b.rememberRangeAnchor()
+				b.selectFileRange(row, event.Mods&ui.Cmd != 0)
+				p.focusList = true
+				return true
+			}
+			b.rangeAnchor = ""
 			return false
 		}
 		if event.Button != 1 {
@@ -182,13 +191,15 @@ func (a *app) fileCellContextMenu(c *ui.Context, cell ui.Element, p *filePane, b
 		if !b.chosen.Has(name) {
 			b.chosen.Clear()
 			b.chosen.Add(name)
-			b.selected, b.anchor = row, row
+			b.table.Choose(row)
+			b.rangeAnchor = ""
 		}
 		a.activeFilePane = p
 		popup := &fileContextPopup{open: true, row: row, col: col, x: event.X, y: event.Y, endpoint: p.endpoint, browser: b, dir: dir, name: name,
 			files: slices.Clone(chosenFiles(b)), generation: generation, online: online, sequence: b.seq, tool: tool, source: source, focusPending: true}
 		for _, pane := range a.fileLayout.panes() {
-			popup.locations = append(popup.locations, fileMenuLocation{pane, pane.endpoint, pane.browser(), pane.browser().dir})
+			browser := pane.browser()
+			popup.locations = append(popup.locations, fileMenuLocation{pane, pane.endpoint, browser, browser.dir, a.fileTarget(pane.endpoint, pane.route, browser)})
 		}
 		menu := &fileMenu{run: &fileMenuRun{}}
 		a.fileContextActions(menu, p, dir, popup.files)

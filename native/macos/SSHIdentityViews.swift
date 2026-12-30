@@ -1,19 +1,10 @@
 import AppKit
-import CoreText
 import LocalAuthentication
 import LocalAuthenticationEmbeddedUI
 import SwiftUI
 
-private let identityFontNames: [IdentityFontSource: String] = Dictionary(uniqueKeysWithValues: IdentityFontSource.allCases.compactMap { source in
-    guard let data = Data(base64Encoded: source.base64), let provider = CGDataProvider(data: data as CFData),
-          let font = CGFont(provider), let name = font.postScriptName else { return nil }
-    CTFontManagerRegisterGraphicsFont(font, nil)
-    return (source, name as String)
-})
-
-func identityFont(_ source: IdentityFontSource, size: CGFloat) -> Font {
-    if let name = identityFontNames[source] { return .custom(name, fixedSize: size) }
-    return .system(size: size, weight: source == .bold ? .bold : .regular, design: source == .mono ? .monospaced : .default)
+func identityReviewFont(size: CGFloat) -> NSFont {
+    NSFont(name: "JetBrainsMono-Regular", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
 }
 
 struct PendingRow: Identifiable {
@@ -47,6 +38,7 @@ struct IdentityAuthorizationView: View {
     let reviewIDs: Set<UInt64>
     let context: LAContext?
     let review: (Set<UInt64>) -> Void
+    let closeQueue: () -> Void
     let deny: () -> Void
     let authenticate: (Bool) -> Void
     let evaluate: (LAContext) -> Void
@@ -92,6 +84,7 @@ struct IdentityAuthorizationView: View {
                 }
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: T.windowRadius, style: .continuous))
         .onChange(of: reviewIDs) { _ in fingerprintsFor = nil }
         .onChange(of: rows.map(\.id)) { ids in
             if let row = fingerprintsFor, !ids.contains(row.id) { fingerprintsFor = nil }
@@ -103,7 +96,15 @@ struct IdentityAuthorizationView: View {
             if let first = selection.first {
                 approval(first, count: selection.count)
             } else {
-                heading("SSH 密钥使用授权", queueDescription)
+                HStack(spacing: T.small) {
+                    heading("SSH 密钥使用授权", queueDescription)
+                    Spacer(minLength: 0)
+                    Button(action: closeQueue) {
+                        Image(systemName: "xmark").font(T.button).foregroundStyle(T.muted(scheme))
+                            .frame(width: T.control, height: T.control).contentShape(Rectangle())
+                    }.buttonStyle(.plain).keyboardShortcut(.cancelAction)
+                        .accessibilityLabel("关闭待确认列表").help("关闭待确认列表")
+                }
                 ForEach(groups, id: \.key) { _, group in
                     if let first = group.first { requestGroup(first, rows: group) }
                 }
@@ -124,8 +125,8 @@ struct IdentityAuthorizationView: View {
 
     private func heading(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: T.fieldGap) {
-            line(Text(title), font: T.title, height: T.titleHeight, ink: T.text(scheme)).lineLimit(2).accessibilityAddTraits(.isHeader)
             line(Text(detail), font: T.hint, height: T.hintHeight, ink: T.muted(scheme))
+            line(Text(title), font: T.title, height: T.titleHeight, ink: T.text(scheme)).lineLimit(2).accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -137,7 +138,12 @@ struct IdentityAuthorizationView: View {
             requestCard(first, reviewing: true)
             divider
             HStack(spacing: T.small) {
-                action("拒绝", run: deny)
+                action("拒绝", fill: T.surface(scheme), run: deny)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: T.controlRadius)
+                            .strokeBorder(T.border(scheme), lineWidth: T.divider)
+                            .allowsHitTesting(false)
+                    }
                     .keyboardShortcut(.cancelAction)
                 Spacer(minLength: 0)
                 authenticationAction(first)
@@ -159,7 +165,7 @@ struct IdentityAuthorizationView: View {
                 }
             } else {
                 Button { authenticate(row.authentication == "biometry") } label: {
-                    Text("\u{E045}")
+                    Text(Image(systemName: "touchid"))
                         .font(T.fingerprintIcon)
                         .foregroundStyle(T.accent(scheme))
                         .frame(width: T.authAction, height: T.authAction)
@@ -200,7 +206,7 @@ struct IdentityAuthorizationView: View {
     private func requestCard(_ row: PendingRow, reviewing: Bool) -> some View {
         VStack(alignment: .leading, spacing: T.small) {
             HStack(spacing: T.small) {
-                Text("\u{E01B}").font(T.keyIcon).foregroundStyle(T.accent(scheme))
+                Text(Image(systemName: "key")).font(T.keyIcon).foregroundStyle(T.accent(scheme))
                     .frame(width: T.control, height: T.control)
                     .background(T.keyBadge(scheme), in: RoundedRectangle(cornerRadius: T.controlRadius))
                     .accessibilityHidden(true)
@@ -210,7 +216,7 @@ struct IdentityAuthorizationView: View {
                          height: reviewing ? T.titleHeight : T.keyNameHeight, ink: T.text(scheme))
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if !row.host.isEmpty {
-                    action("查看指纹") { fingerprintsFor = row }
+                    action("查看指纹", ink: T.accent(scheme)) { fingerprintsFor = row }
                 }
             }
             divider
@@ -220,7 +226,7 @@ struct IdentityAuthorizationView: View {
                 Spacer(minLength: 0)
                 if !row.detail.isEmpty {
                     caption(row.isLogin ? "登录账号" : "命名空间")
-                    value(row.detail)
+                    line(Text(row.detail), font: T.account, height: T.accountHeight, ink: T.text(scheme))
                 }
             }
             if row.isLogin {
@@ -353,7 +359,10 @@ private final class IdentityTouchIDHost: NSView {
 
 #if IDENTITY_QA
 @MainActor func identitySnapshots(_ directory: String) {
-    precondition(identityFontNames.count == IdentityFontSource.allCases.count, "SmallPen fonts did not load")
+    let font = identityReviewFont(size: 13)
+    let widths = ["iiii", "WWWW", "0O1l"].map { ($0 as NSString).size(withAttributes: [.font: font]).width }
+    precondition(widths.allSatisfy { abs($0 - widths[0]) < 0.01 }, "Signing details must use a fixed-width font")
+    print("Signing review font: \(font.fontName), four-character widths: \(widths)")
     let touchID = IdentityTouchIDHost(context: LAContext()) { _ in preconditionFailure("Offline QA must not authenticate") }
     touchID.setFrameSize(NSSize(width: IdentityTokens.authAction, height: IdentityTokens.authAction))
     touchID.layoutSubtreeIfNeeded()
@@ -370,7 +379,12 @@ private final class IdentityTouchIDHost: NSView {
         func snapshot<V: View>(_ view: V, _ state: String, _ width: Double, _ height: Double) {
             let renderer = ImageRenderer(content: view.frame(width: width, height: height).environment(\.colorScheme, scheme))
             guard let image = renderer.cgImage else { fatalError("无法离屏绘制 SSH 审批 \(state)") }
-            let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])!
+            let bitmap = NSBitmapImageRep(cgImage: image)
+            if state != "fingerprints" {
+                precondition(IdentityTokens.windowRadius == 16 && bitmap.colorAt(x: 0, y: 0)?.alphaComponent == 0)
+                precondition(bitmap.colorAt(x: image.width / 2, y: 1)?.alphaComponent == 1)
+            }
+            let data = bitmap.representation(using: .png, properties: [:])!
             let name = "\(state)-\(scheme == .dark ? "dark" : "light").png"
             let path = URL(fileURLWithPath: directory, isDirectory: true).appendingPathComponent(name)
             try! data.write(to: path)
@@ -382,7 +396,7 @@ private final class IdentityTouchIDHost: NSView {
             ("single", [pair[0]], [1], 480.0, 266.0),
             ("unknown", [request(1, host: "")], [1], 480.0, 316.0)
         ] {
-            var screen = IdentityAuthorizationView(rows: rows, reviewIDs: ids, context: nil, review: { _ in },
+            var screen = IdentityAuthorizationView(rows: rows, reviewIDs: ids, context: nil, review: { _ in }, closeQueue: {},
                                                    deny: {}, authenticate: { _ in }, evaluate: { _ in }, scrolls: false)
             snapshot(screen, state, width, height)
             if state == "group" {

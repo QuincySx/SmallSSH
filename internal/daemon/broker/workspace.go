@@ -50,7 +50,7 @@ func (s *Server) workspaceRead(q Message, channel *callerChannel) (Message, erro
 		return s.workspaceSnippetPage(q.Workspace)
 	case workspaceKindServerNote:
 		return s.workspaceServerNote(q.Workspace)
-	case workspaceKindHistory:
+	case workspaceKindHistory, "parameter-sets":
 		return s.workspaceParameterHistory(q.Workspace)
 	default:
 		return Message{}, errors.New("未知的工作区查询类型")
@@ -130,6 +130,9 @@ func (s *Server) workspaceParameterHistory(q *protocol.WorkspaceQuery) (Message,
 	if !workspaceSystemValid(q.System) {
 		return Message{}, errors.New("系统类型无效")
 	}
+	if q.Kind == "parameter-sets" {
+		return Message{WorkspaceResult: &protocol.WorkspaceResult{ParameterSets: s.store.vault.ParameterSets(q.CommandID, q.Target, q.System)}}, nil
+	}
 	if q.Parameter < 0 || q.Parameter >= snippet.MaxArgs {
 		return Message{}, fmt.Errorf("参数序号必须为 0 至 %d", snippet.MaxArgs-1)
 	}
@@ -160,13 +163,5 @@ func workspaceTargetValid(target string) bool {
 }
 
 func workspaceSystemValid(system string) bool {
-	if system == snippet.OSDefault {
-		return true
-	}
-	for _, candidate := range snippet.SystemKeys() {
-		if candidate == system {
-			return true
-		}
-	}
-	return false
+	return system == snippet.OSDefault || snippet.ValidSystemKey(system)
 }

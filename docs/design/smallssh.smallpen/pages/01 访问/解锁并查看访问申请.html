@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>解锁并查看访问申请</title>
+  <link rel="stylesheet" href="../../tokens.css">
+</head>
+<body class="flex flex-col gap-vault-section p-vault-card w-unlock-review-card h-fit bg-vaultsurface rounded-panel">
+  <div data-name="身份标题" class="flex flex-col items-center gap-vault-heading w-full">
+    <img data-name="SmallSSH 标志" src="../../assets/smallssh.svg" class="w-vault-logo h-vault-logo">
+    <p data-name="标题" class="text-text type-vaulttitle">「smallssh」请求访问服务器</p>
+    <p data-name="说明" class="w-full text-muted type-body text-center">解锁后核对服务器，再决定是否同意。</p>
+  </div>
+  <div data-name="授权范围" class="flex flex-col w-full gap-native-field py-approval-panel px-space-md bg-surface border border-approval-border rounded-window-panel">
+    <div data-name="目标行" class="flex flex-row w-full items-center gap-native-field h-approval-card-heading">
+      <p data-name="目标服务器" class="type-review-value text-text flex-1">连接 ID · fixture</p>
+      <p data-name="详情" class="w-approval-card-toggle type-native-action-icon text-muted text-center"></p>
+    </div>
+    <p data-name="允许范围" class="type-native-small text-text">限时受控</p>
+  </div>
+  <div data-name="认证字段" class="flex flex-col gap-space-md w-full">
+    <sp-use component="解锁密码框" props="状态: 焦点; 系统验证: 可用" data-name="主密码" class="w-full">
+      <p data-name="占位文字">输入主密码</p>
+    </sp-use>
+  </div>
+  <div data-name="审批操作" class="flex flex-row items-center gap-space-sm w-full">
+    <sp-use data-name="拒绝" component="按钮" props="样式: 普通" class="bg-surface border border-border"><p data-name="文字">拒绝</p></sp-use>
+    <sp-use data-name="解锁并查看" component="按钮" class="flex-1 opacity-disabled"><p data-name="文字">解锁并查看</p></sp-use>
+  </div>
+</body>
+</html>

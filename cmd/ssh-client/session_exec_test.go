@@ -41,7 +41,7 @@ func TestCommandSessionRunsSeveralLinesWithOneApprovalAndRevokesOnExit(t *testin
 			if !strings.Contains(out.String(), "uname -n") || !strings.Contains(out.String(), "id -un") || strings.Contains(out.String(), "must-not-run") {
 				t.Fatal("commands were lost, replayed after quit or encoded as JSON", out.String())
 			}
-			if strings.Count(notices.String(), "再批准会话") != 1 || strings.Count(notices.String(), "[退出码 0]") != 2 {
+			if strings.Count(notices.String(), "等待 SmallSSH 同意") != 1 || strings.Count(notices.String(), "[退出码 0]") != 2 {
 				t.Fatal("consent or command boundaries were repeated or lost", notices.String())
 			}
 			waitCommandSessionRevoked(t, ctx, c, parent.ID)
@@ -256,4 +256,45 @@ func TestCLIStdioDefaultsToGuardedAndWaitsForOperationApproval(t *testing.T) {
 		}
 	}
 	waitCommandSessionRevoked(t, ctx, c, parent.ID)
+}
+
+func TestPredeclaredTaskUsesOneExactOneShotApproval(t *testing.T) {
+	c, ctx := sessionFixtureWithPolicy(t, accesspolicy.Policy{})
+	const command = "uptime && df -h && systemctl restart nginx"
+	done := make(chan error, 1)
+	go func() {
+		_, err := cmdRemoteOperation(commandEnv{ctx: ctx, c: client.Client{Dir: c.Dir}, label: "task fixture", args: []string{"exec", "fixture", command}})
+		done <- err
+	}()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	approved := false
+	for {
+		select {
+		case err := <-done:
+			if err != nil || !approved {
+				t.Fatal("task must complete after exactly one approval", err, approved)
+			}
+			return
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-tick.C:
+			page, err := c.Call(ctx, broker.Message{Action: "pending"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range page.Requests {
+				if r.Status != "pending" {
+					continue
+				}
+				if approved || r.Operation.Kind != "exec" || r.Operation.Command != command || r.ParentID != "" {
+					t.Fatal("unexpected task authority", r.Operation.Kind, r.Operation.Command)
+				}
+				if err := c.DecideReviewedWithOwner(ctx, r, true, false, c.Owner); err != nil {
+					t.Fatal(err)
+				}
+				approved = true
+			}
+		}
+	}
 }

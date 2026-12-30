@@ -24,15 +24,70 @@ const (
 )
 
 type snippetRunState struct {
-	command     snippet.Command
-	target      *session
-	label       string
-	system      string
-	values      []string
-	histories   [][]string
-	historyLoad uint64
-	error       string
-	skip        bool
+	destination    terminalDestination
+	drafts         map[string]snippetVariantDraft
+	detached       bool
+	command        snippet.Command
+	target         *session
+	label          string
+	system         string
+	values         []string
+	histories      [][]string
+	historyLoad    uint64
+	sets           []snippet.ParameterSet
+	savedSet       snippet.ParameterSet
+	setName        string
+	selectedSet    string
+	namingSet      bool
+	choosingSystem bool
+	writingSet     bool
+	detected       string
+	manualSystem   bool
+	error          string
+	skip           bool
+}
+
+type snippetVariantDraft struct {
+	values               []string
+	selectedSet, setName string
+	namingSet            bool
+	saved                snippet.ParameterSet
+}
+
+func (s *snippetRunState) draft() snippetVariantDraft {
+	return snippetVariantDraft{
+		values: s.values, selectedSet: s.selectedSet, setName: s.setName, namingSet: s.namingSet, saved: s.savedSet,
+	}
+}
+
+func (d snippetVariantDraft) changed(command snippet.Command, system string) bool {
+	if d.setName != "" && d.setName != d.saved.Name {
+		return true
+	}
+	baseline := snippet.PresetValues(command, system)
+	if slices.Equal(d.values, baseline) {
+		return false
+	}
+	// Applying an existing parameter set is reversible. Private arguments
+	// aren't part of that set and still need draft protection.
+	for i, value := range d.saved.Values {
+		if i >= 0 && i < len(baseline) {
+			baseline[i] = value
+		}
+	}
+	return !slices.Equal(d.values, baseline)
+}
+
+func (s *snippetRunState) hasDraft() bool {
+	if s.writingSet || s.draft().changed(s.command, s.system) {
+		return true
+	}
+	for system, draft := range s.drafts {
+		if draft.changed(s.command, system) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) snippetGroups() []string {
@@ -92,7 +147,9 @@ func (a *app) newSnippet() {
 	}
 	a.snippetDraft++
 	a.snippetForm = snippet.Command{ID: vault.ShortID(), Group: group}
+	a.snippetVariant = 0
 	a.snippetError = ""
+	a.snippetOriginal = a.snippetForm.Clone()
 	a.snippetOpen = true
 	a.snippetDetached = a.toolsWindowFocused()
 	a.invalidateWindows()
@@ -101,7 +158,12 @@ func (a *app) newSnippet() {
 func (a *app) editSnippet(command snippet.Command) {
 	a.snippetDraft++
 	a.snippetForm = command.Clone()
+	a.snippetVariant = 0
+	if len(command.Variants) > 0 {
+		a.snippetVariant = 1
+	}
 	a.snippetError = ""
+	a.snippetOriginal = a.snippetForm.Clone()
 	a.snippetOpen = true
 	a.snippetDetached = a.toolsWindowFocused()
 	a.invalidateWindows()
@@ -222,11 +284,11 @@ func (a *app) commandCard(c *ui.Context, command snippet.Command, index int) {
 		if m.Item(tr(c, "编辑")).Chosen() {
 			a.editSnippet(command)
 		}
-		if m.Item(tr(c, "删除")).Chosen() {
+		if m.Item(tr(c, "删除")).Disabled(a.snippetSaving).Chosen() {
 			a.ask(tr(c, "删除常用命令？"), command.Name, tr(c, "仅删除命令库中的这条记录。"), "", "", tr(c, "删除"), func(string) { a.persistSnippet(command, true, nil) })
 		}
 		m.Separator()
-		if m.Item(tr(c, "执行前确认")).Checked(!command.SkipConfirm).Chosen() {
+		if m.Item(tr(c, "执行前确认")).Disabled(a.snippetSaving).Checked(!command.SkipConfirm).Chosen() {
 			command.SkipConfirm = !command.SkipConfirm
 			a.persistSnippet(command, false, nil)
 		}
@@ -274,119 +336,8 @@ func (a *app) filteredSnippets() []snippet.Command {
 	return items
 }
 
-func (a *app) snippetDialog(c *ui.Context) {
-	_, windowHeight := c.Size()
-	components.Dialog(c, &a.snippetOpen, components.DialogOptions{Title: tr(c, "保存常用命令"), Width: 640}, func() {
-		ui.Scroll(c).FillWidth().MaxHeight(min(520, max(120, windowHeight-144))).Children(func() {
-			ui.Form(c, func() {
-				ui.TextInput(c, &a.snippetForm.Name).Label(tr(c, "命令名称")).Placeholder(tr(c, "命令名称")).FillWidth().AutoFocus()
-				ui.Field(c, tr(c, "分类"), func() {
-					components.EditableChoice(c, &a.snippetForm.Group, a.snippetGroups(), tr(c, "分类"), false).FillWidth().
-						Placeholder(tr(c, "选择已有分类，或输入新分类"))
-				})
-				ui.Field(c, tr(c, "命令内容"), func() {
-					body := ui.TextArea(c, &a.snippetForm.Body).Label(tr(c, "命令内容")).Height(96).FillWidth().
-						Placeholder(tr(c, "命令内容，用 $1、$2 表示参数"))
-					if body.Changed() {
-						a.syncSnippetArgs()
-					}
-				})
-				ask := !a.snippetForm.SkipConfirm
-				if ui.Checkbox(c, &ask, tr(c, "发送时询问")).Changed() {
-					a.snippetForm.SkipConfirm = !ask
-				}
-				if len(a.snippetForm.Args) == 0 && snippet.PlaceholderCount(a.snippetForm) > 0 {
-					if components.Button(c, tr(c, "识别占位符")).Width(140).Clicked() {
-						a.syncSnippetArgs()
-						c.Invalidate()
-					}
-				}
-				removeVariant := -1
-				for i := range a.snippetForm.Variants {
-					variant := &a.snippetForm.Variants[i]
-					ui.Field(c, tr(c, "系统"), func() {
-						ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-							snippetSystemSelect(c, &variant.OS, snippet.SystemKeys(), fmt.Sprintf(tr(c, "系统选择 %d"), i+1)).Grow(1)
-							if components.SVGButton(c, components.CloseIcon, tr(c, "删除系统命令")).Clicked() {
-								removeVariant = i
-							}
-						})
-					})
-					ui.Field(c, tr(c, "命令内容"), func() {
-						body := ui.TextArea(c, &variant.Body).Label(fmt.Sprintf(tr(c, "系统命令 %d"), i+1)).Height(64).FillWidth()
-						if body.Changed() {
-							a.syncSnippetArgs()
-						}
-					})
-				}
-				if removeVariant >= 0 {
-					a.snippetForm.Variants = slices.Delete(a.snippetForm.Variants, removeVariant, removeVariant+1)
-					if len(a.snippetForm.Args) > 0 {
-						a.syncSnippetArgs()
-					}
-					c.Invalidate()
-				}
-				if components.Button(c, tr(c, "添加系统命令")).Width(150).Disabled(!a.canAddSnippetVariant()).Clicked() {
-					a.addSnippetVariant()
-					c.Invalidate()
-				}
-				if len(a.snippetForm.Args) > 0 {
-					ui.Field(c, tr(c, "参数"), func() {
-						ui.Column(c).FillWidth().Gap(6).Children(func() {
-							for i := range a.snippetForm.Args {
-								arg := &a.snippetForm.Args[i]
-								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-									ui.Text(c, fmt.Sprintf("$%d", i+1)).Width(28).FontSize(12)
-									ui.TextInput(c, &arg.Name).Width(112).Height(30).
-										Label(fmt.Sprintf(tr(c, "参数 %d 名称"), i+1)).Placeholder(tr(c, "名称"))
-									snippetTypeSelect(c, &arg.Type, fmt.Sprintf(tr(c, "参数 %d 类型"), i+1)).Width(96)
-									ui.TextInput(c, &arg.Preset).Grow(1).MinWidth(80).Height(30).
-										Label(fmt.Sprintf(tr(c, "参数 %d 默认值"), i+1)).Placeholder(tr(c, "默认值"))
-									fill := !arg.SkipPrompt
-									if ui.Checkbox(c, &fill, tr(c, "发送时填写")).Changed() {
-										arg.SkipPrompt = !fill
-									}
-								})
-								remember := !arg.NoHistory
-								if ui.Checkbox(c, &remember, tr(c, "记录输入历史")).Tooltip(tr(c, "历史随保险库加密保存；敏感参数可关闭记录")).Changed() {
-									arg.NoHistory = !remember
-								}
-							}
-						})
-					})
-				}
-			})
-			if a.snippetError != "" {
-				ui.Text(c, a.snippetError).FillWidth().FontSize(12).TextColor(c.Theme().Danger).Label(tr(c, "命令错误"))
-			}
-		})
-	}, func() {
-		if components.Button(c, tr(c, "取消")).Clicked() {
-			a.snippetOpen = false
-		}
-		if components.Button(c, tr(c, "保存命令"), components.ButtonOptions{Variant: components.Primary, Busy: a.busy}).Clicked() {
-			a.saveSnippetForm()
-		}
-	})
-	if !a.snippetOpen {
-		a.snippetForm, a.snippetError = snippet.Command{}, ""
-	}
-}
-
 func (a *app) canAddSnippetVariant() bool {
-	if len(a.snippetForm.Variants) >= snippet.MaxVariants {
-		return false
-	}
-	used := map[string]bool{}
-	for _, variant := range a.snippetForm.Variants {
-		used[variant.OS] = true
-	}
-	for _, system := range snippet.SystemKeys() {
-		if !used[system] {
-			return true
-		}
-	}
-	return false
+	return len(a.snippetForm.Variants) < snippet.MaxVariants
 }
 
 func (a *app) addSnippetVariant() {
@@ -399,6 +350,9 @@ func (a *app) addSnippetVariant() {
 			a.snippetForm.Variants = append(a.snippetForm.Variants, snippet.Variant{OS: system})
 			return
 		}
+	}
+	if a.canAddSnippetVariant() {
+		a.snippetForm.Variants = append(a.snippetForm.Variants, snippet.Variant{OS: snippet.OSDebian})
 	}
 }
 
@@ -437,11 +391,38 @@ func (a *app) saveSnippetForm() {
 		return
 	}
 	a.snippetError = ""
-	a.persistSnippet(command, false, &snippetEditorSave{sequence: a.snippetDraft, form: a.snippetForm.Clone()})
+	a.persistSnippet(command, false, &snippetEditorSave{sequence: a.snippetDraft, form: a.snippetForm.Clone(), run: a.snippetRun})
 }
 
 func snippetSystemLabel(c *ui.Context, key string) string {
+	if os, version, ok := strings.Cut(key, "@"); ok {
+		return snippetSystemLabel(c, os) + " " + version
+	}
 	switch key {
+	case "":
+		return tr(c, "请选择模板")
+	case "ubuntu":
+		return "Ubuntu"
+	case "debian-linux":
+		return "Debian GNU/Linux"
+	case "linuxmint":
+		return "Linux Mint"
+	case "rhel":
+		return "Red Hat Enterprise Linux"
+	case "fedora":
+		return "Fedora"
+	case "centos":
+		return "CentOS"
+	case "rocky":
+		return "Rocky Linux"
+	case "almalinux":
+		return "AlmaLinux"
+	case "amzn":
+		return "Amazon Linux"
+	case "opensuse-leap":
+		return "openSUSE Leap"
+	case "sles":
+		return "SUSE Linux Enterprise"
 	case snippet.OSDebian:
 		return tr(c, "Debian / Ubuntu（apt）")
 	case snippet.OSRedHat:
@@ -508,8 +489,9 @@ func snippetTypeSelect(c *ui.Context, kind *string, label string) ui.Element {
 }
 
 func (a *app) snippetDetectedSystem(s *session) string {
-	if s != nil && s.stats != nil && s.stats.Inventory != nil {
-		return snippet.SystemFor(s.stats.Inventory.OS)
+	if s != nil && s.target.Kind != "docker-terminal" && s.stats != nil && s.stats.Inventory != nil {
+		i := s.stats.Inventory
+		return snippet.DetectedSystem(i.OS, i.OSID, i.OSVersion)
 	}
 	return ""
 }
@@ -548,15 +530,12 @@ func (a *app) runSnippetFor(command snippet.Command, target *session) {
 		}
 		return
 	}
-	a.cancelFileProperties()
-	a.cancelDockerDialog()
-	label := sessionDisplayName(nil, target)
-	if target.target.Endpoint != "" {
-		label += " · " + reviewText(target.target.Endpoint)
-	}
-	state := &snippetRunState{command: command.Clone(), target: target, label: label, system: system, skip: command.SkipConfirm}
+
+	state := &snippetRunState{detached: a.toolsWindowFocused(), command: command.Clone(), target: target, label: terminalTargetLabel(target), system: system, detected: detected, skip: command.SkipConfirm}
+	state.destination = destinationOf(target)
 	a.fillSnippetValues(state)
-	a.prompt = promptState{open: true, detached: a.toolsWindowFocused(), title: tr(nil, "执行常用命令"), target: state.label, generation: a.epoch.Load(), snippet: state}
+	a.snippetRun = state
+	a.contentFocus = false
 	a.invalidateWindows()
 }
 
@@ -565,22 +544,23 @@ func (a *app) runSnippetFor(command snippet.Command, target *session) {
 // with only a variant for another detected system still asks once, so it
 // cannot run on the wrong system just because the reminder was dropped.
 func snippetRunNeedsDialog(command snippet.Command, system, detected string, skip bool) bool {
-	if !skip || len(snippet.Options(command)) > 1 {
+	if !skip || system == "" || snippet.ChooseSystem(command, detected) != system || (detected == "" && len(command.Variants) > 0) {
 		return true
 	}
-	for _, arg := range snippet.ArgsFor(command, system) {
-		if !arg.SkipPrompt {
+	used := snippet.UsedArgs(command, system)
+	for i, arg := range snippet.ArgsFor(command, system) {
+		if used[i] && !arg.SkipPrompt {
 			return true
 		}
 	}
-	return detected != "" && detected != system && strings.TrimSpace(command.Body) == ""
+	return false
 }
 
 func (a *app) fillSnippetValues(state *snippetRunState) {
 	args := snippet.ArgsFor(state.command, state.system)
 	values := make([]string, len(args))
 	for i := range args {
-		if i < len(state.values) && state.values[i] != "" {
+		if i < len(state.values) {
 			values[i] = state.values[i]
 		} else {
 			values[i] = args[i].Preset
@@ -596,6 +576,14 @@ func (a *app) executeSnippetRun(state *snippetRunState) {
 
 func (a *app) submitSnippetRun(state *snippetRunState, execute bool) {
 	body, err := snippet.Render(state.command, state.system, state.values)
+	a.sendSnippetPreview(state, body, err, execute)
+}
+
+func (a *app) sendSnippetPreview(state *snippetRunState, body string, err error, execute bool) {
+	if state.system == "" {
+		state.error = tr(nil, "请选择模板")
+		return
+	}
 	if err != nil {
 		state.error = err.Error()
 		return
@@ -604,7 +592,11 @@ func (a *app) submitSnippetRun(state *snippetRunState, execute bool) {
 		state.error = tr(nil, "多行命令请使用发送并执行")
 		return
 	}
-	if execute && state.skip != state.command.SkipConfirm && a.busy {
+	if a.snippetRun != state || state.destination.session != nil && state.destination != destinationOf(state.target) {
+		state.error = tr(nil, "目标终端已变化，请重新选择。")
+		return
+	}
+	if execute && state.skip != state.command.SkipConfirm && a.snippetSaving {
 		state.error = tr(nil, "正在保存其他更改，请稍后重试")
 		return
 	}
@@ -618,7 +610,9 @@ func (a *app) submitSnippetRun(state *snippetRunState, execute bool) {
 		command.SkipConfirm = state.skip
 		a.persistSnippet(command, false, nil)
 	}
-	a.prompt = promptState{}
+	a.snippetRun = nil
+	a.page = 1
+	a.activateTerminal(state.target, true)
 }
 
 func (a *app) sendSnippetCommand(target *session, body string) error {
@@ -651,10 +645,11 @@ func (a *app) sendSnippetInput(target *session, body string, execute bool) error
 type snippetEditorSave struct {
 	sequence uint64
 	form     snippet.Command
+	run      *snippetRunState
 }
 
 func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snippetEditorSave) {
-	if a.busy || !a.online {
+	if a.snippetSaving || !a.online {
 		return
 	}
 	owner, err := a.unlockedOwner()
@@ -663,7 +658,7 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 	}
 	cli, gen, ctx, load := a.client, a.epoch.Load(), a.operationContext(), a.snippetLoad
 	command = command.Clone()
-	a.busy = true
+	a.snippetSaving = true
 	go func() {
 		saveCtx, cancel := context.WithTimeout(ctx, snippetRPCTimeout)
 		err := cli.SaveSnippet(saveCtx, command, remove, owner)
@@ -673,9 +668,12 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 				if a.epoch.Load() != gen {
 					return
 				}
-				a.busy = false
+				a.snippetSaving = false
 				if load == a.snippetLoad {
 					a.status = err.Error()
+					if editor != nil && editor.sequence == a.snippetDraft {
+						a.snippetError = err.Error()
+					}
 				}
 			})
 			return
@@ -687,14 +685,24 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 			if a.epoch.Load() != gen {
 				return
 			}
-			a.busy = false
+			a.snippetSaving = false
 			if load != a.snippetLoad {
 				return
 			}
 			a.snippetLoad++
+			if remove && a.snippetRun != nil && a.snippetRun.command.ID == command.ID {
+				a.snippetRun = nil
+			}
 			if editor != nil && editor.sequence == a.snippetDraft && reflect.DeepEqual(editor.form, a.snippetForm.Clone()) {
+				// Only the editor opened for this preview can replace its
+				// template. A late preference save only refreshes the library.
+				if run := a.snippetRun; run != nil && run == editor.run && run.command.ID == command.ID {
+					run.command = command.Clone()
+					run.skip = command.SkipConfirm
+					a.resetSnippetPreview(run)
+				}
 				a.snippetOpen = false
-				a.snippetForm, a.snippetError = snippet.Command{}, ""
+				a.snippetForm, a.snippetOriginal, a.snippetError = snippet.Command{}, snippet.Command{}, ""
 			}
 			if listErr != nil {
 				a.status = tr(nil, "常用命令已保存，但列表刷新失败：") + listErr.Error()
@@ -707,7 +715,8 @@ func (a *app) persistSnippet(command snippet.Command, remove bool, editor *snipp
 }
 
 func (a *app) loadSnippets() {
-	if !a.online || a.server == nil || (a.win == nil && a.dispatch == nil) {
+	// Every save already reloads the library before its completion.
+	if a.snippetSaving || !a.online || a.server == nil || (a.win == nil && a.dispatch == nil) {
 		return
 	}
 	owner, err := a.unlockedOwner()

@@ -64,6 +64,9 @@ func exchange(t *testing.T, dir, pin string, q protocol.Message) protocol.Messag
 func TestBrokerRefusesNewerProtocolRevisions(t *testing.T) {
 	dir, s := openVersionTestBroker(t)
 	pin := s.PublicKeyPin()
+	if challenge := exchange(t, dir, pin, protocol.Message{Action: "profileChallenge"}); challenge.Version != protocol.Version || challenge.ID == "" {
+		t.Fatalf("missing signing schema on challenge: %+v", challenge)
+	}
 	newer := exchange(t, dir, pin, protocol.Message{Version: protocol.Version + 1, Action: "hosts"})
 	if newer.ErrorCode != protocol.ErrorUnsupportedVersion {
 		t.Fatalf("newer revision reply = %+v", newer)

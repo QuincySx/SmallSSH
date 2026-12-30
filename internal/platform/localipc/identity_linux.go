@@ -44,12 +44,17 @@ func identify(c net.Conn) (*ProcessIdentity, error) {
 	if err != nil {
 		return fail()
 	}
+	path, err := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", image.Fd()))
+	if err != nil {
+		image.Close()
+		return fail()
+	}
 	code, info, err := executableDigest(image)
 	image.Close()
 	if err != nil {
 		return fail()
 	}
-	p := &ProcessIdentity{PID: pid, Instance: fmt.Sprintf("linux:%d:%s", pid, start), CodeID: code, close: func() { process.Close() }}
+	p := &ProcessIdentity{PID: pid, Path: path, Instance: fmt.Sprintf("linux:%d:%s", pid, start), CodeID: code, close: func() { process.Close() }}
 	p.verify = func() error {
 		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
 		if n, err := unix.Poll(fds, 0); err != nil || n != 0 {

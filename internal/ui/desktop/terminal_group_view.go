@@ -49,7 +49,11 @@ func (a *app) terminalGroupHeader(c *ui.Context, g *terminalGroup, first, last b
 	selected := a.selectedWorkspaceTab(g)
 	displayedTab, displayedEditor, displayedTool := g.active, g.editorSelected, g.selectedTool
 	reveal := g.revealedTab != displayedTab || g.revealedEditor != displayedEditor || g.revealedTool != displayedTool
-	header := components.HeaderBar(c).Height(components.PanelHeaderHeight).Padding(0, components.PanelInset).Label(fmt.Sprintf(tr(c, "终端栏标题%d"), g.id))
+	headerHeight := float32(components.PanelHeaderHeight)
+	if first && last {
+		headerHeight = workspaceTopTabHeight
+	}
+	header := components.HeaderBar(c).Height(headerHeight).Padding(0, components.PanelInset).Label(fmt.Sprintf(tr(c, "终端栏标题%d"), g.id))
 	if width <= 0 {
 		width = header.Bounds().W
 	}
@@ -64,9 +68,9 @@ func (a *app) terminalGroupHeader(c *ui.Context, g *terminalGroup, first, last b
 	}
 	header.Children(func() {
 		if len(entries) > 0 {
-			a.workspaceTabStrip(c, g, entries, selected, tabWidth, components.PanelHeaderHeight, reveal, groupBounds...)
+			a.workspaceTabStrip(c, g, entries, selected, tabWidth, headerHeight, reveal, groupBounds...)
 		} else {
-			components.HeaderLabel(c, tr(c, "终端")).TextColor(c.Theme().TextMuted).Grow(1)
+			ui.Spacer(c).Grow(1).MinWidth(0).Height(headerHeight).DragWindow()
 		}
 		if !last && a.workspaceCanvas {
 			components.ButtonGroup(c, func() { a.canvasPaneActions(c, g) }).MinWidth(0).Shrink(1)

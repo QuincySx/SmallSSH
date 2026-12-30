@@ -16,10 +16,16 @@ import (
 // the other teardown steps is visible.
 
 func (s *appShell) resetOnLock() {
+	s.departure = nil
 	s.idleUnlockedAt = time.Time{}
 }
 
 func (s *appConnections) resetOnLock() {
+	s.deletingConnection = false
+	for _, note := range s.backgroundNotes {
+		note.discardDraft()
+	}
+	s.backgroundNotes = nil
 	s.connections = nil
 	s.routes = nil
 	s.routeError = ""
@@ -27,9 +33,7 @@ func (s *appConnections) resetOnLock() {
 	s.connectionRailList = ui.ListState{}
 	s.details = nil
 	s.hosts = nil
-	s.form.Password = ""
-	s.form.PrivateKey = ""
-	s.form.KeyPassphrase = ""
+	s.form, s.port = vault.Profile{}, ""
 	s.formNote, s.formNoteOriginal = vault.ServerNote{}, vault.ServerNote{}
 }
 
@@ -42,6 +46,9 @@ func (s *appDiagnostics) resetOnLock() {
 func (s *appLayout) resetOnLock() {
 	s.filesTabOpen, s.filesTabSelected = false, false
 	s.workspaceTools, s.renderingWorkspaceTool = nil, nil
+	s.layoutRendered, s.toolsPublished = workspaceLayout{}, toolsSharedState{}
+	s.revealedWorkspaceTab = workspaceTabID{}
+	s.workspaceHeaderTabsWidth = 0
 	s.toolsDetached = false
 	s.contentFocus = false
 	s.toolsLayoutOpen = false
@@ -49,6 +56,14 @@ func (s *appLayout) resetOnLock() {
 }
 
 func (s *appFiles) resetOnLock() {
+	for _, batch := range s.removing {
+		batch.cancel()
+	}
+	s.removing = nil
+	for _, change := range s.mutating {
+		change.cancel()
+	}
+	s.mutating = nil
 	s.files = nil
 	s.fileLayout = nil
 	s.activeFilePane = nil
@@ -57,21 +72,26 @@ func (s *appFiles) resetOnLock() {
 	s.primaryFilePane = nil
 }
 
-func (s *appEditor) resetOnLock() {
-	s.edit = &editor.State{Buffer: editor.NewBuffer("")}
-	s.editPath = ""
-	s.editHash = ""
-	s.editHost = ""
+func newAppEditor() appEditor {
+	var s appEditor
+	s.resetDocument()
+	return s
+}
+
+func (s *appEditor) resetDocument() {
+	s.editorDocument = editorDocument{edit: &editor.State{Buffer: editor.NewBuffer("")}}
 	s.editShown = false
-	s.editorSaving = nil
 }
 
 func (s *appSnippets) resetOnLock() {
+	s.snippetSaving = false
 	s.snippets = nil
 	s.snippetLoad++
 	s.snippetSelected = -1
 	s.snippetGrid = ui.GridState{}
-	s.snippetForm = snippet.Command{}
+	s.snippetForm, s.snippetOriginal = snippet.Command{}, snippet.Command{}
+	s.snippetRun = nil
+	s.snippetVariant = 0
 	s.snippetDraft++
 	s.snippetError = ""
 	s.snippetGroup, s.snippetSearch = "", ""
@@ -79,16 +99,20 @@ func (s *appSnippets) resetOnLock() {
 }
 
 func (s *appTransfers) resetOnLock() {
+	s.uploadPickerOpen, s.preparingTransfers = false, 0
 	s.transfersOpen = false
 	s.activityHistory = [2]int{}
 	s.transferHistoryBusy, s.transferHistoryError = false, ""
 	s.transferCancelling = nil
+	s.jobs, s.transferQueue, s.transferRunning, s.transferJobChanges = nil, nil, nil, nil
+	s.transferTable, s.activityTable = ui.ListState{}, ui.ListState{}
 	s.uploadConflicts = nil
-	s.transferJobsVersion.Add(1)
+	s.transferJobsApplied = s.transferJobsVersion.Add(1)
 }
 
 func (s *appAuth) resetOnLock() {
 	s.approvalTerms, s.approvalAutoAttempted = nil, nil
+	s.grantBusy, s.quickUnlockBusy, s.pairingCLI = false, false, false
 	s.requests = nil
 	s.notified = make(map[string]bool)
 }
@@ -115,6 +139,7 @@ func (s *appTerminals) resetOnLock() {
 	s.sessions = nil
 	s.terminalLayout, s.lastActiveTerminal = nil, nil
 	s.singleTerminalGroup, s.activeTerminalGroup, s.editorTerminalGroup = nil, nil, nil
+	s.renderingTerminalGroup = nil
 	s.pendingTerminalMutation = nil
 	s.terminalGroupSequence = 0
 }
@@ -126,7 +151,8 @@ func (a *app) resetGroupsOnLock() {
 	a.appDiagnostics.resetOnLock()
 	a.appLayout.resetOnLock()
 	a.appFiles.resetOnLock()
-	a.appEditor.resetOnLock()
+	a.resetDocument()
+	a.backgroundEditors = nil
 	a.appSnippets.resetOnLock()
 	a.appTransfers.resetOnLock()
 	a.appAuth.resetOnLock()

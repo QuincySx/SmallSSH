@@ -115,14 +115,14 @@ func TestSidebarToggleKeepsTabsPinnedFilesAndRestoreButton(t *testing.T) {
 			if _, ok := tt.Find("连接侧栏"); ok || !a.sidebarHidden || a.sidebarWidth != 220 {
 				t.Fatal("hidden sidebar still occupies layout or lost its width")
 			}
-			if rail, ok := tt.Find("连接窄栏"); !ok || rail.X != 8 || rail.W != components.RailWidth {
+			if rail, ok := tt.Find("连接窄栏"); !ok || rail.X != components.WorkspaceInset || rail.W != components.RailWidth {
 				t.Fatal("connection shortcuts disappeared instead of narrowing", rail)
 			}
 			if restore, ok := tt.Find("展开连接侧栏"); !ok || restore != anchor {
 				t.Fatal("sidebar toggle moved after collapsing", anchor, restore)
 			}
 			after, stillVisible := tt.Find("终端区域")
-			if visible != stillVisible || visible && (after.X != components.RailWidth+2*components.WorkspaceGap || after.W <= before.W || after.H != before.H) {
+			if visible != stillVisible || visible && (after.X != components.WorkspaceInset+components.RailWidth+components.WorkspaceGap || after.W <= before.W || after.H != before.H) {
 				t.Fatal("sidebar did not return horizontal space to the terminal", before, after)
 			}
 			// A second click at the unchanged pointer position must restore it.
@@ -152,7 +152,7 @@ func TestWorkspaceHeadersAlignWithEmptyAndConnectedTerminals(t *testing.T) {
 				terminal, found := tt.Find("终端区域")
 				header, h := tt.Find("全局导航栏")
 				content, contentOK := tt.Find("主内容")
-				if !l || !r || !found || !h || !contentOK || header.H != 48 || tab.Y < header.Y || tab.Y+tab.H > header.Y+header.H || left.Y != header.Y+header.H || content.Y != left.Y || content.X != left.X+left.W+8 || terminal.Y != content.Y || terminal.X != content.X {
+				if !l || !r || !found || !h || !contentOK || header.H != workspaceTitleBarHeight || tab.Y < header.Y || tab.Y+tab.H > header.Y+header.H || left.X != components.WorkspaceInset || left.Y != header.Y+header.H || content.Y != left.Y || content.X != left.X+left.W+components.WorkspaceGap || terminal.Y != content.Y || terminal.X != content.X {
 					t.Fatalf("top tabs or workspace spacing changed (width=%d connected=%v dark=%v): %v %v %v %v %v", width, connected, dark, header, left, tab, content, terminal)
 				}
 				count := 0

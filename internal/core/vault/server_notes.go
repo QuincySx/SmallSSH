@@ -66,9 +66,5 @@ func (s *Session) SaveServerNote(file, id string, note ServerNote) error {
 		values[id] = note
 	}
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: s.profiles, snippets: s.snippets, notes: values, auditHead: s.auditHead}
-	if err := Save(file, copy, false); err != nil {
-		return err
-	}
-	s.notes = values
-	return nil
+	return s.commitLocked(file, copy)
 }

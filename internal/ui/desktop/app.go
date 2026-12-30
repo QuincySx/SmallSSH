@@ -5,11 +5,8 @@ package desktop
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"runtime"
 	"sort"
 	"sshclient/internal/ui/desktop/components"
@@ -20,7 +17,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/model/connectcfg"
@@ -100,7 +96,7 @@ func Run(dir string) error {
 }
 
 func RunWithOptions(dir string, opts Options) error {
-	a := &app{dir: dir, client: client.Client{Dir: dir}, appConnections: appConnections{port: "22", form: vault.Profile{Port: 22, Auth: "password"}}, appFiles: appFiles{remotePath: "/"}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}}
+	a := &app{dir: dir, client: client.Client{Dir: dir}, appConnections: appConnections{port: "22", form: vault.Profile{Port: 22, Auth: "password"}}, appFiles: appFiles{remotePath: "/"}, appEditor: newAppEditor()}
 	defer a.destroyPresence()
 	a.pollWake = make(chan struct{}, 1)
 	a.startup = newStartup(opts.Background)
@@ -137,14 +133,13 @@ func RunWithOptions(dir string, opts Options) error {
 	mygo.App.OnDidBecomeActive(func() {
 		a.startup.activations++
 		a.applicationActive = true
-		// Both automatic surfaces wait for activation, so both are re-queued
-		// here. The approval prompt is parented to the main window and becomes
-		// key before the application is active.
+		// Recheck authentication surfaces in ordinary application windows.
 		a.queueUnlockAuthentication()
 		a.queueInlineApproval()
 	})
 	mygo.App.OnDidResignActive(func() { a.applicationActive = false })
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.beginPresenceQuit() })
+	mygo.App.OnBeforeQuit(a.beforeQuit)
+	mygo.App.OnQuitCanceled(a.quitCanceled)
 	mygo.App.OnActivate(func(visible bool) { a.presenceActivate(visible) })
 	offLocale := mygo.App.OnLocaleChanged(func(string) { a.refreshLanguage() })
 	defer offLocale()
@@ -152,12 +147,18 @@ func RunWithOptions(dir string, opts Options) error {
 		a.win = mygo.NewWindow(a.mainWindowOptions(opts.Background, runtime.GOOS))
 		a.installMenu()
 		a.installPresence()
-		a.win.OnClose(func(e *mygo.CloseEvent) { a.presenceClose(e.PreventDefault) })
+		a.win.OnClose(a.mainWindowClosing)
 		a.win.OnClosed(func() { a.shutdown() })
 		a.win.OnReadyToShow(func() { a.mainWindowReady = true; a.queueInlineApproval(); a.queueUnlockAuthentication() })
 		a.win.OnFocus(func() { a.queueInlineApproval(); a.queueUnlockAuthentication() })
 		a.win.OnShow(func() { a.queueInlineApproval(); a.queueUnlockAuthentication(); a.syncMonitorVisibility() })
-		a.win.OnHide(func() { a.hideApprovalAuthentication(); a.cancelUnlockAttempt(); a.syncMonitorVisibility() })
+		a.win.OnHide(func() {
+			a.clearInlineApproval()
+			if a.unlockPanel == nil {
+				a.cancelUnlockAttempt()
+			}
+			a.syncMonitorVisibility()
+		})
 		mygo.Power.OnLockScreen(func() { a.lock() })
 		mygo.Power.OnSuspend(func() { a.lock() })
 		a.auth = systemauth.New(a.win.NativeHandle())
@@ -226,6 +227,7 @@ func (a *app) shutdown() {
 	a.filesTabOpen, a.filesTabSelected = false, false
 	a.workspaceTools, a.renderingWorkspaceTool = nil, nil
 	a.stopSnippetHistoryWrites()
+	a.closeUnlockPanel()
 	a.disposeUnlockState()
 	a.closeApprovalAuthentication()
 	a.epoch.Add(1)
@@ -268,7 +270,31 @@ func (a *app) isActive() bool {
 	return mygo.App.IsActive()
 }
 
+// A single service lock may span several local resets (screen lock, sleep,
+// idle). Its identity lasts until a new authenticated session replaces it.
+type serviceLockReceipt struct {
+	completed bool
+	failed    bool
+}
+
+func (r *serviceLockReceipt) message() string {
+	switch {
+	case r == nil:
+		return tr(nil, "已锁定")
+	case !r.completed:
+		return tr(nil, "正在锁定连接服务…")
+	case r.failed:
+		return tr(nil, "界面已锁定，连接服务未确认锁定")
+	default:
+		return tr(nil, "已锁定，连接与授权已撤销")
+	}
+}
+
 func (a *app) lock() {
+	s := a.server
+	if s != nil {
+		s.revoke()
+	}
 	a.closeVNCs()
 	a.closeTunnels()
 	a.cancelEditorRead()
@@ -276,6 +302,8 @@ func (a *app) lock() {
 	a.closeSettingsWindow()
 	a.stopSnippetHistoryWrites()
 	a.queryOwner.Store(nil)
+	a.lockedGrant, a.reviewAfterUnlock, a.unlockIntent = nil, nil, ""
+	a.closeUnlockPanel()
 	a.disposeUnlockState()
 	a.closeApprovalAuthentication()
 	a.closeServerNotes()
@@ -314,59 +342,54 @@ func (a *app) lock() {
 	}
 	a.clearServerStatuses()
 	a.appTerminals.resetOnLock()
-	s := a.server
 	a.server = nil
-	lockStatus := tr(nil, "已锁定，连接与授权已撤销")
 	if s != nil {
-		s.revoke()
-		lockStatus = tr(nil, "正在锁定连接服务…")
-		expected, gen := lockStatus, a.epoch.Load()
+		receipt := &serviceLockReceipt{}
+		a.lockReceipt = receipt
 		done := make(chan struct{})
 		a.unlockCleanup = done
 		go func() {
 			defer close(done)
 			err := s.Lock()
 			a.postUI(func() {
-				if !a.online && a.epoch.Load() == gen && a.status == expected {
-					if err == nil {
-						a.status = tr(nil, "已锁定，连接与授权已撤销")
-					} else {
-						a.status = tr(nil, "界面已锁定，连接服务未确认锁定")
-						a.unlockError = a.status
-					}
+				if a.online || a.lockReceipt != receipt {
+					return
 				}
-				// The lock screen offers quick unlock only if the service
-				// still holds this executable's envelope.
-				if !a.online && a.epoch.Load() == gen {
-					a.refreshAuth()
-				}
+				receipt.completed, receipt.failed = true, err != nil
+				a.status = receipt.message()
+				// The service may have removed the quick unlock envelope.
+				a.refreshAuth()
 			})
 		}()
 	}
-	a.status = lockStatus
+	a.status = a.lockReceipt.message()
 	if a.win != nil {
 		a.win.Invalidate()
 	}
 }
 
 // All app state changes run on the UI thread; blocking work runs separately.
-func (a *app) work(fn func() (func(), error)) {
-	if a.busy {
-		return
+func (a *app) work(busy *bool, fn func() (func(), error)) {
+	if busy != nil {
+		if *busy {
+			return
+		}
+		*busy = true
 	}
-	a.busy = true
 	gen, wasOnline := a.epoch.Load(), a.online
 	go func() {
 		done, e := fn()
 		a.postUI(func() {
 			if gen != a.epoch.Load() {
 				// An obsolete unlock result owns a broker that its guarded callback closes.
-				if !wasOnline && done != nil {
+				if busy == &a.busy && !wasOnline && done != nil {
 					done()
 				}
 				return
 			}
-			a.busy = false
+			if busy != nil {
+				*busy = false
+			}
 			if e != nil {
 				a.status = e.Error()
 				if !a.online {
@@ -392,7 +415,7 @@ func (a *app) unlock() {
 	seal := a.quickUnlockSealer() // a new vault is opened with its password
 	a.pass = ""
 	a.confirm = ""
-	a.work(func() (func(), error) {
+	a.work(&a.busy, func() (func(), error) {
 		defer wipe(pass)
 		if create {
 			if string(pass) != confirm {
@@ -416,7 +439,7 @@ func (a *app) unlock() {
 		if e != nil {
 			return nil, e
 		}
-		s, e := openDesktopSession(a.ctx, dir, source, seal)
+		s, e := openDesktopSession(a.ctx, dir, source, nil, seal)
 		if e != nil {
 			return nil, e
 		}
@@ -442,6 +465,8 @@ func (a *app) poll() {
 	defer t.Stop()
 	var reader *client.ServiceStatusReader
 	defer func() { reader.Close() }()
+	var active *workspacePoll
+	var ctx context.Context
 	for {
 		select {
 		case <-a.ctx.Done():
@@ -451,75 +476,122 @@ func (a *app) poll() {
 		}
 		epoch := a.epoch.Load()
 		owner := a.queryOwner.Load()
+		if active != nil && (owner == nil || active.epoch != epoch) {
+			active.cancel()
+			active = nil
+		}
 		if owner == nil {
 			reader = a.pollUnlockNotice(epoch, reader)
 			continue
 		}
 		reader.Close()
 		reader = nil
-		ctx, cancel := context.WithTimeout(a.ctx, 2*time.Second)
-		cli := client.Client{Dir: a.dir, BrokerKey: owner.PublicKeyPin()}
-		orderVersion := a.connectionOrderVersion.Load()
-		h, e := cli.CallWithOwner(ctx, protocol.Message{Action: "hosts"}, owner)
-		a.postUI(func() { a.applyConnectionSnapshot(epoch, orderVersion, h, e) })
-
-		p, err := cli.CallWithOwner(ctx, protocol.Message{Action: "pending"}, owner)
-		cancel()
-		if err != nil {
-			continue
+		if active == nil {
+			cli := client.Client{Dir: a.dir, BrokerKey: owner.PublicKeyPin()}
+			active = &workspacePoll{epoch: epoch, query: func(ctx context.Context, action string) (protocol.Message, error) {
+				return cli.CallWithOwner(ctx, protocol.Message{Action: action}, owner)
+			}}
+			ctx, active.cancel = context.WithCancel(a.ctx)
+			if a.transfers != nil {
+				active.list = a.transfers.ListContext
+			}
 		}
-		var jobs []transfer.Job
-		jobsVersion := a.transferJobsVersion.Load()
-		if a.transfers != nil {
-			jobs = a.transfers.List()
-		}
-		sort.Slice(p.Requests, func(i, j int) bool { return p.Requests[i].Expires.Before(p.Requests[j].Expires) })
-		a.postUI(func() {
-			if !a.online || a.epoch.Load() != epoch {
-				return
-			}
-			if a.transferJobsVersion.Load() == jobsVersion {
-				a.jobs = jobs
-			}
-			a.requests = p.Requests
-			a.pruneApprovalTerms()
-			if a.approvalCenterVisible() && a.approvalTab == 2 {
-				a.refreshApprovalHistoryIfDue()
-			}
-			if a.approvalCenterVisible() && a.approvalTab == 1 && !a.identities.busy && time.Since(a.identities.lastAttempt) > 10*time.Second {
-				a.refreshIdentities(nil)
-			}
-			if a.approvalWin != nil {
-				pending := false
-				var current approval.Request
-				for _, r := range p.Requests {
-					if r.ID == a.approvalID && r.Nonce == a.approvalNonce && r.Status == "pending" {
-						pending, current = true, r
-					}
-				}
-				if !pending {
-					old := a.approvalWin
-					a.approvalWin = nil
-					a.approvalID, a.approvalNonce = "", ""
-					old.Close()
-				} else {
-					a.approvalWin.SetTitle(a.approvalWindowTitle(current))
-				}
-			}
-			if r, ok := a.nextApprovalPopup(time.Now()); ok {
-				a.showApproval(r)
-			}
-			if a.selectedRequest == "" {
-				for _, r := range a.requests {
-					if r.Status == "pending" {
-						a.selectedRequest = r.ID
-						break
-					}
-				}
-			}
-		})
+		active.refresh(ctx, a)
 	}
 }
+
+type workspacePoll struct {
+	cancel context.CancelFunc
+	epoch  uint64
+	query  func(context.Context, string) (protocol.Message, error)
+	list   func(context.Context) ([]transfer.Job, error)
+
+	hostBusy atomic.Bool
+	jobsBusy atomic.Bool
+}
+
+// The poll loop serializes approval snapshots. Host and disk reads run at
+// most once each in parallel, so neither spends the approval RPC's budget.
+func (p *workspacePoll) refresh(ctx context.Context, a *app) {
+	if p.hostBusy.CompareAndSwap(false, true) {
+		order := a.connectionOrderVersion.Load()
+		go func() {
+			defer p.hostBusy.Store(false)
+			call, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			h, err := p.query(call, "hosts")
+			a.postUI(func() { a.applyConnectionSnapshot(p.epoch, order, h, err) })
+		}()
+	}
+	if p.list != nil && p.jobsBusy.CompareAndSwap(false, true) {
+		go func() {
+			defer p.jobsBusy.Store(false)
+			version := a.transferJobsVersion.Add(1)
+			jobs, err := p.list(ctx)
+			if err != nil {
+				return
+			}
+			a.postUI(func() {
+				if a.online && a.epoch.Load() == p.epoch {
+					a.applyTransferJobs(version, jobs)
+				}
+			})
+		}()
+	}
+	call, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	result, err := p.query(call, "pending")
+	if err != nil {
+		return
+	}
+	sort.Slice(result.Requests, func(i, j int) bool { return result.Requests[i].Expires.Before(result.Requests[j].Expires) })
+	a.postUI(func() {
+		if a.online && a.epoch.Load() == p.epoch {
+			a.applyPendingRequests(result.Requests)
+		}
+	})
+}
+
+func (a *app) applyPendingRequests(requests []approval.Request) {
+	a.requests = requests
+	a.syncUnlockedReview(time.Now())
+	a.pruneApprovalTerms()
+	if a.approvalCenterVisible() && a.approvalTab == 2 {
+		a.refreshApprovalHistoryIfDue()
+	}
+	if a.approvalCenterVisible() && a.approvalTab == 1 && !a.identities.busy && time.Since(a.identities.lastAttempt) > 10*time.Second {
+		a.refreshIdentities(nil)
+	}
+	if a.approvalWin != nil {
+		pending := false
+		var current approval.Request
+		for _, r := range requests {
+			if r.ID == a.approvalID && r.Nonce == a.approvalNonce && r.Status == "pending" {
+				pending, current = true, r
+			}
+		}
+		if !pending {
+			old := a.approvalWin
+			a.approvalWin = nil
+			a.approvalID, a.approvalNonce = "", ""
+			old.Close()
+		} else {
+			a.approvalWin.SetTitle(a.approvalWindowTitle(current))
+		}
+	}
+	if r, ok := a.nextApprovalPopup(time.Now()); ok {
+		a.showApproval(r)
+	}
+	if a.selectedRequest == "" {
+		for _, r := range a.requests {
+			if r.Status == "pending" {
+				a.selectedRequest = r.ID
+				break
+			}
+		}
+	}
+}
+
 func hostID(s string) string { return strings.SplitN(s, " · ", 2)[0] }
 func wipe(b []byte) {
 	for i := range b {
@@ -553,14 +625,29 @@ func (a *app) view(c *ui.Context) {
 		top := frame.AnimateWith("connection-sidebar-top", targetTop, 180*time.Millisecond, ui.EaseInOut)
 		frame.Draw(func(p *ui.Painter, r ui.Rect) {
 			width := components.SidebarWidth(c, a.sidebarWidth, a.sidebarHidden)
-			p.Fill(ui.Rect{X: r.X + inset, Y: r.Y + top, W: width, H: max(0, r.H-top-inset)}, t.Surface, components.PanelRadius)
+			card := ui.Rect{X: r.X + inset, Y: r.Y + top, W: width, H: max(0, r.H-top-inset)}
+			shadowAlpha := float32(.07)
+			if t.Dark {
+				shadowAlpha = .24
+			}
+			p.Shadow(card, components.PanelRadius, 0, 2, 10, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+			p.Stroke(ui.Rect{X: card.X - .5, Y: card.Y - .5, W: card.W + 1, H: card.H + 1}, t.Border.Alpha(.75), components.PanelRadius+.5, 1)
+			p.Fill(card, t.Surface, components.PanelRadius)
 		})
 	}
 	frame.Children(func() {
 
 		if !a.online {
 			lockedWindowChrome(c)
-			a.lockedView(c)
+			if a.unlockPanel == nil {
+				a.lockedView(c)
+			} else {
+				ui.Box(c).Fill().Center().Children(func() {
+					if components.Button(c, tr(c, "访问授权")).Clicked() {
+						showReviewPanel(a.unlockPanel)
+					}
+				})
+			}
 		} else {
 			a.workspaceHeader(c)
 			a.workspaceView(c)
@@ -568,9 +655,14 @@ func (a *app) view(c *ui.Context) {
 		if a.online {
 			a.workspaceStatusNotice(c)
 		}
+		if a.departure != nil {
+			a.departureDialog(c, dialogHostMain)
+			return
+		}
 		if a.online && a.page == 0 && !(a.prompt.open && a.prompt.connectionIdentity) {
 			a.connectionView(c)
 		}
+		a.snippetRunDialog(c)
 		if !a.snippetDetached || !a.toolsDetached || a.toolsHidden {
 			a.snippetDialog(c)
 		}
@@ -590,8 +682,7 @@ func field(c *ui.Context, label string, value *string, secret bool) {
 	})
 }
 
-// Human gestures use the process-bound owner capability. External requests never
-// enter this path and retain separate fresh verification.
+// Work bound to this context is cancelled when the desktop session ends.
 func (a *app) operationContext() context.Context {
 	ctx := context.Background()
 	if a.sessionCtx != nil {
@@ -605,6 +696,7 @@ func (a *app) operationContext() context.Context {
 	return ctx
 }
 func (a *app) startUnlockedSession() {
+	a.lockReceipt = nil
 	a.idleUnlockedAt = time.Now()
 	if a.server != nil {
 		a.connectionRailCache.loading = true
@@ -768,96 +860,101 @@ func (a *app) openShellInGroup(host string, force bool, targetGroup *terminalGro
 	// replace it while a canceled result is still waiting on the UI queue.
 	a.connecting[host] = func() {
 		cancel()
-		a.failPendingTerminals(host, tr(nil, "连接已取消"))
+		a.failMatchingShellOpens(pending, tr(nil, "连接已取消"))
 	}
 	a.status = tr(nil, "正在连接 ") + a.hostName(host) + "…"
-	var target vault.Summary
-	for _, profile := range a.connections {
-		if profile.ID == host {
-			target = profile
-			break
+
+	// Trust and SSH startup share a single queue slot. Only its UI completion
+	// releases the slot, even when the tab has already disappeared.
+	complete := func(stream *client.Stream, err error) {
+		if gen != a.epoch.Load() || !a.online {
+			cancel()
+			if stream != nil {
+				stream.Close()
+			}
+			return
 		}
-	}
-	steps, trustErr := a.connectionTrustPlan(host, pending.target.Route)
-	if target.ID != "" && (trustErr != nil || len(steps) > 0) {
-		a.readFirstHostIdentity(ctx, target, pending, opened, gen)
-		return
-	}
-	go func() {
-		stream, err := cli.ConnectWithOwner(ctx, host, owner)
-		a.postUI(func() {
-			if gen == a.epoch.Load() {
-				delete(a.connecting, host)
+		delete(a.connecting, host)
+		defer a.openNextShell(host)
+		pending.connectionCancel = nil
+		if ctx.Err() != nil || !a.hasSession(pending) || errors.Is(err, context.Canceled) {
+			cancel()
+			if a.hasSession(pending) {
+				pending.failShellOpen(tr(nil, "连接已取消"))
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					pending.connectionError = tr(nil, "连接超时，请检查网络后重试")
+				}
 			}
-			if gen != a.epoch.Load() || !a.online || ctx.Err() != nil || !a.hasSession(pending) {
-				cancel()
-				if a.hasSession(pending) {
-					pending.closed = true
-					pending.connectionState = "error"
-					pending.connectionError = tr(nil, "连接已取消")
-					if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-						pending.connectionError = tr(nil, "连接超时，请检查网络后重试")
-					}
-				}
-				if stream != nil {
-					stream.Close()
-				}
-				if gen == a.epoch.Load() {
-					if a.online {
-						// Cancel cleared earlier requests. Any remaining request
-						// arrived after cancellation and still needs its own PTY.
-						a.openNextShell(host)
-					} else {
-						delete(a.pendingShellOpens, host)
-					}
-				}
-				return
+			if stream != nil {
+				stream.Close()
 			}
-			if err != nil {
-				cancel()
-				pending.closed = true
-				pending.connectionState, pending.connectionError = "error", connectionError(err)
-				a.failPendingTerminals(host, pending.connectionError)
-				if errors.Is(err, context.Canceled) {
-					a.status = ""
-					return
-				}
-				if isHostKeyMismatch(err) {
-					pending.connectionMismatch = true
-					return
-				}
-				a.status = connectionError(err)
-				return
-			}
-			attached := a.attachTerminalInGroup(stream, host, cancel, false, pending.group, pending)
 			if a.status == tr(nil, "正在连接 ")+a.hostName(host)+"…" {
 				a.status = ""
 			}
-			if replace != nil && attached != nil {
-				a.replaceClosedTerminal(replace, attached)
+			return
+		}
+		if err != nil {
+			cancel()
+			pending.failShellOpen(connectionError(err))
+			pending.connectionMismatch = isHostKeyMismatch(err)
+			a.failMatchingShellOpens(pending, pending.connectionError)
+			if !pending.connectionMismatch {
+				a.status = pending.connectionError
 			}
-			if attached == nil {
-				a.failPendingTerminals(host, a.status)
-				return
-			}
-			if opened != nil {
-				a.status = ""
-				opened(attached)
-			}
-			a.openNextShell(host)
-		})
-	}()
+			return
+		}
+		attached := a.attachTerminalInGroup(stream, host, cancel, false, pending.group, pending)
+		if a.status == tr(nil, "正在连接 ")+a.hostName(host)+"…" {
+			a.status = ""
+		}
+		if attached == nil {
+			a.failMatchingShellOpens(pending, a.status)
+			return
+		}
+		if replace != nil {
+			a.replaceClosedTerminal(replace, attached)
+		}
+		if opened != nil {
+			a.status = ""
+			opened(attached)
+		}
+	}
+	connect := func() {
+		go func() {
+			stream, err := cli.ConnectWithOwner(ctx, host, owner)
+			a.postUI(func() { complete(stream, err) })
+		}()
+	}
+	for _, profile := range a.connections {
+		if profile.ID == host {
+			a.ensureConnectionTrusted(ctx, host, pending.target.Route, connect, func(err error) { complete(nil, err) })
+			return
+		}
+	}
+	// The sidebar can lag a just-saved connection. The broker still checks
+	// the saved host key before authentication.
+	connect()
 }
 
 func (a *app) openNextShell(host string) {
-	if pending := a.pendingShellOpens[host]; len(pending) > 0 {
-		next := pending[0]
-		if len(pending) == 1 {
+	for a.connecting[host] == nil && len(a.pendingShellOpens[host]) > 0 {
+		queue := a.pendingShellOpens[host]
+		next := queue[0]
+		queue[0] = terminalOpenRequest{}
+		if len(queue) == 1 {
 			delete(a.pendingShellOpens, host)
 		} else {
-			a.pendingShellOpens[host] = pending[1:]
+			a.pendingShellOpens[host] = queue[1:]
+		}
+		if next.pending == nil || !a.hasSession(next.pending) || next.pending.closed {
+			continue
+		}
+		if _, err := a.unlockedOwner(); err != nil {
+			next.pending.failShellOpen(err.Error())
+			continue
 		}
 		a.openShellInGroup(host, true, next.group, next.opened, next.pending)
+		return
 	}
 }
 
@@ -888,8 +985,7 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 		OnStats:        func(stats *monitor.Stats) { a.updateServerStatus(sess, gen, stats, "自动更新") },
 		OnMonitorError: func(message string) { a.updateServerStatus(sess, gen, nil, message) },
 	}
-	lightColors, darkColors := workspaceTerminalColors()
-	term, e := terminal.New(terminal.Options{Conn: conn, Theme: lightColors, DarkTheme: darkColors, Padding: workspaceTerminalPadding(), Scrollback: 32 << 20, OptionAsAlt: true, ClipboardRead: terminal.ClipboardDeny, NoClipboardWrite: true})
+	term, e := a.newWorkspaceTerminal(sess, conn)
 	if e != nil {
 		stream.Close()
 		a.status = e.Error()
@@ -926,6 +1022,7 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 		sess.name = name
 	}
 	previousTerm := sess.term
+	a.cancelTerminalPaste(sess)
 	sess.monitor.close()
 	monitor := newMonitorSender(stream.SetMonitorActive)
 	sess.term, sess.closed, sess.monitor = term, false, monitor
@@ -954,6 +1051,7 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 		}
 		a.postUI(func() {
 			if gen == a.epoch.Load() && a.hasSession(sess) && sess.term == term {
+				a.cancelTerminalPaste(sess)
 				a.detachServerStatus(sess)
 				sess.closed = true
 				sess.monitorStatus = "已断开，保留最后状态"
@@ -963,6 +1061,9 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 	return sess
 }
 func (a *app) decide(id string, allow, revoke bool) {
+	if a.grantBusy {
+		return
+	}
 	pass := []byte(a.ownerPass)
 	a.ownerPass = ""
 	reviewed, ok := a.reviewedApproval(id)
@@ -974,7 +1075,7 @@ func (a *app) decide(id string, allow, revoke bool) {
 	cli := a.client
 	ctx := a.operationContext()
 	owner, ownerErr := a.unlockedOwner()
-	a.work(func() (func(), error) {
+	a.work(&a.grantBusy, func() (func(), error) {
 		defer wipe(pass)
 		var e error
 		if !allow || revoke {
@@ -1010,45 +1111,6 @@ func (b *limitBuffer) Write(p []byte) (int, error) {
 	}
 	return b.Buffer.Write(p)
 }
-func (a *app) replaceText() {
-	document := a.edit
-	content := []byte(editorBufferText(a.edit.Buffer))
-	h := sha256.Sum256(content)
-	hash := hex.EncodeToString(h[:])
-	p := a.editPath
-	host := a.editHost
-	oldHash := a.editHash
-	a.editorSaving = document
-	a.beginContext(client.WithRoute(a.operationContext(), host, a.editRoute), approval.Operation{Host: host, Kind: "replace", Path: p, ContentHash: hash, OriginalHash: oldHash}, func(s *client.Stream) (func(), error) {
-		defer s.Close()
-		if _, e := s.Write(content); e != nil {
-			return nil, e
-		}
-		if e := s.End(); e != nil {
-			return nil, e
-		}
-		var backup bytes.Buffer
-		_, _, e := s.Copy(&backup, io.Discard)
-		return func() {
-			if a.editorSaving == document {
-				a.editorSaving = nil
-			}
-			if a.edit == document && a.editHost == host && a.editPath == p {
-				a.editHash = hash
-				if editorBufferText(a.edit.Buffer) == string(content) {
-					a.edit.Buffer.MarkSaved()
-					a.refreshEditorWindowTitle()
-				}
-			}
-			a.status = tr(nil, "已保存 · ") + a.hostName(host) + " · " + p + tr(nil, "；旧副本: ") + backup.String()
-		}, e
-	}, func(err error) {
-		if a.editorSaving == document {
-			a.editorSaving = nil
-		}
-		a.status = err.Error()
-	})
-}
 func (a *app) download() {
 	files, e := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: a.win, Title: tr(nil, "下载到本机")})
 	if e != nil {
@@ -1059,56 +1121,4 @@ func (a *app) download() {
 		return
 	}
 	a.addTransfer("download", files, a.remotePath)
-}
-func (a *app) upload(fromEditor bool) {
-	if !fromEditor {
-		a.addTransfer("upload", a.localFile, a.remotePath)
-		return
-	}
-	document := a.edit
-	if document == nil || a.editorSaving == document {
-		return
-	}
-	a.editorSaving = document
-	clearSaving := func() {
-		if a.editorSaving == document {
-			a.editorSaving = nil
-		}
-	}
-	gen := a.epoch.Load()
-	content := []byte(editorBufferText(a.edit.Buffer))
-	remote, host := a.saveAs, a.editHost
-	ctx := client.WithRoute(a.operationContext(), host, a.editRoute)
-	go func() {
-		sum := sha256.Sum256(content)
-		fingerprint := hex.EncodeToString(sum[:])
-		a.postUI(func() {
-			if gen != a.epoch.Load() || ctx.Err() != nil || !a.online {
-				clearSaving()
-				return
-			}
-			a.beginContext(ctx, approval.Operation{Host: host, Kind: "put", Path: remote, ContentHash: fingerprint}, func(s *client.Stream) (func(), error) {
-				defer s.Close()
-				if _, e := io.Copy(s, bytes.NewReader(content)); e != nil {
-					return nil, e
-				}
-				if e := s.End(); e != nil {
-					return nil, e
-				}
-				_, _, e := s.Copy(io.Discard, io.Discard)
-				return func() {
-					clearSaving()
-					if a.edit == document && a.editHost == host {
-						a.editPath = remote
-						a.refreshEditorWindowTitle()
-						a.editHash = fingerprint
-						if editorBufferText(a.edit.Buffer) == string(content) {
-							a.edit.Buffer.MarkSaved()
-						}
-					}
-					a.status = tr(nil, "已另存为 · ") + a.hostName(host) + " · " + remote
-				}, e
-			}, func(err error) { clearSaving(); a.status = err.Error() })
-		})
-	}()
 }

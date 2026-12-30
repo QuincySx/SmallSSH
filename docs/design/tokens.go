@@ -13,6 +13,11 @@ import (
 //go:embed smallssh.smallpen/tokens.css
 var stylesheet string
 
+// VaultLogo is the same full-color shield used on SmallPen's access pages.
+//
+//go:embed smallssh.smallpen/assets/smallssh.svg
+var VaultLogo []byte
+
 // SmallPen stores base and appearance values as custom properties on :root.
 // App layout and palette use a subset of those properties at their call sites.
 var tokens = readTokens(stylesheet)

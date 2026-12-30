@@ -31,14 +31,19 @@ jobs:
         with:
           go-version-file: go.mod # the version lives in go.mod only
           cache: true
-      # -serial: several suites assert on timing windows, so packages run one at
-      # a time instead of competing for the runner's cores.
-      - run: go run ./tools check -serial
+      # -nocache forces a fresh run in CI without disabling cross-package
+      # parallelism; deadline-sensitive suites now inject deterministic test
+      # intervals instead of relying on multi-second wall-clock windows.
+      - run: go run -tags with_proxy_core ./tools check -nocache
+      - name: Verify production Argon2id KDF compiles and passes round-trip
+        run: go run ./tools test -nocache -prod-kdf -pkg ./internal/core/vault -run TestProductionKDFParametersAndRoundTrip
+      - name: Build tag, route and UI regressions with the default configuration
+        run: go run ./tools test -nocache -pkg "./tools/internal/project ./internal/daemon/netroute ./internal/ui/desktop" -run 'TestProxyCoreBuildTags|TestWithoutProxyCore|TestSavedRoute'
       # check already ran go vet; this pass only adds the race detector to the
       # packages that own concurrent connection, approval and vault state.
       - name: Backend core under the race detector
         run: >-
-          go run ./tools test -race -serial -vet=false -pkg
+          go run -tags with_proxy_core ./tools test -nocache -race -vet=false -pkg
           "./internal/core/accesspolicy ./internal/core/approval ./internal/core/auditlog ./internal/daemon/broker
           ./internal/shared/client ./internal/model/fileattrs ./internal/daemon/identityagent ./internal/platform/localipc
           ./internal/model/monitor ./internal/daemon/netroute ./internal/core/operationrisk ./internal/core/ownercap
@@ -52,11 +57,11 @@ jobs:
       # private directory; no window, no real credentials.
       - name: Daemon process regression
         run: |
-          go run ./tools compile -pkg ./cmd/smallsshd
-          SSH_CLIENT_TEST_DAEMON="$PWD/build/compile/darwin-$(go env GOARCH)/smallsshd" \
-            go run ./tools test -race -vet=false -tags service_integration -pkg ./internal/shared/client \
+          go run -tags with_proxy_core ./tools compile -pkg ./cmd/smallsshd
+          SSH_CLIENT_TEST_DAEMON="$PWD/build/with_proxy_core/compile/darwin-$(go env GOARCH)/smallsshd" \
+            go run -tags with_proxy_core ./tools test -race -vet=false -tags service_integration -pkg ./internal/shared/client \
             -run TestDaemonProcessSharesOneCoreAcrossFrontendsAndProxyProtocols
-      - run: go run ./tools security -snapshot
+      - run: go run -tags with_proxy_core ./tools security -snapshot
       # Logs diagnose failures; a green run uploads nothing.
       - if: failure()
         uses: actions/upload-artifact@v7
@@ -106,8 +111,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go run ./tools test -serial ${{ matrix.race }} -pkg "${{ matrix.packages }}"
-      - run: go run ./tools security -snapshot -platform ${{ matrix.platform }}
+      - run: go run -tags with_proxy_core ./tools test -nocache ${{ matrix.race }} -pkg "${{ matrix.packages }}"
+      - run: go run -tags with_proxy_core ./tools security -snapshot -platform ${{ matrix.platform }}
       - if: failure()
         uses: actions/upload-artifact@v7
         with:

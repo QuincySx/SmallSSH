@@ -169,6 +169,49 @@ func TestViewOnlySessionRefusesClipboard(t *testing.T) {
 	}
 }
 
+func TestViewerReplacementBoundsWaitForUnresponsiveTarget(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, err := Start(ctx, listener.Addr().String(), "fixture", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	dialer := viewerSocketDialer(t, s, viewerClient(t, s))
+	first, _, _, err := dialer.Dial(ctx, viewerSocketURL(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	deadline, _ := ctx.Deadline()
+	_ = listener.SetDeadline(deadline)
+	target, err := listener.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	_ = target.SetDeadline(deadline)
+	// The peer deliberately keeps its write side open. A replacement must
+	// give it time to finish and still reconnect without manual intervention.
+	start := time.Now()
+	second, _, _, err := dialer.Dial(ctx, viewerSocketURL(s))
+	if err != nil {
+		t.Fatal("a new viewer could not connect", err)
+	}
+	defer second.Close()
+	if time.Since(start) < viewerDrainTimeout {
+		t.Fatal("replacement did not wait for the unresponsive peer")
+	}
+	if _, err := target.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal("target never received the end of the first viewer's input", err)
+	}
+}
+
 func TestReconnectReplacesOpenViewerWithoutConflict(t *testing.T) {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

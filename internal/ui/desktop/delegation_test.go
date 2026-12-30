@@ -27,9 +27,14 @@ func TestGrantApprovalShowsScopePairingAndRevokesWithoutAnotherPassword(t *testi
 			h.a.requests = []approval.Request{r}
 			h.a.selectedRequest = r.ID
 			h.ui = ui.NewTester(h.a.approvalView, 1100, 760)
-			if !h.ui.HasText("允许持续访问服务器？") || !h.ui.HasText(r.Operation.Grant.PairingCode()) || !h.ui.HasText("授权范围") || !h.ui.HasText("授权期限") {
-				t.Fatal("grant scope or pairing was hidden", h.ui.Texts())
+			if !h.ui.HasText("允许持续访问服务器？") || h.ui.HasText(r.Operation.Grant.PairingCode()) || !h.ui.HasText("授权范围") || !h.ui.HasText("授权期限") {
+				t.Fatal("grant scope missing or pairing code visible by default", h.ui.Texts())
 			}
+			h.click("技术详情")
+			if !h.ui.HasText(r.Operation.Grant.PairingCode()) {
+				t.Fatal("technical details missing pairing code")
+			}
+			h.click("技术详情")
 			if permission == "full" && !h.ui.HasText("可使用此 SSH 账户的全部权限") {
 				t.Fatal("full session looked read-only")
 			}
@@ -58,7 +63,7 @@ func TestGrantApprovalShowsScopePairingAndRevokesWithoutAnotherPassword(t *testi
 			h.a.approvalTab = 1
 			h.ui.Frame()
 			h.click("撤销授权：" + r.ID)
-			h.wait(func() bool { return !h.a.busy })
+			h.wait(func() bool { return !h.a.grantBusy })
 			if _, _, err = delegated.Request(h.ctx, approval.Operation{Host: "fixture", Kind: "list", Path: "/", Client: "fixture"}, time.Minute); err == nil {
 				t.Fatal("revoked session minted child")
 			}

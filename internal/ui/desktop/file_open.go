@@ -10,19 +10,18 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/approval"
-	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/ui/desktop/components"
 )
 
 type fileReadState struct {
-	route          connectcfg.RouteSelection
-	endpoint, name string
-	loading        bool
-	error          string
-	cancel         context.CancelFunc
-	editor         *editor.State
+	target  fileTarget
+	name    string
+	loading bool
+	error   string
+	cancel  context.CancelFunc
+	editor  *editor.State
 }
 
 // The file can grow after readLocalText's size check. A full limited read of
@@ -46,20 +45,19 @@ func (a *app) cancelEditorRead() {
 
 // The document exists before any disk or SSH work begins. Completion only
 // populates that document; it never selects a tab after the user moved away.
-func (a *app) readEditor(endpoint, name string, selectedRoute ...connectcfg.RouteSelection) {
+func (a *app) readEditor(target fileTarget, name string) {
 	a.cancelEditorRead()
 	a.editorSequence++
 	seq, gen := a.editorSequence, a.epoch.Load()
-	a.installEditor(endpoint, name, "", "")
-	route := a.fileRoute(endpoint, selectedRoute...)
-	a.editRoute = route
-	ctx, cancel := context.WithTimeout(client.WithRoute(a.operationContext(), endpoint, route), 30*time.Second)
-	load := &fileReadState{endpoint: endpoint, name: name, route: route, loading: true, cancel: cancel, editor: a.edit}
+	a.installEditor(target.host, name, "", "")
+	a.editRoute, a.editTarget = target.route, target
+	ctx, cancel := context.WithTimeout(client.WithRoute(a.operationContext(), target.host, target.route), 30*time.Second)
+	load := &fileReadState{target: target, name: name, loading: true, cancel: cancel, editor: a.edit}
 	a.editorRead = load
 	current := func() bool {
 		return a.editorRead == load && a.editorSequence == seq && a.epoch.Load() == gen && a.edit == load.editor
 	}
-	finish := func(data []byte, err error) {
+	finish := func(data []byte, observed fileTarget, err error) {
 		if !current() || !load.loading {
 			return
 		}
@@ -74,6 +72,7 @@ func (a *app) readEditor(endpoint, name string, selectedRoute ...connectcfg.Rout
 		buffer.MarkSaved()
 		load.editor.Buffer = buffer
 		a.editHash = textHash(data)
+		a.editTarget = observed
 		a.editorRead = nil
 	}
 	go func() {
@@ -89,15 +88,15 @@ func (a *app) readEditor(endpoint, name string, selectedRoute ...connectcfg.Rout
 			}
 		})
 	}()
-	if endpoint == localEndpoint {
+	if target.host == localEndpoint {
 		go func() {
 			data, err := readLocalText(name)
 			err = validateLocalEditorRead(data, err)
-			a.postUI(func() { finish(data, err) })
+			a.postUI(func() { finish(data, target, err) })
 		}()
 		return
 	}
-	a.beginContext(ctx, approval.Operation{Host: endpoint, Kind: "get", Path: name}, func(stream *client.Stream) (func(), error) {
+	a.beginContext(ctx, target.bind(approval.Operation{Kind: "get", Path: name}), func(stream *client.Stream) (func(), error) {
 		defer stream.Close()
 		data := &limitBuffer{limit: 4 << 20}
 		_, _, err := stream.Copy(data, io.Discard)
@@ -110,8 +109,9 @@ func (a *app) readEditor(endpoint, name string, selectedRoute ...connectcfg.Rout
 		if err := validText(data.Bytes()); err != nil {
 			return nil, err
 		}
-		return func() { finish(data.Bytes(), nil) }, nil
-	}, func(err error) { finish(nil, err) })
+		observed := fileTargetFromOperation(stream.Operation)
+		return func() { finish(data.Bytes(), observed, nil) }, nil
+	}, func(err error) { finish(nil, target, err) })
 }
 
 func (a *app) editorReadView(c *ui.Context, load *fileReadState) {
@@ -123,7 +123,7 @@ func (a *app) editorReadView(c *ui.Context, load *fileReadState) {
 			ui.Text(c, tr(c, "文件暂未打开")).FontSize(15).Bold()
 			ui.Text(c, reviewText(load.error)).FillWidth().TextColor(c.Theme().Danger)
 		}
-		ui.Text(c, a.endpointName(load.endpoint)+" · "+reviewText(load.name)).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, a.endpointName(load.target.host)+" · "+reviewText(load.name)).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
 		ui.Row(c).Gap(8).Children(func() {
 			if load.loading {
 				if components.Button(c, tr(c, "取消读取")).Clicked() {
@@ -131,10 +131,10 @@ func (a *app) editorReadView(c *ui.Context, load *fileReadState) {
 					load.cancel()
 				}
 			} else if components.Button(c, tr(c, "重试读取")).Clicked() {
-				a.readEditor(load.endpoint, load.name, load.route)
+				a.readEditor(load.target, load.name)
 			}
-			if load.endpoint != localEndpoint && components.Button(c, tr(c, "下载此文件…")).Clicked() {
-				a.promptDownload(load.endpoint, path.Dir(load.name), []sshdata.File{{Name: path.Base(load.name)}}, load.route)
+			if load.target.host != localEndpoint && components.Button(c, tr(c, "下载此文件…")).Clicked() {
+				a.promptDownload(load.target, path.Dir(load.name), []sshdata.File{{Name: path.Base(load.name)}})
 			}
 		})
 	})
@@ -143,7 +143,8 @@ func (a *app) editorReadView(c *ui.Context, load *fileReadState) {
 // Keep feedback beside the originating list even when the editor is behind
 // another window. The action only shows the existing document, without I/O.
 func (a *app) fileOpenFeedback(c *ui.Context, p *filePane, dir string) {
-	if a.editPath == "" || a.editHost != p.endpoint || a.editRoute != p.route || parentDir(p.endpoint == localEndpoint, a.editPath) != dir {
+	if a.editPath == "" || a.editHost != p.endpoint || a.editRoute != p.route ||
+		!a.editTarget.matches(p.browser().target) || parentDir(p.endpoint == localEndpoint, a.editPath) != dir {
 		return
 	}
 	name := reviewText(baseName(p.endpoint == localEndpoint, a.editPath))
@@ -156,10 +157,19 @@ func (a *app) fileOpenFeedback(c *ui.Context, p *filePane, dir string) {
 		} else {
 			label = tr(c, "打开失败 · ") + name
 		}
+	} else if a.saveTarget != "" {
+		ui.Spinner(c).Size(14, 14).Shrink(0).Label(tr(c, "正在保存"))
+		label = tr(c, "正在保存 · ") + name
+	} else if a.editorSaveError != "" {
+		label = tr(c, "保存失败 · ") + name
+	} else if a.editorSaveHidden && a.editorModified() {
+		label = tr(c, "尚未保存 · ") + name
 	}
 	message := ui.Text(c, label).SingleLine().MinWidth(0).Shrink(1).FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(label)
 	if load != nil && !load.loading {
 		message.TextColor(c.Theme().Danger).Tooltip(reviewText(load.error))
+	} else if a.editorSaveError != "" {
+		message.TextColor(c.Theme().Danger).Tooltip(reviewText(a.editorSaveError))
 	}
 	if components.SVGButton(c, components.DetachPanelIcon, tr(c, "显示文件窗口")).Size(24, 24).Shrink(0).Clicked() {
 		a.openEditorWindow()

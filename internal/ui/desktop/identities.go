@@ -253,7 +253,7 @@ func (a *app) identitySettings(c *ui.Context) {
 		c.Key(key.ID)
 		ui.Column(c).FillWidth().Padding(12).Gap(8).Radius(8).Border(1, c.Theme().Border).Label(tr(c, "SSH 密钥：") + key.Name).Children(func() {
 			ui.Text(c, key.Name).FillWidth().FontSize(13).Bold()
-			ui.Text(c, key.Fingerprint).FillWidth().Selectable().FontSize(11).Label(tr(c, "SSH 密钥指纹：") + key.Name)
+			reviewLiteral(c, key.Fingerprint).FillWidth().Selectable().FontSize(11).Label(tr(c, "SSH 密钥指纹：") + key.Name)
 			ui.Text(c, tr(c, identityAuthenticationLabel(key.Authentication))).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 				if components.Button(c, tr(c, "复制公钥")).Label(tr(c, "复制公钥：") + key.Name).Clicked() {
@@ -294,7 +294,7 @@ func (a *app) identitySettings(c *ui.Context) {
 	}
 	ui.Column(c).FillWidth().Padding(12).Gap(8).Radius(8).Border(1, c.Theme().Border).Children(func() {
 		ui.Text(c, tr(c, "外部 SSH 客户端")).FontSize(14).Bold()
-		ui.Text(c, s.state.Socket).FillWidth().FontSize(11).Selectable().Label(tr(c, "SSH 代理套接字"))
+		reviewLiteral(c, s.state.Socket).FillWidth().FontSize(11).Selectable().Label(tr(c, "SSH 代理套接字"))
 		ui.Row(c).FillWidth().Children(func() {
 			if components.Button(c, tr(c, "复制 SSH_AUTH_SOCK")).Clicked() {
 				c.WriteClipboard(s.state.Socket)

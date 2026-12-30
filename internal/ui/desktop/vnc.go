@@ -132,10 +132,13 @@ func (a *app) vncDialog(c *ui.Context) {
 					})
 				})
 			}).FillWidth().Disabled(state.pending != nil || state.loading)
-			ui.Checkbox(c, &state.viewOnly, tr(c, "只读查看")).Disabled(state.pending != nil || state.loading)
-			if components.Button(c, tr(c, "清除保存的 VNC 登录信息")).Disabled(state.pending != nil || state.loading).Clicked() {
-				a.clearVNCCredentials()
-			}
+			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Checkbox(c, &state.viewOnly, tr(c, "只读查看")).Disabled(state.pending != nil || state.loading)
+				ui.Spacer(c).Grow(1)
+				if components.Button(c, tr(c, "清除保存的 VNC 登录信息"), components.ButtonOptions{Variant: components.Quiet}).TextColor(c.Theme().Danger).Disabled(state.pending != nil || state.loading).Clicked() {
+					a.clearVNCCredentials()
+				}
+			})
 			if state.pending != nil || state.loading {
 				text := tr(c, "正在打开 VNC 远程桌面…")
 				if state.mode == "ssh" {

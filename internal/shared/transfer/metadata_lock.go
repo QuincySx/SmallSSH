@@ -78,8 +78,8 @@ func (m *Manager) lockJob(ctx context.Context, id string) (func(), error) {
 
 // Older versions retained vault.lock after clearing state. Reclaim only such
 // empty metadata; unrecognised contents and active job locks are left alone.
-func (m *Manager) reclaimTombstone(id string) {
-	release, err := m.lockMetadata(context.Background())
+func (m *Manager) reclaimTombstone(ctx context.Context, id string) {
+	release, err := m.lockMetadata(ctx)
 	if err != nil {
 		return
 	}

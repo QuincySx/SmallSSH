@@ -14,6 +14,7 @@ type menuAction struct {
 	// appMenu moves the item into the macOS application menu, where Settings
 	// lives by convention; other systems keep it in its own group.
 	appMenu bool
+	global  bool // Skip page navigation for actions that already protect every draft.
 }
 
 // workspaceKeys follows each system's terminal-app conventions. On Windows
@@ -104,7 +105,7 @@ func (a *app) menuGroups() []menuGroup {
 		{"security", "安全", []menuAction{
 			{label: "授权中心", run: func() { a.openSettingsWindow(settingsApprovals) }},
 			{label: "设置…", shortcut: settingsKey, run: func() { a.openSettingsWindow(settingsWorkspace) }, appMenu: true},
-			{label: "立即锁定", shortcut: "CmdOrCtrl+Shift+L", run: a.confirmLock},
+			{label: "立即锁定", shortcut: "CmdOrCtrl+Shift+L", run: a.confirmLock, global: true},
 		}},
 	}
 }
@@ -142,6 +143,10 @@ func (a *app) runWindowMenuAction(action menuAction, fromTools bool, sequence ui
 		}
 		return
 	}
+	if action.global {
+		action.run()
+		return
+	}
 	a.runMenu(action.run)
 }
 
@@ -174,12 +179,16 @@ func (a *app) navigate(run func()) {
 }
 
 func (a *app) connectionHasChanges() bool {
-	if a.connection.pendingNote != nil {
+	p := a.form
+	if a.connection.pendingNote != nil || p.Password != "" || p.PrivateKey != "" || p.KeyPassphrase != "" || a.keyFile != "" {
 		return true
 	}
-	p := a.form
 	if a.details == nil {
-		return p.Name != "" || p.Host != "" || p.User != "" || p.Group != "" || p.Password != "" || a.keyFile != "" || a.port != "22" || p.Policy.Disabled || p.Policy.Unrestricted || len(p.Policy.ProtectedPaths) > 0 || a.formNote.Manual != "" || p.Terminal != (connectcfg.Terminal{}) || p.Network != (connectcfg.Network{}) || p.Hardware != (connectcfg.Hardware{})
+		// An unopened editor has neither a port field nor a profile ID.
+		portChanged := a.port != "22" && (a.port != "" || p.ID != "")
+		return p.Name != "" || p.Host != "" || p.User != "" || p.Group != "" || portChanged ||
+			p.Policy.Disabled || p.Policy.Unrestricted || len(p.Policy.ProtectedPaths) > 0 || a.formNote.Manual != "" ||
+			p.Terminal != (connectcfg.Terminal{}) || p.Network != (connectcfg.Network{}) || p.Hardware != (connectcfg.Hardware{})
 	}
 	d := a.details
 	return p.Name != d.Name || p.Host != d.Host || p.User != d.User || p.Group != d.Group || p.Auth != d.Auth || p.Fingerprint != d.Fingerprint || a.port != fmt.Sprint(d.Port) || a.connection.replace || p.Policy.Disabled != d.Policy.Disabled || p.Policy.Unrestricted != d.Policy.Unrestricted || !slices.Equal(p.Policy.ProtectedPaths, d.Policy.ProtectedPaths) || a.formNote.Manual != a.formNoteOriginal.Manual || p.Terminal != d.Terminal || p.Network != d.Network || p.Hardware != d.Hardware || a.connection.replaceProxy
@@ -223,12 +232,4 @@ func (a *app) installMenu() {
 	}
 	a.menu = mygo.NewMenu(items)
 	mygo.App.SetMenu(a.menu)
-}
-
-func (a *app) confirmLock() {
-	if a.editPath != "" && a.edit.Buffer.Modified() {
-		a.ask(tr(nil, "锁定前处理未保存修改"), a.editPath, tr(nil, "继续锁定会放弃修改并断开会话。需要保存时请取消。"), "", "", tr(nil, "放弃并锁定"), func(string) { a.lock() })
-	} else {
-		a.lock()
-	}
 }

@@ -1,19 +1,19 @@
 module sshclient
 
-go 1.27.4
+go 1.27.5
 
 tool golang.org/x/vuln/cmd/govulncheck
 
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.9.2
+	github.com/egoist/mygo v0.10.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/pkg/sftp v1.13.11
 	github.com/sagernet/sing v0.9.7-0.20261023115459-5dc452e537bf
 	github.com/sagernet/sing-box v1.14.4
 	github.com/sagernet/ws v0.0.0-20231204124109-acfe8907c854
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 )
@@ -83,7 +83,7 @@ require (
 	golang.org/x/exp v0.0.0-20260410095643-746e56fc9e2f // indirect
 	golang.org/x/image v0.46.0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261010193011-f71dc92da45e // indirect
 	golang.org/x/text v0.44.0 // indirect

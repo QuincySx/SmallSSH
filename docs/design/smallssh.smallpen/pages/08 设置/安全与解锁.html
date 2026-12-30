@@ -49,51 +49,53 @@
         </div>
         <div data-name="设置滚动内容" class="flex flex-col items-start w-full h-full">
           <div data-name="设置内容容器" class="flex flex-col gap-space-md w-full max-w-settings-content">
-            <div data-name="安全设置" class="flex flex-col gap-space-sm w-full">
-              <div data-name="偏好设置" class="flex flex-col p-space-lg w-full">
+            <div data-name="安全设置" class="flex flex-col gap-space-md w-full">
+              <div data-name="保险库闲置锁定" class="flex flex-col py-space-sm px-space-lg w-full bg-surface border border-border rounded-window-panel">
                 <sp-use component="设置行" data-name="保险库闲置自动锁定" props="控件: 开关; 状态: 关闭" class="w-full">
                   <p data-name="标签">保险库闲置自动锁定</p>
                   <div data-name="值控件">
                     <p data-name="当前值">关闭</p>
                   </div>
                 </sp-use>
+                <p data-name="锁定说明" class="w-full text-muted type-panel-label">关闭闲置锁定后，手动锁定、系统锁屏和休眠仍会结束访问。</p>
                 <sp-use component="设置行" data-name="保险库闲置等待时间" props="控件: 选择; 状态: 关闭" class="w-full">
                   <p data-name="标签">等待时间</p>
                   <div data-name="值控件">
                     <p data-name="当前值">20 分钟 ⌄</p>
                   </div>
                 </sp-use>
-                <p data-name="锁定说明" class="w-full text-muted type-panel-label">关闭闲置锁定后，手动锁定、系统锁屏和休眠仍会结束访问。</p>
+              </div>
+              <div data-name="会话闲置断开" class="flex flex-col py-space-sm px-space-lg w-full bg-surface border border-border rounded-window-panel">
                 <sp-use component="设置行" data-name="新CLI会话默认闲置断开" props="控件: 开关; 状态: 关闭" class="w-full">
                   <p data-name="标签">新 CLI 会话的默认闲置断开</p>
                   <div data-name="值控件">
                     <p data-name="当前值">关闭</p>
                   </div>
                 </sp-use>
+                <p data-name="会话说明" class="w-full text-muted type-panel-label">用于之后的会话审批；已有会话按批准时的期限执行。</p>
                 <sp-use component="设置行" data-name="新CLI会话默认时长" props="控件: 选择; 状态: 关闭" class="w-full">
                   <p data-name="标签">等待时间</p>
                   <div data-name="值控件">
                     <p data-name="当前值">15 分钟 ⌄</p>
                   </div>
                 </sp-use>
-                <p data-name="会话说明" class="w-full text-muted type-panel-label">用于之后的会话审批；已有会话按批准时的期限执行。</p>
-                <sp-use component="设置行" data-name="快速解锁" props="控件: 值" class="w-full">
-                  <p data-name="标签">用 Touch ID 快速解锁</p>
-                  <div data-name="值控件">
-                    <p data-name="当前值">已就绪</p>
-                  </div>
-                </sp-use>
+              </div>
+              <div data-name="安全与解锁设置" class="flex flex-col gap-space-md p-space-lg w-full bg-surface border border-border rounded-window-panel">
+                <div data-name="快速解锁" class="flex flex-row items-center gap-space-md w-full">
+                  <p data-name="标签" class="w-full text-text type-section">用 Touch ID 快速解锁</p>
+                  <p data-name="当前值" class="text-muted type-panel-label">已就绪</p>
+                </div>
                 <p data-name="快速解锁说明" class="w-full text-muted type-panel-label">锁定后可用 Touch ID 解锁；开机、更新或 48 小时后需主密码。凭据只在本机后台内存中，不写入磁盘。</p>
+                <div data-name="验证动作" class="flex flex-row items-center justify-between gap-space-sm w-full">
+                  <sp-use component="按钮" props="样式: 普通" data-name="重新检测">
+                    <p data-name="文字">重新检测</p>
+                  </sp-use>
+                  <sp-use component="按钮" props="样式: 普通" data-name="关闭快速解锁">
+                    <p data-name="文字">关闭快速解锁</p>
+                  </sp-use>
+                </div>
               </div>
-              <div data-name="验证动作" class="flex flex-row items-center gap-space-sm w-full">
-                <sp-use component="按钮" props="样式: 普通" data-name="重新检测">
-                  <p data-name="文字">重新检测</p>
-                </sp-use>
-                <sp-use component="按钮" props="样式: 普通" data-name="关闭快速解锁">
-                  <p data-name="文字">关闭快速解锁</p>
-                </sp-use>
-              </div>
-              <div data-name="本机代理身份" class="flex flex-col gap-space-md w-full">
+              <div data-name="本机代理身份" class="flex flex-col gap-space-md p-space-lg w-full bg-surface border border-border rounded-window-panel">
                 <p data-name="标题" class="w-full text-text type-section">本机代理身份</p>
                 <p data-name="身份" class="w-full text-success type-body">本机 CLI 已配对</p>
                 <sp-use component="按钮" props="样式: 普通" data-name="本机 CLI 配对" data-click="08 设置/本机 CLI 配对确认">

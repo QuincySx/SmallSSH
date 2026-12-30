@@ -67,7 +67,7 @@ func (a *audit) writeOutcome(event string, r *approval.Request, hostName, outcom
 	if len(actors) > 0 {
 		p := actors[0]
 		v.ActorPID = p.PID
-		v.ActorExecutable = auditText(p.Path, 1024)
+		v.ActorExecutable = auditText(p.Path, auditlog.MaxExecutablePathBytes)
 		v.ActorInstance = auditText(p.Instance, 128)
 		v.ActorCodeID = auditText(p.CodeID, 128)
 	}
@@ -75,7 +75,7 @@ func (a *audit) writeOutcome(event string, r *approval.Request, hostName, outcom
 		v.PeerPID = r.Peer.PID
 		v.ProcessInstance = auditText(r.Peer.Instance, 128)
 		v.ExecutableID = auditText(r.Peer.CodeID, 128)
-		v.Executable = auditText(r.Peer.Path, 1024)
+		v.Executable = auditText(r.Peer.Path, auditlog.MaxExecutablePathBytes)
 		v.Bundle = auditText(r.Peer.Bundle, 256)
 		v.Endpoint = auditText(r.Operation.Endpoint, 512)
 		v.HostFingerprint = auditText(r.Operation.HostFingerprint, 128)
@@ -109,6 +109,10 @@ func (a *audit) writeOutcome(event string, r *approval.Request, hostName, outcom
 		v.Kind = auditText(r.Operation.Kind, 64)
 		v.Client = auditText(r.Operation.Client, 128)
 		v.HostName = auditText(hostName, 256)
+		if cr := r.ContextRisk; cr != nil {
+			v.RiskPatterns = append([]string(nil), cr.Patterns...)
+			v.RiskCorrectness = append([]string(nil), cr.Correctness...)
+		}
 		addExcerpt(&v, r.Operation)
 		b, _ := json.Marshal(r.Operation)
 		h := sha256.Sum256(b)
@@ -140,7 +144,7 @@ func (a *audit) reject(op approval.Operation, parentID, reason, hostName string,
 	if len(peers) > 0 {
 		p := peers[0]
 		rejected.PeerPID = p.PID
-		rejected.Executable = auditText(p.Path, 1024)
+		rejected.Executable = auditText(p.Path, auditlog.MaxExecutablePathBytes)
 		rejected.Bundle = auditText(p.Bundle, 256)
 		rejected.ProcessInstance = auditText(p.Instance, 128)
 		rejected.ExecutableID = auditText(p.CodeID, 128)

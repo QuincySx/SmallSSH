@@ -23,13 +23,15 @@ const Version = 1
 
 // Message is the local wire protocol. Credentials are never response fields.
 type Message struct {
-	Version             int                        `json:"v,omitempty"`
-	RouteMeasurements   []sshdata.RouteMeasurement `json:"routeMeasurements,omitempty"`
-	ExpectedFingerprint string                     `json:"expectedFingerprint,omitempty"`
-	ListenAddress       string                     `json:"listenAddress,omitempty"`
-	ConnectionRoute     *connectcfg.RouteSelection `json:"connectionRoute,omitempty"`
-	Network             *connectcfg.Network        `json:"network,omitempty"`
-	KeepProxyCredential bool                       `json:"keepProxyCredential,omitempty"`
+	OperationReviewCertificate []byte                     `json:"operationReviewCertificate,omitempty"`
+	InitialReviewCertificate   []byte                     `json:"initialReviewCertificate,omitempty"`
+	Version                    int                        `json:"v,omitempty"`
+	RouteMeasurements          []sshdata.RouteMeasurement `json:"routeMeasurements,omitempty"`
+	ExpectedFingerprint        string                     `json:"expectedFingerprint,omitempty"`
+	ListenAddress              string                     `json:"listenAddress,omitempty"`
+	ConnectionRoute            *connectcfg.RouteSelection `json:"connectionRoute,omitempty"`
+	Network                    *connectcfg.Network        `json:"network,omitempty"`
+	KeepProxyCredential        bool                       `json:"keepProxyCredential,omitempty"`
 	// Channel locates a waiting operation connection. It is not authority:
 	// only its live parent connection can authorize an operation on it.
 	Channel   string `json:"channel,omitempty"`

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/daemon/sshconn"
 	"sshclient/internal/shared/transfer"
 	"sshclient/internal/ui/desktop/components"
@@ -32,7 +33,7 @@ func TestFileInteractionSnapshotsWithoutWindows(t *testing.T) {
 	}
 	for _, dark := range []bool{false, true} {
 		for _, width := range []int{560, 1100} {
-			for _, state := range []string{"dual", "opening", "error", "context", "directory", "move", "sorted", "overwrite"} {
+			for _, state := range []string{"dual", "opening", "error", "context", "directory", "move", "sorted", "selection", "deleting", "background-save", "overwrite"} {
 				name := fmt.Sprintf("%s-%d-%t", state, width, dark)
 				t.Run(name, func(t *testing.T) {
 					a := &app{ctx: context.Background(), appFiles: appFiles{fileExpanded: true}}
@@ -42,6 +43,22 @@ func TestFileInteractionSnapshotsWithoutWindows(t *testing.T) {
 					b := p.browser()
 					files := []sshconn.File{{Name: "assets", Directory: true}, {Name: "compose.yaml", Size: 1536}, {Name: "nginx.conf", Size: 876}, {Name: "README.md", Size: 2048}}
 					a.applyDirectory(b, false, "/srv/site", files, b.seq, true)
+					if state == "selection" || state == "deleting" {
+						b.chosen.Add("compose.yaml")
+						b.chosen.Add("nginx.conf")
+					}
+					if state == "deleting" {
+						a.removing = map[fileLocation]*removalBatch{
+							{p.endpoint, b.dir, p.route}: {pending: map[string]bool{"compose.yaml": true, "nginx.conf": true}},
+						}
+					}
+					if state == "background-save" {
+						a.installEditor(p.endpoint, "/srv/site/nginx.conf", "demo", "")
+						a.saveTarget = a.editPath
+						d := a.editorDocument
+						a.backgroundEditors = map[*editor.State]*editorDocument{d.edit: &d}
+						a.resetDocument()
+					}
 					if state == "dual" {
 						local := a.localFilePane.browser()
 						a.applyDirectory(local, true, "/Users/demo", []sshconn.File{{Name: "Downloads", Directory: true}, {Name: "notes.txt", Size: 123}}, local.seq, true)
@@ -50,7 +67,7 @@ func TestFileInteractionSnapshotsWithoutWindows(t *testing.T) {
 					if state == "opening" || state == "error" {
 						fakeEditorFactory(a)
 						a.installEditor("web", "/srv/site/nginx.conf", "", "")
-						a.editorRead = &fileReadState{endpoint: "web", name: a.editPath, loading: state == "opening", error: "仅编辑不含 NUL 的 UTF-8 文本，请下载该文件", cancel: func() {}, editor: a.edit}
+						a.editorRead = &fileReadState{target: fileTarget{host: "web"}, name: a.editPath, loading: state == "opening", error: "仅编辑不含 NUL 的 UTF-8 文本，请下载该文件", cancel: func() {}, editor: a.edit}
 					}
 					if state == "directory" {
 						b.showDirectory(false, "/srv/site/assets")

@@ -35,6 +35,8 @@ go run ./tools build -platform darwin/arm64   # or linux/amd64, windows/amd64
 open build/darwin-arm64/SmallSSH.app          # first launch creates the vault (master password, 12+ bytes)
 ```
 
+The default build supports SOCKS5, HTTP(S) CONNECT and SSH jump hosts. To enable imported proxy nodes, run `go run -tags with_proxy_core ./tools build -platform darwin/arm64`. The app is in `build/with_proxy_core/darwin-arm64/`.
+
 1. Select `＋` in the sidebar to enter the host, user, password or key. Save stores the connection for later.
 2. Double-click the saved connection to open a terminal. When prompted, verify the host fingerprint and select *Trust and connect*.
 3. *Files* follows the active terminal; *Server status* starts collecting on connect
@@ -59,7 +61,7 @@ smallssh get server-id /srv/config.txt ./config.txt
 smallssh pending && smallssh approve REQUEST_ID
 ```
 
-Use `smallssh exec server-id 'uname -a'` for a single approved operation. Continuous mode keeps the same CLI process alive; exit, disconnect or restart requires fresh approval. Lines are separate remote commands and do not share `cd` or environment changes. AI integrations can use the JSON-lines `session serve` interface.
+Use `smallssh exec server-id 'uname -a'` for a single approved operation. Continuous mode keeps the same CLI process alive; exit, disconnect or restart requires fresh approval. Lines are separate remote commands and do not share `cd` or environment changes. For agents, `smallssh mcp` waits for desktop approval in the original `connect` call. On approval the agent can issue commands immediately. The server card’s details show the pairing code. JSON-lines integrations can use `session serve --pair`.
 
 Without a desktop session, `smallssh agent` unlocks the shared `smallsshd` backend from one terminal and approvals happen in another. Desktop and CLI use the same backend; only `smallsshd` contains the SSH and proxy runtime. The full command set, delegated sessions and the authorization model are in [docs/CLI.md](docs/CLI.md).
 

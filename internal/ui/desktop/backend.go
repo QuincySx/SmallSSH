@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/shared/client"
 	"sync"
@@ -11,16 +12,18 @@ import (
 )
 
 type desktopSession struct {
-	owner   client.OwnerProof
-	done    <-chan struct{}
-	pin     string
-	seal    func() error
-	deposit func(context.Context, []byte) error // quick-unlock envelope; nil when unavailable
-	close   func()
-	abandon func()
-	closed  atomic.Bool
-	once    sync.Once
-	err     error
+	denialCertificate []byte
+	reviewCertificate []byte
+	owner             client.OwnerProof
+	done              <-chan struct{}
+	pin               string
+	seal              func() error
+	deposit           func(context.Context, []byte) error // quick-unlock envelope; nil when unavailable
+	close             func()
+	abandon           func()
+	closed            atomic.Bool
+	once              sync.Once
+	err               error
 }
 
 func (s *desktopSession) Proof(p []byte) ([]byte, error) {
@@ -28,6 +31,18 @@ func (s *desktopSession) Proof(p []byte) ([]byte, error) {
 		return nil, errors.New("保险库已锁定")
 	}
 	return s.owner.Proof(p)
+}
+func (s *desktopSession) InitialReviewCertificate() []byte {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
+	return s.reviewCertificate
+}
+func (s *desktopSession) DenialCertificate() []byte {
+	if s == nil || s.closed.Load() {
+		return nil
+	}
+	return s.denialCertificate
 }
 func (s *desktopSession) PublicKeyPin() string { return s.pin }
 func (s *desktopSession) BrokerPublicKeyPin() (string, error) {
@@ -60,7 +75,7 @@ func (s *desktopSession) Abandon() {
 		}
 	})
 }
-func openDesktopSession(ctx context.Context, dir string, source *vault.Session, seal func(context.Context, *vault.Session) ([]byte, error)) (*desktopSession, error) {
+func openDesktopSession(ctx context.Context, dir string, source *vault.Session, binding *unlockedReview, seal func(context.Context, *vault.Session) ([]byte, error)) (*desktopSession, error) {
 	defer source.Close()
 	local, err := client.NewLocalService(dir)
 	if err != nil {
@@ -69,13 +84,13 @@ func openDesktopSession(ctx context.Context, dir string, source *vault.Session, 
 	if err = local.Ensure(ctx); err != nil {
 		return nil, err
 	}
-	return attachDesktopSession(ctx, local.Client(), source, seal)
+	return attachDesktopSession(ctx, local.Client(), source, binding, seal)
 }
 
 // attachDesktopSession commits an owner session from a freshly opened vault.
 // With seal, it also arms quick unlock while the vault is still open; a failure
 // there only leaves quick unlock unarmed.
-func attachDesktopSession(ctx context.Context, sdk client.ServiceClient, source *vault.Session, seal func(context.Context, *vault.Session) ([]byte, error)) (*desktopSession, error) {
+func attachDesktopSession(ctx context.Context, sdk client.ServiceClient, source *vault.Session, binding *unlockedReview, seal func(context.Context, *vault.Session) ([]byte, error)) (*desktopSession, error) {
 	defer source.Close()
 	prepared, err := sdk.PrepareOwner(ctx, source, 8*time.Hour)
 	if err != nil {
@@ -91,6 +106,23 @@ func attachDesktopSession(ctx context.Context, sdk client.ServiceClient, source 
 		owner.Close()
 		return nil, err
 	}
+	certificate, err := source.Proof(approval.InitialReviewAuthority(owner.Info().ID))
+	if err != nil {
+		owner.Close()
+		return nil, err
+	}
+	denial, err := source.Proof(approval.DenialAuthority(owner.Info().ID))
+	if err != nil {
+		owner.Close()
+		return nil, err
+	}
+	if binding != nil && binding.expected.LockedCommand() && !missingUnlockTarget(binding.expected) {
+		binding.commandCertificate, err = source.Proof(approval.LockedCommandAuthority(owner.Info().ID, binding.expected))
+		if err != nil {
+			owner.Close()
+			return nil, err
+		}
+	}
 	deposit := func(ctx context.Context, sealed []byte) error {
 		_, err := owner.DepositQuickUnlock(ctx, sealed)
 		return err
@@ -101,7 +133,7 @@ func attachDesktopSession(ctx context.Context, sdk client.ServiceClient, source 
 			clear(sealed)
 		}
 	}
-	return &desktopSession{owner: owner, pin: pin, done: owner.Done(), deposit: deposit, seal: func() error {
+	return &desktopSession{owner: owner, reviewCertificate: certificate, denialCertificate: denial, pin: pin, done: owner.Done(), deposit: deposit, seal: func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_, err := owner.Lock(ctx)

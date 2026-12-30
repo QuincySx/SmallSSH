@@ -14,7 +14,13 @@ const InventoryCommand = `LC_ALL=C; export LC_ALL
 printf '\n@@HOST\n'; uname -n
 printf '\n@@KERNEL\n'; uname -r
 printf '\n@@ARCH\n'; uname -m
-printf '\n@@OS\n'; sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null
+printf '\n@@OS\n'; if [ -r /etc/os-release ]; then
+  sed -n 's/^PRETTY_NAME=//p' /etc/os-release
+  printf '\n@@OS_ID\n'; sed -n 's/^ID=//p' /etc/os-release
+  printf '\n@@OS_VERSION\n'; sed -n 's/^VERSION_ID=//p' /etc/os-release
+elif command -v sw_vers >/dev/null 2>&1; then
+  sw_vers -productName; printf '\n@@OS_VERSION\n'; sw_vers -productVersion
+fi
 printf '\n@@MODEL\n'; cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null
 printf '\n@@CPU_MODEL\n'; awk -F: '/^(model name|Hardware)[[:space:]]*:/ {sub(/^[[:space:]]+/, "", $2); print $2; exit}' /proc/cpuinfo
 printf '\n@@CORES\n'; getconf _NPROCESSORS_ONLN
@@ -51,6 +57,7 @@ type Service struct {
 
 type Inventory struct {
 	Time                                           time.Time `json:"time"`
+	OSID, OSVersion                                string
 	Hostname, OS, Kernel, Architecture, Model, CPU string
 	Cores                                          int         `json:"cores"`
 	Manager                                        string      `json:"manager"`
@@ -95,6 +102,10 @@ func ParseInventory(text string) Inventory {
 			i.Kernel = line
 		case "@@ARCH":
 			i.Architecture = line
+		case "@@OS_ID":
+			i.OSID = strings.Trim(line, "\"'")
+		case "@@OS_VERSION":
+			i.OSVersion = strings.Trim(line, "\"'")
 		case "@@OS":
 			i.OS = strings.Trim(line, "\"'")
 		case "@@MODEL":

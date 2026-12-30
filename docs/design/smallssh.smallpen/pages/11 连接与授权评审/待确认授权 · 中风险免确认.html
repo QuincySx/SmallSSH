@@ -69,7 +69,7 @@
           <p data-name="服务器" class="type-vaulttitle text-text">Web 生产环境</p>
           <p data-name="登录端点" class="type-path text-muted">deploy@192.0.2.10:22</p>
         </div>
-        <div data-name="授权范围" class="flex flex-col gap-space-sm w-full">
+        <div data-name="授权范围" class="flex flex-col gap-space-sm w-full bg-surface p-space-md border border-border rounded-window-panel">
           <p data-name="标题" class="type-section text-text">授权范围</p>
           <div data-name="申请和范围" class="flex flex-row items-center gap-space-lg w-full">
             <div data-name="申请方" class="flex flex-col gap-native-field flex-1 min-w-0">
@@ -81,7 +81,7 @@
               <p data-name="值" class="type-native-copy text-text">限时受控</p>
             </div>
           </div>
-          <p data-name="申请方说明" class="type-native-hint text-muted">申请方名称由应用自报，批准前请核对配对码。</p>
+          <p data-name="申请方说明" class="type-native-hint text-muted">名称由申请端提供，未经身份验证</p>
           <div data-name="路径范围" class="flex flex-row items-center gap-space-lg w-full">
             <div data-name="读取范围" class="flex flex-col gap-native-field flex-1 min-w-0">
               <p data-name="名称" class="type-native-hint text-muted">读取范围</p>
@@ -93,7 +93,6 @@
             </div>
           </div>
         </div>
-        <sp-use data-name="配对码核对" component="配对码核对" props="密度: 标准" class="w-full"></sp-use>
         <div data-name="期限设置" class="flex flex-col gap-space-sm w-full">
           <div data-name="期限" class="flex flex-row items-center gap-space-md w-full">
             <div data-name="有效期" class="flex flex-col gap-native-field flex-1 min-w-0">

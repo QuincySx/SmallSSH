@@ -37,6 +37,8 @@ type Host struct {
 	startedAt      time.Time
 	generation     uint64
 	unlockNoticeAt time.Time
+	desktopCodeID  string
+	waitingGrants  []*waitingGrant
 	acceptDone     chan struct{}
 	done           chan struct{}
 	closeOnce      sync.Once
@@ -54,7 +56,9 @@ type Host struct {
 	failure        error
 }
 
-func Open(dir string) (*Host, error) {
+func Open(dir string) (*Host, error) { return open(dir, companionDesktopCodeID()) }
+
+func open(dir, desktopCodeID string) (*Host, error) {
 	if dir == "" {
 		return nil, errors.New("服务数据目录为空")
 	}
@@ -88,7 +92,7 @@ func Open(dir string) (*Host, error) {
 		return nil, fmt.Errorf("生成本地服务代次: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	h := &Host{
+	h := &Host{desktopCodeID: desktopCodeID,
 		ctx:           ctx,
 		cancel:        cancel,
 		listener:      listener,
@@ -122,8 +126,8 @@ func (h *Host) Status() protocol.ServiceStatus {
 	return h.status(protocol.ServiceProtocolMinor, 0)
 }
 
-// A locked service records only a short-lived signal. It has no broker core
-// to accept an operation, and the signal carries no requester or server data.
+// Public status carries only an anonymous wake signal. Locked grant details
+// are returned separately, only to the verified companion desktop.
 func (h *Host) status(minor int, requestGeneration uint64) protocol.ServiceStatus {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -366,6 +370,8 @@ func (h *Host) handle(raw net.Conn) {
 	}); err != nil {
 		return
 	}
+	var waiting *waitingGrant
+	defer func() { h.dropWaitingGrant(waiting) }()
 	var pending *preparedOwner
 	var pendingTimer *time.Timer
 	defer func() {
@@ -473,6 +479,18 @@ func (h *Host) handle(raw net.Conn) {
 			continue
 		}
 		switch message.Action {
+		case "waitInitialGrant", "waitLockedCommand", "refuseInitialGrant":
+			if message.Action == "waitLockedCommand" && minor < protocol.ServiceLockedCommandMinor {
+				return
+			}
+			if pending != nil || minor < protocol.ServiceInitialGrantMinor || message.Major != protocol.ServiceProtocolMajor || message.Minor != minor || message.Epoch != h.epoch || message.Generation != generation {
+				return
+			}
+			reply := h.handleLockedGrant(message, identity, &waiting, generation)
+			reply.Epoch, reply.Minor, reply.Major = h.epoch, minor, protocol.ServiceProtocolMajor
+			if err := wire.Send(reply); err != nil || reply.Error != "" {
+				return
+			}
 		case "status", protocol.ServiceActionRequestUnlock:
 			var requestGeneration uint64
 			if message.Action == protocol.ServiceActionRequestUnlock {
@@ -483,8 +501,12 @@ func (h *Host) handle(raw net.Conn) {
 				requestGeneration = message.Generation
 			}
 			status := h.status(minor, requestGeneration)
+			var grant *protocol.LockedGrant
+			if status.State == protocol.ServiceStateLocked && minor >= protocol.ServiceInitialGrantMinor && h.desktopPeer(identity) {
+				grant = h.firstWaitingGrant(minor)
+			}
 			if err := wire.Send(protocol.ServiceMessage{
-				Action: message.Action, Major: protocol.ServiceProtocolMajor, Minor: minor, Epoch: h.epoch,
+				Action: message.Action, LockedGrant: grant, Major: protocol.ServiceProtocolMajor, Minor: minor, Epoch: h.epoch,
 				Generation: status.Generation, Status: &status,
 			}); err != nil {
 				return

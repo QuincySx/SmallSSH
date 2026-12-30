@@ -10,9 +10,5 @@ func (s *Session) SaveAuditHead(file, head string) error {
 		return ErrUnlock
 	}
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: s.profiles, snippets: s.snippets, notes: s.notes, auditHead: head}
-	if err := Save(file, copy, false); err != nil {
-		return err
-	}
-	s.auditHead = head
-	return nil
+	return s.commitLocked(file, copy)
 }

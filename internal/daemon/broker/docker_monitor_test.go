@@ -17,6 +17,8 @@ import (
 
 func TestSlowDockerSamplingDoesNotBlockHostCounters(t *testing.T) {
 	var sample atomic.Uint64
+	dockerStarted := make(chan struct{}, 1)
+	releaseDocker := make(chan struct{})
 	fixture := testserver.NewWithExec(t, func(command string) (string, string, int) {
 		switch command {
 		case monitor.Command:
@@ -25,13 +27,27 @@ func TestSlowDockerSamplingDoesNotBlockHostCounters(t *testing.T) {
 		case monitor.InventoryCommand:
 			return "@@SERVICE_MANAGER\nsystemd\n@@DOCKER_STATUS\nready\n@@DOCKER_INFO\n{\"ID\":\"fixture-engine\"}\n@@DOCKER_SOCKET\n/var/run/docker.sock\n", "", 0
 		case monitor.DockerStatsCommand:
-			time.Sleep(3 * time.Second)
+			select {
+			case dockerStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseDocker:
+			case <-time.After(5 * time.Second):
+			}
 			return fmt.Sprintf("@@DOCKER_STATUS\nready\n@@DOCKER_INFO\n{\"ID\":\"fixture-engine\"}\n@@DOCKER_SOCKET\n/var/run/docker.sock\n@@DOCKER_STATS\n{\"ID\":%q,\"CPUPerc\":\"3.0%%\",\"MemUsage\":\"205MiB / 2GiB\"}\n", strings.Repeat("a", 64)), "", 0
 		}
 		return "", "unsupported", 1
 	})
 	server := newSharedMonitorTestServer(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	t.Cleanup(func() {
+		select {
+		case <-releaseDocker:
+		default:
+			close(releaseDocker)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c, err := sshconn.Dial(ctx, fixture.Profile())
 	if err != nil {
@@ -43,9 +59,8 @@ func TestSlowDockerSamplingDoesNotBlockHostCounters(t *testing.T) {
 	defer right.Close()
 	go server.streamSharedMonitor(ctx, c, fixture.Profile().ID, fixture.Profile().Fingerprint, &localipc.Wire{Conn: left})
 	reader := &localipc.Wire{Conn: right}
-	started := time.Now()
-	right.SetReadDeadline(time.Now().Add(7 * time.Second))
-	for n := 0; n < 3; n++ {
+	right.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for n := 0; n < 2; n++ {
 		var message Message
 		if err := reader.Receive(&message); err != nil {
 			t.Fatal(err)
@@ -53,11 +68,22 @@ func TestSlowDockerSamplingDoesNotBlockHostCounters(t *testing.T) {
 		if message.Stats == nil || message.Stats.MemoryTotal == 0 {
 			t.Fatal(message)
 		}
-		if n == 1 && time.Since(started) > 2800*time.Millisecond {
-			t.Fatal("slow Docker delayed host sample", time.Since(started))
+		if n == 0 {
+			select {
+			case <-dockerStarted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("docker probe did not start")
+			}
 		}
-		if n == 2 && (message.Stats.DockerStats == nil || len(message.Stats.DockerStats.Rows) != 1) {
-			t.Fatal("asynchronous Docker sample did not reach stream", message.Stats.DockerStats)
+	}
+	close(releaseDocker)
+	for {
+		var message Message
+		if err := reader.Receive(&message); err != nil {
+			t.Fatal("asynchronous Docker sample did not reach stream", err)
+		}
+		if message.Stats != nil && message.Stats.DockerStats != nil && len(message.Stats.DockerStats.Rows) == 1 {
+			return
 		}
 	}
 }

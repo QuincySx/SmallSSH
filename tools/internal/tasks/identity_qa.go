@@ -1,7 +1,6 @@
 package tasks
 
 import (
-	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,7 +14,7 @@ import (
 	"strings"
 )
 
-func identitySwiftSources(dir string) ([]string, error) {
+func identitySwiftInputs(dir string) ([]string, error) {
 	tokens := filepath.Join(dir, "SSHIdentityTokens.swift")
 	var swift strings.Builder
 	swift.WriteString("import SwiftUI\nenum IdentityTokens {\n")
@@ -31,45 +30,29 @@ func identitySwiftSources(dir string) ([]string, error) {
 	for _, item := range []struct{ name, token string }{
 		{"fieldGap", "spacing-native-field"}, {"small", "spacing-space-sm"}, {"medium", "spacing-space-md"},
 		{"large", "spacing-space-lg"}, {"control", "size-control"}, {"authAction", "size-authentication-action"},
-		{"controlRadius", "radius-control"}, {"panelRadius", "radius-window-panel"},
+		{"controlRadius", "radius-control"}, {"panelRadius", "radius-window-panel"}, {"windowRadius", "radius-panel"},
 		{"divider", "size-review-divider"}, {"promptWidth", "size-dialog-small"},
 	} {
 		fmt.Fprintf(&swift, "    static let %s: CGFloat = %s\n", item.name, strconv.FormatFloat(float64(design.Length(item.token)), 'f', -1, 32))
 	}
 	for _, item := range []struct {
-		name, token, font string
+		name, token, weight string
 	}{
 		{"title", "type-native-dialog", "bold"}, {"hint", "type-native-hint", "regular"},
 		{"copy", "type-native-copy", "regular"}, {"keyName", "type-native-label", "bold"},
-		{"button", "type-body", "regular"}, {"path", "type-path", "mono"},
-		{"fingerprintIcon", "type-native-icon-large", "icons"}, {"keyIcon", "type-native-action-icon", "icons"},
+		{"button", "type-body", "regular"},
+		{"fingerprintIcon", "type-native-icon-large", "regular"}, {"keyIcon", "type-native-action-icon", "regular"},
 	} {
-		fmt.Fprintf(&swift, "    static let %s: Font = identityFont(.%s, size: %s)\n", item.name, item.font,
+		fmt.Fprintf(&swift, "    static let %s: Font = .system(size: %s, weight: .%s)\n", item.name,
+			strconv.FormatFloat(float64(design.TypeSize(item.token)), 'f', -1, 32), item.weight)
+		fmt.Fprintf(&swift, "    static let %sHeight: CGFloat = %.0f\n", item.name, math.Round(float64(design.TypeLineHeight(item.token))))
+	}
+	for _, item := range []struct{ name, token string }{{"path", "type-path"}, {"account", "type-review-value"}} {
+		fmt.Fprintf(&swift, "    static let %s = Font(identityReviewFont(size: %s))\n", item.name,
 			strconv.FormatFloat(float64(design.TypeSize(item.token)), 'f', -1, 32))
 		fmt.Fprintf(&swift, "    static let %sHeight: CGFloat = %.0f\n", item.name, math.Round(float64(design.TypeLineHeight(item.token))))
 	}
 	swift.WriteString("    private static func color(_ rgb: UInt32) -> Color { Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255) }\n}\n")
-	swift.WriteString("enum IdentityFontSource: String, CaseIterable {\n")
-	fonts := []struct{ name, file string }{
-		{"regular", "SmallSSHUI-400.woff"}, {"bold", "SmallSSHUI-700.woff"},
-		{"mono", "SmallSSHMono-400.woff"}, {"icons", "SmallSSHIcons-400.woff"},
-	}
-	for _, item := range fonts {
-		fmt.Fprintf(&swift, "    case %s\n", item.name)
-	}
-	swift.WriteString("    var base64: String {\n        switch self {\n")
-	for _, item := range fonts {
-		woff, err := os.ReadFile(filepath.Join("docs", "design", "smallssh.smallpen", "assets", "fonts", item.file))
-		if err != nil {
-			return nil, err
-		}
-		font, err := unwrapWOFF(woff)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", item.file, err)
-		}
-		fmt.Fprintf(&swift, "        case .%s: return %q\n", item.name, base64.StdEncoding.EncodeToString(font))
-	}
-	swift.WriteString("        }\n    }\n}\n")
 	if err := os.WriteFile(tokens, []byte(swift.String()), 0644); err != nil {
 		return nil, err
 	}
@@ -95,11 +78,11 @@ func stageIdentityAgent(dir, arch string, log *tee) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(sourceDir)
-	sources, err := identitySwiftSources(sourceDir)
+	inputs, err := identitySwiftInputs(sourceDir)
 	if err != nil {
 		return "", err
 	}
-	args := append([]string{"-O", "-module-name", "SmallSSHIdentityAgent", "-target", arch + "-apple-macosx13.0"}, sources...)
+	args := append([]string{"-O", "-module-name", "SmallSSHIdentityAgent", "-target", arch + "-apple-macosx13.0"}, inputs...)
 	if err := runner("/usr/bin/swiftc", append(args, "-o", executable)...); err != nil {
 		return "", err
 	}
@@ -140,11 +123,11 @@ func runIdentityQA(args []string) error {
 		return err
 	}
 	executable := filepath.Join(dir, "authorization-qa")
-	sources, err := identitySwiftSources(dir)
+	inputs, err := identitySwiftInputs(dir)
 	if err != nil {
 		return err
 	}
-	qaArgs := append([]string{"-D", "IDENTITY_QA", "-O", "-module-name", "SmallSSHIdentityQA", "-target", arch + "-apple-macosx13.0"}, sources...)
+	qaArgs := append([]string{"-D", "IDENTITY_QA", "-O", "-module-name", "SmallSSHIdentityQA", "-target", arch + "-apple-macosx13.0"}, inputs...)
 	if err = step(out, "/usr/bin/swiftc", append(qaArgs, "-o", executable)...); err != nil {
 		return err
 	}

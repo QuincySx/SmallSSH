@@ -45,7 +45,7 @@ func TestWorkspaceEmptySnapshotsWithoutWindows(t *testing.T) {
 			a.localFilePane = newFilePane(localEndpoint, false)
 			a.primaryFilePane = newFilePane(localEndpoint, true)
 			for _, pane := range []*filePane{a.localFilePane, a.primaryFilePane} {
-				browser := &directoryBrowser{dir: fixtureDir, address: fixtureDir, cache: map[string][]sshconn.File{fixtureDir: nil}, open: map[string]*bool{}, selected: -1, anchor: -1}
+				browser := &directoryBrowser{dir: fixtureDir, address: fixtureDir, cache: map[string][]sshconn.File{fixtureDir: nil}, open: map[string]*bool{}, selected: -1}
 				browser.reveal(true, fixtureDir)
 				pane.states[localEndpoint] = browser
 			}

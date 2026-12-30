@@ -18,11 +18,12 @@ import (
 
 const (
 	serviceMaxPendingOwners     = 2
-	servicePendingOwnerLifetime = 30 * time.Second
 	serviceDefaultOwnerLifetime = time.Hour
 	serviceMinOwnerLifetime     = time.Minute
 	serviceMaxOwnerLifetime     = 8 * time.Hour
 )
+
+var servicePendingOwnerLifetime = 30 * time.Second
 
 var errOwnerPrepareFailed = errors.New("owner prepare failed")
 

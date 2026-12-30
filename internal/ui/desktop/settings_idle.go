@@ -26,7 +26,7 @@ func (a *app) idleSettings(c *ui.Context) {
 				selected = labels[i]
 			}
 		}
-		ui.Column(c).FillWidth().Padding(16).Radius(8).Gap(6).Background(c.Theme().Surface).Label(title).Children(func() {
+		settingsGroup(c).Label(title).Children(func() {
 			settingsParameter(c, title, func() {
 				if ui.Switch(c, &enabled).Label(switchLabel).Shrink(0).Changed() {
 					next := a.behavior

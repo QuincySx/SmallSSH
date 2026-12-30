@@ -14,7 +14,7 @@ import (
 )
 
 type savedRouteEditor struct {
-	value                                                       vault.SavedRoute
+	value, original                                             vault.SavedRoute
 	mode                                                        string
 	existing, hasPassword, replacePassword, selectAfter, saving bool
 	sequence                                                    uint64
@@ -24,10 +24,24 @@ type savedRouteEditor struct {
 	reimport                                                    bool
 }
 
+// Keep an existing selection visible when a vault is opened without the proxy core.
+func (a *app) selectableSavedRoutes(keepID string) []vault.RouteSummary {
+	if proxyconfig.CoreAvailable {
+		return a.routes
+	}
+	var routes []vault.RouteSummary
+	for _, r := range a.routes {
+		if r.ID == keepID || !proxyconfig.Supported(r.Proxy.Mode) {
+			routes = append(routes, r)
+		}
+	}
+	return routes
+}
+
 func (a *app) connectionRoutePicker(c *ui.Context) {
 	options := []connectionOption{{"", "直连 / 连接专用配置"}}
 	found := a.form.Network.RouteID == ""
-	for _, r := range a.routes {
+	for _, r := range a.selectableSavedRoutes(a.form.Network.RouteID) {
 		options = append(options, connectionOption{r.ID, r.Name})
 		found = found || r.ID == a.form.Network.RouteID
 	}
@@ -66,7 +80,15 @@ func (a *app) savedRouteDescription(c *ui.Context, r vault.RouteSummary) string 
 		}
 		return tr(c, "SSH 跳板机不可用，请编辑线路")
 	}
-	return proxyconfig.Label(r.Proxy.Mode) + " · " + r.Proxy.Address
+	return proxyDescription(c, r.Proxy)
+}
+
+func proxyDescription(c *ui.Context, p connectcfg.Proxy) string {
+	label := proxyconfig.Label(p.Mode) + " · " + p.Address
+	if !proxyconfig.CoreAvailable && proxyconfig.Supported(p.Mode) {
+		label += " · " + tr(c, proxyconfig.CoreRequiredMessage)
+	}
+	return label
 }
 
 func (a *app) routesSettings(c *ui.Context) {
@@ -78,6 +100,9 @@ func (a *app) routesSettings(c *ui.Context) {
 			a.editSavedRoute(nil, false)
 		}
 	})
+	if !proxyconfig.CoreAvailable {
+		ui.Text(c, tr(c, "可用线路类型包括 SOCKS5、HTTP(S) CONNECT 和 SSH 跳板机。")).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
+	}
 	if len(a.routes) == 0 {
 		ui.Text(c, tr(c, "暂无已保存线路")).FillWidth().FontSize(13).TextColor(c.Theme().TextMuted)
 	}
@@ -107,6 +132,9 @@ func (a *app) routesSettings(c *ui.Context) {
 func (a *app) editSavedRoute(summary *vault.RouteSummary, selectAfter bool) {
 	a.routeError = ""
 	s := &savedRouteEditor{value: vault.SavedRoute{ID: vault.ShortID()}, mode: "import", selectAfter: selectAfter, sequence: a.connection.sequence}
+	if !proxyconfig.CoreAvailable {
+		s.mode, s.value.Proxy.Mode = "socks5", "socks5"
+	}
 	if summary != nil {
 		s.value = vault.SavedRoute{ID: summary.ID, Name: summary.Name, Proxy: summary.Proxy.Public(), Relay: summary.Relay}
 		s.existing, s.hasPassword = true, summary.HasPassword
@@ -120,6 +148,7 @@ func (a *app) editSavedRoute(summary *vault.RouteSummary, selectAfter bool) {
 	}
 	a.cancelFileProperties()
 	a.cancelDockerDialog()
+	s.original = s.value
 	a.prompt = promptState{open: true, host: a.currentDialogHost(), route: s, generation: a.epoch.Load()}
 	a.invalidateWindows()
 }
@@ -142,7 +171,13 @@ func (a *app) savedRouteDialog(c *ui.Context) {
 				ui.Field(c, tr(c, "线路名称"), func() {
 					ui.TextInput(c, &s.value.Name).FillWidth().Height(components.FormHeight).Label(tr(c, "线路名称")).AutoFocus()
 				})
-				if optionSelect(c, "线路类型", &s.mode, []connectionOption{{"import", "导入代理（链接 / JSON）"}, {"socks5", "SOCKS5"}, {"http", "HTTP CONNECT"}, {"https", "HTTPS CONNECT"}, {"relay", "SSH 跳板机"}}) {
+				types := []connectionOption{{"socks5", "SOCKS5"}, {"http", "HTTP CONNECT"}, {"https", "HTTPS CONNECT"}, {"relay", "SSH 跳板机"}}
+				if proxyconfig.CoreAvailable {
+					types = append([]connectionOption{{"import", "导入代理（链接 / JSON）"}}, types...)
+				} else if s.mode == "import" {
+					types = append(types, connectionOption{"import", proxyconfig.Label(s.value.Proxy.Mode)})
+				}
+				if optionSelect(c, "线路类型", &s.mode, types) {
 					s.error = ""
 					s.nodes, s.importText, s.selectedNode = nil, "", ""
 					s.value.Proxy, s.value.Relay = connectcfg.Proxy{}, ""

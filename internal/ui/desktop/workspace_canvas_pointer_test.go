@@ -157,10 +157,17 @@ func TestWorkspaceTopTabsRevealOverflowAcrossCanvasGroups(t *testing.T) {
 		for range 3 {
 			tt.Frame()
 		}
-		strip, _ := tt.Find("顶部工作区选项卡")
-		close, ok := tt.Find("关闭顶部标签：" + a.sessions[index].name)
-		if !ok || close.Y < 0 || close.Y+close.H > 48 || close.X < strip.X || close.X+close.W > strip.X+strip.W-30 || a.terminalLayout != layout {
-			t.Fatal("overflow did not reveal the active top tab and its close control", index, strip, close)
+		strip, stripOK := tt.Find("顶部工作区选项卡")
+		drag, dragOK := tt.Find("窗口拖动区域")
+		tab, tabOK := tt.Find("顶部标签：" + a.sessions[index].name)
+		button, buttonOK := tt.Find("关闭顶部标签：" + a.sessions[index].name)
+		// The window drag area is a sibling of the strip, with its own width.
+		if !stripOK || !dragOK || drag.W < 32 || strip.X+strip.W > drag.X || drag.X+drag.W > 900 {
+			t.Fatal("tab strip overlaps or loses the window drag area", index, strip, drag)
+		}
+		if !tabOK || !buttonOK || tab.X < strip.X || tab.X+tab.W > strip.X+strip.W || button.X < tab.X || button.X+button.W > tab.X+tab.W ||
+			button.W != workspaceTabCloseWidth || button.Y < 0 || button.Y+button.H > 48 || a.terminalLayout != layout {
+			t.Fatal("overflow did not reveal the active top tab and its close control", index, strip, tab, button, drag)
 		}
 	}
 }

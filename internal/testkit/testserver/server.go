@@ -59,6 +59,10 @@ func New(t testing.TB) *Server {
 	return NewWithExec(t, nil)
 }
 
+func NewWithAdditionalHostKey(t testing.TB, key ssh.Signer) *Server {
+	return newServer(t, nil, nil, serverOptions{additionalHostKey: key})
+}
+
 func NewWithPassword(t testing.TB, password string) *Server {
 	return newServer(t, nil, nil, serverOptions{password: &password})
 }
@@ -112,6 +116,9 @@ func newServer(t testing.TB, execute func(string) (string, string, int), streamE
 		return nil, nil
 	}}
 	config.AddHostKey(host)
+	if options.additionalHostKey != nil {
+		config.AddHostKey(options.additionalHostKey)
+	}
 	s.Listener, e = net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)

@@ -11,7 +11,7 @@ import (
 	"sshclient/internal/shared/protocol"
 )
 
-const ownerSessionHeartbeatInterval = 10 * time.Second
+var ownerSessionHeartbeatInterval = 10 * time.Second
 
 var (
 	errOwnerSessionClosed  = errors.New("所有者会话已关闭")
@@ -83,7 +83,7 @@ func newOwnerSession(wire *localipc.Wire, signer *ownercap.Signer, info ownercap
 	session.expiry = time.AfterFunc(time.Until(info.Expires), session.Close)
 	session.mu.Unlock()
 	go session.readLoop(wire)
-	go session.heartbeatLoop(ctx)
+	go session.heartbeatLoop(ctx, ownerSessionHeartbeatInterval)
 	return session, nil
 }
 
@@ -342,8 +342,8 @@ func (s *OwnerSession) readLoop(wire *localipc.Wire) {
 	}
 }
 
-func (s *OwnerSession) heartbeatLoop(ctx context.Context) {
-	ticker := time.NewTicker(ownerSessionHeartbeatInterval)
+func (s *OwnerSession) heartbeatLoop(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {

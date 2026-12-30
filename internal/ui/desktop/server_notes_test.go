@@ -526,3 +526,48 @@ func TestServerNotesLoadFailureBlocksActionsAndRetryLoadsMarker(t *testing.T) {
 		t.Fatal("retrying metadata load started an SSH discovery scan")
 	}
 }
+
+func TestServerNotesBackgroundSaveKeepsOtherServerOpen(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		h := newServerNotesConnection(t, nil)
+		a := h.a
+		second := h.fixture.Profile()
+		second.ID, second.Name = "second", "server B"
+		if err := a.client.SaveConnection(h.ctx, vault.ProfileChange{Profile: second}, h.server.OwnerVault()); err != nil {
+			t.Fatal(err)
+		}
+		a.connections = h.server.OwnerVault().Summaries()
+		first := openServerNotesAndWait(t, h)
+		first.draft.Manual = "first draft"
+		dir := a.client.Dir
+		if fail {
+			a.client.Dir = t.TempDir()
+		}
+		a.saveServerNotes(first)
+		done := nextServerNotesUpdate(t, h)
+		h.click("关闭")
+		if a.serverNotes != nil || a.backgroundNotes[first.target.ID] != first || first.ctx.Err() != nil {
+			t.Fatal("closing the note cancelled a submitted save")
+		}
+		a.client.Dir = dir
+		a.selected = second.ID
+		other := openServerNotesAndWait(t, h)
+		other.draft.Manual = "unsubmitted B"
+		done()
+		if a.serverNotes != other || other.draft.Manual != "unsubmitted B" || !a.notesCurrent(other) {
+			t.Fatal("A's save changed B")
+		}
+		if fail {
+			a.closeServerNotes()
+			a.openServerNotes(first.target.ID)
+			if a.serverNotes != first || first.saving || first.draft.Manual != "first draft" || first.error == "" {
+				t.Fatal("background failure lost the draft")
+			}
+		} else {
+			stored, err := h.server.OwnerVault().ServerNote(first.target.ID)
+			if err != nil || stored.Manual != "first draft" || len(a.backgroundNotes) != 0 {
+				t.Fatal("background success did not persist", stored, err)
+			}
+		}
+	}
+}

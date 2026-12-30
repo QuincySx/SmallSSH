@@ -11,7 +11,9 @@ import (
 func TestApprovalListFitsRequesterAndSelectsExactRequest(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a, first := reviewFixture("read")
+		first.Peer = approval.Peer{Path: "/fixture/first-tool", CodeID: "cdhash:first"}
 		second := first
+		second.Peer = approval.Peer{Path: "/fixture/second-tool", CodeID: "cdhash:second"}
 		second.ID = "second-list-request"
 		second.Operation.Client = "另一个 AI 客户端"
 		second.Operation.Host = "other"
@@ -24,13 +26,14 @@ func TestApprovalListFitsRequesterAndSelectsExactRequest(t *testing.T) {
 		for _, entry := range []struct {
 			request approval.Request
 			server  string
-		}{{first, "个人服务器"}, {second, "开发服务器"}} {
+			caller  string
+		}{{first, "个人服务器", "first-tool"}, {second, "开发服务器", "second-tool"}} {
 			detail := operationTitle(entry.request.Operation.Kind) + " · " + entry.server
-			row, ok := tt.Find(entry.request.Operation.Client + " · " + detail)
+			row, ok := tt.Find(entry.caller + " · " + detail)
 			if !ok || row.H < 56 {
 				t.Fatal("request was rendered as a short action button", row)
 			}
-			for _, label := range []string{entry.request.Operation.Client, detail} {
+			for _, label := range []string{entry.caller, detail} {
 				text, ok := tt.Find(label)
 				if !ok || text.Y < row.Y || text.Y+text.H > row.Y+row.H+1 {
 					t.Fatal("request identity or target was clipped", label, row, text)
@@ -38,7 +41,7 @@ func TestApprovalListFitsRequesterAndSelectsExactRequest(t *testing.T) {
 			}
 		}
 		a.ownerPass = "previous-confirmation"
-		secondLabel := second.Operation.Client + " · " + operationTitle(second.Operation.Kind) + " · 开发服务器"
+		secondLabel := "second-tool · " + operationTitle(second.Operation.Kind) + " · 开发服务器"
 		if err := tt.Click(secondLabel); err != nil {
 			t.Fatal(err)
 		}

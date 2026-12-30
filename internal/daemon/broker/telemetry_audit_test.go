@@ -22,6 +22,7 @@ import (
 )
 
 func TestAutomaticTelemetryRecordsActualExecutionsAndKeepsManualRequestsDistinct(t *testing.T) {
+	broker.UseFastMonitorIntervalsForTest(t)
 	var counters, inventories, docker, unexpected atomic.Int32
 	fixture := testserver.NewWithExec(t, func(command string) (string, string, int) {
 		switch command {

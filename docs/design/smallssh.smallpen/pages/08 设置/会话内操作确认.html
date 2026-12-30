@@ -5,28 +5,32 @@
   <title>会话内操作确认</title>
   <link rel="stylesheet" href="../../tokens.css">
 </head>
-<body class="flex flex-col gap-space-sm w-authorization-prompt h-approval-prompt-height px-approval-prompt-inline py-space-lg bg-canvas">
-  <div data-name="请求标题" class="flex flex-col w-full gap-native-field">
-    <p data-name="标题" class="type-native-dialog text-text text-center w-full">允许「我的 AI 助手」执行这条命令？</p>
-    <p data-name="申请方" class="type-native-hint text-muted text-center w-full">名称由申请端提供，未经身份验证</p>
-  </div>
-  <div data-name="授权范围" class="flex flex-col w-full gap-space-sm p-approval-panel bg-surface border border-border rounded-native-navigation">
-    <div data-name="目标行" class="flex flex-row w-full items-center gap-native-field h-approval-card-heading">
-      <p data-name="详情" class="w-approval-card-toggle type-native-action-icon text-muted text-center"></p>
-      <p data-name="目标服务器" class="type-native-detail-title text-text flex-1">个人服务器</p>
+<body class="flex flex-col gap-space-sm w-authorization-prompt h-approval-command-height px-approval-prompt-inline py-space-lg bg-approval-background rounded-panel">
+  <div data-name="请求标题" class="flex flex-row w-full items-center gap-space-sm">
+    <img data-name="SmallSSH 标志" src="../../assets/smallssh.svg" class="w-approval-mark h-approval-mark shrink-0">
+    <div data-name="请求" class="flex flex-col flex-1 min-w-0 gap-native-field">
+      <p data-name="申请方" class="type-native-hint text-muted w-full">名称由申请端提供，未经身份验证</p>
+      <p data-name="标题" class="type-native-dialog text-text w-full">允许「我的 AI 助手」执行这条命令？</p>
     </div>
-    <p data-name="连接地址" class="type-native-hint text-muted">deploy@192.0.2.10:22</p>
-    <p data-name="命令权限" class="type-native-hint text-warning">使用此 SSH 账户的权限执行</p>
+  </div>
+  <div data-name="授权范围" class="flex flex-col w-full gap-native-field py-approval-panel px-space-md bg-surface border border-approval-border rounded-window-panel">
+    <div data-name="目标行" class="flex flex-row w-full items-center gap-native-field h-approval-card-heading">
+      <p data-name="目标服务器" class="type-native-detail-title text-text flex-1">个人服务器</p>
+      <p data-name="详情" class="w-approval-card-toggle type-native-action-icon text-muted text-center"></p>
+    </div>
+    <p data-name="连接地址" class="type-path text-muted">deploy@192.0.2.10:22</p>
+    <p data-name="命令权限" class="type-native-small text-muted">使用此 SSH 账户的权限执行</p>
   </div>
     <div data-name="本次操作" class="flex flex-col w-full gap-connection-nav-gap">
-      <p data-name="警告" class="type-native-label text-warning">本次操作确认 · 命令需要核对</p>
+      <p data-name="警告" class="type-native-label text-warning">命令需要核对</p>
       <p data-name="适用范围" class="type-native-hint text-muted">仅本次，不扩大或续期会话权限</p>
-      <p data-name="命令标签" class="type-native-hint text-muted">完整命令</p>
-      <div data-name="命令内容" class="flex flex-row items-center gap-space-sm w-full h-control px-field-inline bg-surface rounded-control">
-        <p data-name="命令" class="type-log text-text">systemctl restart nginx</p>
+      <p data-name="命令标签" class="type-native-small text-muted">完整命令</p>
+      <div data-name="命令内容" class="flex flex-row items-center gap-space-sm w-full h-control px-field-inline bg-surface border border-approval-border rounded-control">
+        <p data-name="命令" class="type-path text-text">systemctl restart nginx</p>
       </div>
     </div>
   <div data-name="弹性空间" class="flex-1 min-h-0"></div>
+  <div data-name="操作分隔线" class="w-full h-review-divider bg-border shrink-0"></div>
     <sp-use data-name="验证与决定" component="授权验证底栏" props="切换验证: 有" class="w-full">
       <div data-name="操作"><div data-name="拒绝" data-click="back"></div></div>
     </sp-use>

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"sshclient/tools/internal/project"
 )
 
 func TestFrontendExcludesConnectionRuntimesWhileAllowingWebSocketCodec(t *testing.T) {
@@ -109,7 +111,7 @@ func TestFrontendDependencyGraphsPassOnEveryPlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	if err := verifyFrontendDependencies(&tee{file: log, stdout: log}); err != nil {
+	if err := verifyFrontendDependencies(&tee{file: log, stdout: log}, project.RuntimeTags); err != nil {
 		data, _ := os.ReadFile(log.Name())
 		t.Fatalf("%v\n%s", err, data)
 	}

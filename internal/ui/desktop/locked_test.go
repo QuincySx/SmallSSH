@@ -135,8 +135,8 @@ func TestPlatformAuthenticationActionsUseTheirOwnLabels(t *testing.T) {
 			if err := approval.Click(platform.action); err != nil || calls != 1 || state.passwordMode {
 				t.Fatalf("system action did not start the selected method: calls=%d, %v", calls, err)
 			}
-			if platform.hint != "" && !approval.HasText(platform.hint) {
-				t.Fatal("the fingerprint reader instruction is missing")
+			if platform.hint != "" && approval.HasText(platform.hint) {
+				t.Fatal("the approval should keep the selected authentication action visible without an extra instruction")
 			}
 			if err := approval.Click("Use the vault password instead"); err != nil || !state.passwordMode || state.systemAttempt {
 				t.Fatalf("approval could not switch to its vault password: %v", err)

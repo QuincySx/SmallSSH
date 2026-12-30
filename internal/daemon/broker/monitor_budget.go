@@ -12,8 +12,9 @@ import (
 	"sshclient/internal/model/monitor"
 )
 
-const (
+var (
 	monitorCounterInterval          = 2 * time.Second
+	monitorCounterRetryDelay        = 10 * time.Second
 	monitorDockerInterval           = 10 * time.Second
 	monitorInventoryInterval        = time.Minute
 	monitorWindowsCounterInterval   = 10 * time.Second

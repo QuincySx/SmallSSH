@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -23,6 +24,18 @@ type workspaceTab struct {
 	session  *session
 	document *editor.State
 	tool     *workspaceToolTab
+}
+
+// Scrolling needs identity only. A hidden header must not keep a closed
+// terminal, its editor buffer or a tool's source session alive.
+type workspaceTabID struct {
+	session  weak.Pointer[session]
+	document weak.Pointer[editor.State]
+	tool     weak.Pointer[workspaceToolTab]
+}
+
+func (tab workspaceTab) id() workspaceTabID {
+	return workspaceTabID{weak.Make(tab.session), weak.Make(tab.document), weak.Make(tab.tool)}
 }
 
 func (a *app) workspaceTabs(g *terminalGroup) []workspaceTab {
@@ -70,7 +83,7 @@ func (a *app) workspaceTabTitle(c *ui.Context, tab workspaceTab) string {
 	if i := strings.LastIndexAny(name, "/\\"); i >= 0 {
 		name = name[i+1:]
 	}
-	if a.edit != nil && a.edit.Buffer.Modified() {
+	if a.edit != nil && a.editorModified() {
 		name += " ·"
 	}
 	return tr(c, "编辑: ") + name

@@ -37,7 +37,7 @@ func absoluteFlagPaths(fs *flag.FlagSet, names ...string) error {
 // old bundles. The old bundle exists only until replacement succeeds.
 func runInstall(args []string) error {
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
-	candidate := fs.String("source", filepath.Join("build", "darwin-"+runtime.GOARCH, "SmallSSH.app"), "已验证的本机应用包路径")
+	candidate := fs.String("source", filepath.Join(project.BundleDir, "darwin-"+runtime.GOARCH, "SmallSSH.app"), "已验证的本机应用包路径")
 	if err := parse(fs, args); err != nil {
 		return err
 	}

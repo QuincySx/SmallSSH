@@ -17,9 +17,10 @@ import (
 // only public session metadata and a completion signal; it holds no root secret
 // and cannot be constructed by a wire client.
 type OwnerLease struct {
-	info ownercap.SessionInfo
-	done chan struct{}
-	once sync.Once
+	consumedUnlockCommand bool // protected by auth.mu; a single unlock approves at most one queued command
+	info                  ownercap.SessionInfo
+	done                  chan struct{}
+	once                  sync.Once
 }
 
 var closedOwnerLeaseDone = func() <-chan struct{} {

@@ -16,6 +16,7 @@ var ErrIdentityUnavailable = errors.New("无法验证调用进程实例；拒绝
 // CodeID identifies this executable, not a trusted publisher or safe behaviour.
 type ProcessIdentity struct {
 	PID      int
+	Path     string
 	Instance string
 	CodeID   string
 	AppID    string

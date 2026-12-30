@@ -10,6 +10,48 @@ import (
 	"sshclient/internal/core/approval"
 )
 
+func TestWorkspaceHeaderForgetsSelectionOnLockWithoutRedraw(t *testing.T) {
+	for _, mode := range []string{"canvas", "split", "tool", "detached"} {
+		t.Run(mode, func(t *testing.T) {
+			a := fileFollowDemo()
+			a.workspaceCanvas = mode != "split"
+			a.ensureTerminalGroups()
+			switch mode {
+			case "split":
+				a.splitExistingTerminal(a.sessions[1])
+			case "tool":
+				a.openWorkspaceTool(toolCommands)
+			case "detached":
+				windows := fakeToolsFactory(a)
+				a.detachTools()
+				if len(*windows) != 1 {
+					t.Fatal("missing detached tool window")
+				}
+				ui.NewTester(a.detachedToolsView, 960, 720)
+			}
+			view := ui.NewTester(a.view, 1100, 740)
+			view.Frame()
+			selected := a.selectedWorkspaceTab(a.activeTerminalGroup)
+			if selected == (workspaceTab{}) || a.revealedWorkspaceTab != selected.id() || a.workspaceHeaderTabsWidth == 0 {
+				t.Fatal("fixture did not reveal its active tab", selected == (workspaceTab{}), a.revealedWorkspaceTab == selected.id(), a.workspaceHeaderTabsWidth)
+			}
+			if mode == "tool" && (selected.tool == nil || selected.tool.source == nil) {
+				t.Fatal("tool did not reference the source terminal")
+			}
+			if mode == "split" && a.layoutRendered.terminals.Value() == nil || mode == "detached" && a.toolsPublished.active.Value() == nil {
+				t.Fatal("missing layout or detached session in the rendered workspace")
+			}
+			a.lock()
+			if a.revealedWorkspaceTab != (workspaceTabID{}) || a.workspaceHeaderTabsWidth != 0 ||
+				a.activeTerminalGroup != nil || a.singleTerminalGroup != nil || a.terminalLayout != nil ||
+				a.sessions != nil || a.workspaceTools != nil || a.renderingWorkspaceTool != nil || a.toolsDetached ||
+				a.layoutRendered != (workspaceLayout{}) || a.toolsPublished != (toolsSharedState{}) || a.toolsWin.handle != nil {
+				t.Fatal("lock retained the hidden workspace")
+			}
+		})
+	}
+}
+
 func TestNewConnectionOpensFromTitleBarAndPreservesWorkspace(t *testing.T) {
 	for _, width := range []int{560, 1280} {
 		for _, compact := range []bool{false, true} {
@@ -113,7 +155,7 @@ func TestWorkspaceHeaderStaysSingleAndControlsFollowTheirPage(t *testing.T) {
 				for _, dark := range []bool{false, true} {
 					tt.SetDark(dark)
 					header, ok := tt.Find("全局导航栏")
-					if !ok || header.Y != 0 || header.H != 48 || header.W != float32(width) {
+					if !ok || header.Y != 0 || header.H != workspaceTitleBarHeight || header.W != float32(width) {
 						t.Fatal("global header moved", header)
 					}
 					for _, label := range []string{"设置", "任务中心", "隐藏工具面板", a.pageSidebarLabel(1)} {
@@ -160,10 +202,10 @@ func TestPrimaryNavigationPreservesDraftAndDirectLockConfirmation(t *testing.T) 
 	a.editPath = "/synthetic/example.txt"
 	a.edit.Insert("changed")
 	a.confirmLock()
-	if !a.online || !a.prompt.open || a.prompt.title != "锁定前处理未保存修改" {
+	if !a.online || a.departure == nil || a.departure.action != departureLock {
 		t.Fatal("lock bypassed modified-editor confirmation")
 	}
-	tt = ui.NewTester(a.promptView, 1280, 900)
+	tt = ui.NewTester(func(c *ui.Context) { a.promptForHost(c, dialogHostMain) }, 1280, 900)
 	if err := tt.Click("取消"); err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +315,7 @@ func TestApprovalCollapseKeepsNarrowSelectionAndClearsPasswordOnNewTarget(t *tes
 	if err := tt.Click("选择授权请求"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("2. 我的 AI 助手 · 服务器操作会话授权"); err != nil {
+	if err := tt.Click("2. 自报 · 我的 AI 助手 · 服务器操作会话授权"); err != nil {
 		t.Fatal(err)
 	}
 	if a.selectedRequest != second.ID || a.ownerPass != "" || !tt.HasText(second.Operation.Endpoint) {

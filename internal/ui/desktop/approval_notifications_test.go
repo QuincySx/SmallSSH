@@ -118,6 +118,7 @@ func TestDismissedRequestDoesNotRepeat(t *testing.T) {
 func TestHiddenAndBusyFrontendsDoNotConsumeRequests(t *testing.T) {
 	for _, blocked := range []string{"hidden", "locked", "saving", "connecting", "picker", "prompt", "inline"} {
 		a, r, now := popupFixture()
+		a.applicationActive = true
 		a.requests = []approval.Request{r}
 		switch blocked {
 		case "hidden":

@@ -370,13 +370,14 @@ func (a *app) connectionContextMenu(m *ui.Menu, d vault.Summary, previous string
 			}
 		}
 		relays := a.relayServerOptions(d.ID)
-		if len(a.routes) > 0 || len(relays) > 0 {
+		saved := a.selectableSavedRoutes("")
+		if len(saved) > 0 || len(relays) > 0 {
 			menu.Separator()
 		}
 		if len(relays) > 0 {
 			relayServerMenu(nil, menu, relays, connect)
 		}
-		for _, route := range a.routes {
+		for _, route := range saved {
 			label := route.Name
 			if route.Relay != "" {
 				label += " · " + tr(nil, "SSH 跳板机")

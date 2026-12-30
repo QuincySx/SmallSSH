@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/auditlog"
@@ -53,16 +52,19 @@ func TestAuthorizationCenterOfflineSnapshots(t *testing.T) {
 	for _, locale := range []string{"zh-Hans", "en"} {
 		for _, dark := range []bool{false, true} {
 			for _, width := range []int{560, 1080, 1440} {
-				for _, state := range []string{"active", "active-medium-auto", "audit", "detail", "empty", "error"} {
+				for _, state := range []string{"pending", "active", "active-medium-auto", "audit", "detail", "empty", "error"} {
 					name := fmt.Sprintf("authorization-%s-%s-%t-%d", state, locale, dark, width)
 					t.Run(name, func(t *testing.T) {
-						previous := i18n.Locale()
-						i18n.SetLocaleFunc(func() string { return locale })
-						defer i18n.SetLocaleFunc(func() string { return previous })
+						t.Setenv("MYGO_LOCALE", locale)
 						a := authorizationPreviewFixture()
 						a.settingsOpen = true
 						a.settingsSection = settingsApprovals
 						a.approvalTab = 2
+						if state == "pending" {
+							a.approvalTab = 0
+							a.requests[0].Status = "pending"
+							a.requests[0].Activity = nil
+						}
 						if state == "active" || state == "active-medium-auto" || state == "empty" {
 							a.approvalTab = 1
 						}

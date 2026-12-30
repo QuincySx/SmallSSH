@@ -66,8 +66,17 @@ func TestSnippetSaveAndDeleteRefreshRealBroker(t *testing.T) {
 	saved.Name, saved.Group, saved.Body = "broker-save-name", "acceptance", "printf broker-save-body"
 	a.snippetForm = saved
 	a.snippetForm.Args = []snippet.Arg{}
+	a.grantBusy = true
 	a.saveSnippetForm()
+	if a.busy || !a.snippetSaving {
+		t.Fatal("grant action blocked or shared the command save")
+	}
+	a.loadSnippets()
 	queuedSnippetUpdate(t, h)()
+	if !a.grantBusy {
+		t.Fatal("command completion released an unrelated action")
+	}
+	a.grantBusy = false
 	if a.busy {
 		t.Fatal("snippet save left the workspace busy")
 	}
@@ -144,6 +153,53 @@ func TestSnippetEditorSavesConfirmationBothDirections(t *testing.T) {
 	}
 }
 
+func TestQueuedSnippetPreferenceCannotResetReopenedPreview(t *testing.T) {
+	h := newConnectionFlowHarness(t)
+	a := h.a
+	cmd := snippet.Command{ID: "reopen-command", Name: "print", Body: "echo $1", Args: []snippet.Arg{{Preset: "default"}}}
+	if err := h.server.OwnerVault().SaveSnippet(broker.VaultPath(h.dir), cmd, false); err != nil {
+		t.Fatal(err)
+	}
+	previous := cmd.Clone()
+	previous.SkipConfirm = true
+	a.snippetRun = &snippetRunState{command: cmd}
+	a.persistSnippet(previous, false, nil)
+	update := queuedSnippetUpdate(t, h)
+	// Reopen the command before the previous "ask before sending" change
+	// reaches the UI. Reconnecting the tab must still require re-selection.
+	s := &session{host: "web", name: "Web", requestID: "original"}
+	dest := destinationOf(s)
+	run := &snippetRunState{command: cmd, target: s, destination: dest, system: snippet.OSDefault, values: []string{"in-progress"}}
+	a.snippetRun = run
+	s.requestID = "reconnected"
+	update()
+	if a.snippetRun != run || run.destination != dest || len(run.values) != 1 || run.values[0] != "in-progress" {
+		t.Fatal("an earlier preference save reset the new preview or silently accepted a reconnected terminal")
+	}
+	if saved, ok := snippetWithID(a.snippets, cmd.ID); !ok || !saved.SkipConfirm {
+		t.Fatal("the saved preference did not reach the library")
+	}
+}
+
+func TestSnippetEditorRefreshKeepsOriginalDestination(t *testing.T) {
+	h := newConnectionFlowHarness(t)
+	a := h.a
+	s := &session{host: "web", name: "Web", requestID: "original"}
+	dest := destinationOf(s)
+	cmd := snippet.Command{ID: "edit-command", Name: "print", Body: "echo old"}
+	run := &snippetRunState{command: cmd, target: s, destination: dest, system: snippet.OSDefault}
+	a.snippetRun = run
+	a.editSnippet(cmd)
+	a.snippetForm.Body = "echo edited"
+	a.saveSnippetForm()
+	update := queuedSnippetUpdate(t, h)
+	s.requestID = "reconnected"
+	update()
+	if a.snippetOpen || a.snippetRun != run || run.command.Body != "echo edited" || run.destination != dest {
+		t.Fatal("saving a template should refresh its preview without accepting a reconnected tab", a.snippetError)
+	}
+}
+
 func TestQueuedSnippetSaveCompletionPreservesNewerDraft(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -188,7 +244,7 @@ func TestQueuedSnippetSaveCompletionPreservesNewerDraft(t *testing.T) {
 			a.snippetForm = saved
 			a.saveSnippetForm()
 			update := queuedSnippetUpdate(t, h)
-			if !a.busy || !a.snippetOpen || len(a.snippets) != 0 {
+			if a.busy || !a.snippetSaving || !a.snippetOpen || len(a.snippets) != 0 {
 				t.Fatal("save completion was applied before the newer draft was entered", a.busy, a.snippetOpen, a.snippets)
 			}
 			expected := tc.change(a, saved)
@@ -233,5 +289,38 @@ func TestQueuedSnippetListCannotRepopulateALockedWorkspace(t *testing.T) {
 	stale()
 	if len(h.a.snippets) != 0 || h.a.status != lockedStatus {
 		t.Fatal("a queued list result changed the locked workspace", h.a.snippets, h.a.status)
+	}
+}
+
+func TestSnippetSendModeDropdownPersistsAndHistoryStaysIndependent(t *testing.T) {
+	h := newConnectionFlowHarness(t)
+	a := h.a
+	a.newSnippet()
+	a.snippetForm.Name, a.snippetForm.Body = "start", "echo $1 $2"
+	a.syncSnippetArgs()
+	a.snippetForm.Args[0].Preset = "start"
+	a.snippetForm.Args[1].Preset = "blue"
+	id := a.snippetForm.ID
+	tt := ui.NewTester(a.snippetDialog, 720, 687)
+	for _, label := range []string{"参数 1 记录历史", "参数 1 发送时", "使用固定值", "保存命令"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.wait(func() bool { return !a.snippetSaving })
+	saved, ok := snippetWithID(a.snippets, id)
+	if !ok || !saved.Args[0].SkipPrompt || !saved.Args[0].NoHistory || saved.Args[1].SkipPrompt || saved.Args[1].NoHistory {
+		t.Fatal("independent per-row settings did not survive a save", saved.Args)
+	}
+	a.editSnippet(saved)
+	tt = ui.NewTester(a.snippetDialog, 720, 687)
+	if err := tt.Click("参数 1 发送时"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("发送时填写"); err != nil {
+		t.Fatal(err)
+	}
+	if a.snippetForm.Args[0].SkipPrompt || !a.snippetForm.Args[0].NoHistory {
+		t.Fatal("switching mode changed the history preference")
 	}
 }

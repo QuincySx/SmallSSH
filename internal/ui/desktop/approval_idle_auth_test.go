@@ -16,7 +16,10 @@ func TestApprovalIdleChangeCancelsBusyAuthentication(t *testing.T) {
 	h.state.start(r, true, true, false)
 	awaitApprovalValue(t, h.started)
 	seq := h.state.sequence
-	if err := tt.Click("会话闲置自动断开开关"); err != nil {
+	if err := tt.Click("会话闲置时长"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("闲置不断开"); err != nil {
 		t.Fatal(err)
 	}
 	if h.state.busy || !h.state.noIdle || h.state.sequence <= seq || !h.state.autoAttempted || !a.approvalAutoAttempted[approvalRequestKey(r)] {
@@ -31,7 +34,7 @@ func TestApprovalIdleChangeCancelsBusyAuthentication(t *testing.T) {
 	}
 	h.state.submitting = true
 	tt.Frame()
-	_ = tt.Click("会话闲置自动断开开关")
+	_ = tt.Click("会话闲置时长")
 	if !h.state.noIdle {
 		t.Fatal("submitting allowed terms change")
 	}
@@ -45,7 +48,10 @@ func TestApprovalQueuedAutomaticSuppressedAcrossViewSwitch(t *testing.T) {
 	h.state.queueAutomatic(r, approvalReady(), time.Now, func(fn func()) { h.ui <- fn }, func() bool { return true })
 	queued := awaitApprovalValue(t, h.ui)
 	tt := ui.NewTester(func(c *ui.Context) { a.approvalGrantChoices(c, r, h.state) }, 420, 350)
-	if err := tt.Click("会话闲置自动断开开关"); err != nil {
+	if err := tt.Click("会话闲置时长"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("闲置不断开"); err != nil {
 		t.Fatal(err)
 	}
 	queued()

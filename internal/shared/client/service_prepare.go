@@ -19,6 +19,8 @@ const ownerPrepareMinLifetime = time.Minute
 const ownerPrepareMaxLifetime = 8 * time.Hour
 const ownerPreparedPendingLifetime = 30 * time.Second
 
+var ownerCommitSkewTolerance = 5 * time.Second
+
 // UnlockSource is the minimal owner material needed to prepare a service-owner
 // session. It deliberately does not expose the vault's profile operations.
 type UnlockSource interface {
@@ -207,7 +209,7 @@ func (p *PreparedOwner) Commit(ctx context.Context) (*OwnerSession, error) {
 		!isLowerHex32(ownerInfo.ID) ||
 		ownerInfo.Epoch != epoch ||
 		!ownerInfo.Expires.After(now) ||
-		ownerInfo.Expires.After(now.Add(lifetime+5*time.Second)) ||
+		ownerInfo.Expires.After(now.Add(lifetime+ownerCommitSkewTolerance)) ||
 		!brokerKeyValid {
 		return nil, errors.New("本地服务返回的所有者提交响应无效")
 	}

@@ -2,6 +2,9 @@ package broker_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"io"
 	"net"
@@ -11,9 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
+	"sshclient/internal/daemon/sshconn"
 	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/testkit/testserver"
@@ -99,6 +104,47 @@ func TestBrokerTunnelRevocationClosesListenerAndEstablishedConnections(t *testin
 		t.Fatal("revoked tunnel retained its listener")
 	}
 }
+func TestTunnelEndAcknowledgesReleasedListener(t *testing.T) {
+	fixture := testserver.NewWithForwarding(t)
+	c, server := networkBroker(t, fixture.Profile())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	spec := connectcfg.Tunnel{Kind: "local", Listen: "127.0.0.1:0", Target: networkEcho(t)}
+	stream, err := c.StartWithOwner(ctx, approval.Operation{Host: "fixture", Kind: "tunnel", Tunnel: spec}, server.OwnerVault())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	conn, err := net.DialTimeout("tcp", stream.ListenAddress, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := conn.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	var echo [1]byte
+	if _, err := io.ReadFull(conn, echo[:]); err != nil || echo[0] != 'x' {
+		t.Fatal("forward never opened", err)
+	}
+	if err := stream.End(); err != nil {
+		t.Fatal(err)
+	}
+	if response, err := stream.Receive(); err != nil || response.Action != "done" {
+		t.Fatal("no stop confirmation", response.Action, err)
+	}
+	// No eventual retry here. A stopped port must be reusable immediately.
+	reused, err := net.Listen("tcp", stream.ListenAddress)
+	if err != nil {
+		t.Fatal("stop acknowledged before the listener was closed", err)
+	}
+	defer reused.Close()
+	if n, err := conn.Read(echo[:]); err == nil || n != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("connected socket outlived stop", n, err)
+	}
+}
+
 func TestSSHRelayChangeRevokesDependentAuthority(t *testing.T) {
 	relay, target := testserver.NewWithForwarding(t), testserver.NewWithForwarding(t)
 	first, last := relay.Profile(), target.Profile()
@@ -147,11 +193,24 @@ func TestProtectedAutomationRejectsTunnelBeforeSSHAuthentication(t *testing.T) {
 }
 
 func TestRouteMeasurementRPCRequiresOwnerAndAuditsRelayAuthentication(t *testing.T) {
-	relay, target := testserver.NewWithForwarding(t), testserver.New(t)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay, target := testserver.NewWithForwarding(t), testserver.NewWithAdditionalHostKey(t, alternate)
 	first, last := relay.Profile(), target.Profile()
 	first.ID = "relay"
 	last.ID = "target"
 	last.Network.Relay = first.ID
+	last.HostKeyAlgorithm = target.Host.PublicKey().Type()
+	observed, err := sshconn.ProbeHost(context.Background(), last.Host, last.Port)
+	if err != nil || observed.Fingerprint != ssh.FingerprintSHA256(alternate.PublicKey()) {
+		t.Fatal("default probe should select alternate key", observed, err)
+	}
 	c, server := networkBroker(t, first, last)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -168,6 +227,11 @@ func TestRouteMeasurementRPCRequiresOwnerAndAuditsRelayAuthentication(t *testing
 	if e != nil || len(result.RouteMeasurements) != 2 {
 		t.Fatal(result, e)
 	}
+	for _, r := range result.RouteMeasurements {
+		if !r.Available {
+			t.Fatalf("measurement rejected pinned key: %+v", r)
+		}
+	}
 	if target.Auths.Load() != 0 {
 		t.Fatal("measurement authenticated to the destination")
 	}
@@ -180,6 +244,23 @@ func TestRouteMeasurementRPCRequiresOwnerAndAuditsRelayAuthentication(t *testing
 	}
 	if strings.Contains(string(log), first.Password) || strings.Contains(string(log), last.Password) {
 		t.Fatal("route audit leaked a credential")
+	}
+	// Older editors send no algorithm when renaming the connection. The
+	// saved key must still be selected on the next authenticated handshake.
+	edit := vault.ProfileChange{Profile: last, KeepCredential: true}
+	edit.Profile.Name = "renamed target"
+	edit.Profile.HostKeyAlgorithm = ""
+	edit.Profile.Password = ""
+	if err := c.SaveConnection(ctx, edit, server.OwnerVault()); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := c.StartWithOwner(ctx, approval.Operation{Kind: "exec", Host: last.ID, Command: "fixture"}, server.OwnerVault())
+	if err != nil {
+		t.Fatal("reconnect after rename", err)
+	}
+	defer stream.Close()
+	if _, _, err := stream.Copy(io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
 	}
 	challenge, e := untrusted.Call(ctx, broker.Message{Action: "profileChallenge"})
 	if e != nil {

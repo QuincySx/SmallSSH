@@ -11,12 +11,13 @@ const MaxInputHistory = 10
 // InputHistory lives only in the encrypted owner vault. A target is a digest of
 // the selected server/account/fingerprint/container, never a display label.
 type InputHistory struct {
-	Parameter  int      `json:"parameter"`
-	System     string   `json:"system"`
-	Target     string   `json:"target"`
-	Definition string   `json:"definition"`
-	Updated    int64    `json:"updated"`
-	Values     []string `json:"values"`
+	Set        *ParameterSet `json:"set,omitempty"`
+	Parameter  int           `json:"parameter"`
+	System     string        `json:"system"`
+	Target     string        `json:"target"`
+	Definition string        `json:"definition"`
+	Updated    int64         `json:"updated"`
+	Values     []string      `json:"values"`
 }
 
 // InputDefinition prevents old input from being offered after the command or

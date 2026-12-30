@@ -26,6 +26,7 @@ import (
 type appShell struct {
 	startup             startupState
 	presence            presenceState
+	departure           *departurePrompt
 	keyPicker           func() ([]string, error)
 	settingsSection     string
 	settingsWin         managedWindow
@@ -69,6 +70,8 @@ type appConnections struct {
 	formNoteOriginal       vault.ServerNote
 	keyFile                string
 	port                   string
+	deletingConnection     bool
+	backgroundNotes        map[string]*serverNotesState
 	serverNotes            *serverNotesState
 	notesDNS               servernotes.Lookup
 	notesScannedAt         map[string]time.Time
@@ -103,7 +106,7 @@ type appLayout struct {
 	toolsHidden              bool
 	toolsRight               bool
 	workspaceCanvas          bool
-	revealedWorkspaceTab     workspaceTab
+	revealedWorkspaceTab     workspaceTabID
 	workspaceHeaderTabsWidth float32
 	toolsEdge                string
 	toolsLayoutOpen          bool
@@ -130,6 +133,8 @@ type appLayout struct {
 // It is embedded in app so its fields keep their names; resetOnLock clears what
 // a lock must not leave behind.
 type appFiles struct {
+	mutating         map[fileLocation]*fileMutation
+	removing         map[fileLocation]*removalBatch
 	directorySlots   chan struct{}
 	localFilePane    *filePane
 	primaryFilePane  *filePane
@@ -142,7 +147,6 @@ type appFiles struct {
 	listedPath       string
 	remotePath       string
 	localFile        string
-	saveAs           string
 	files            []sshdata.File
 }
 
@@ -150,24 +154,35 @@ type appFiles struct {
 // It is embedded in app so its fields keep their names; resetOnLock clears what
 // a lock must not leave behind.
 type appEditor struct {
-	editShown       bool
-	editLocal       bool
-	editorWin       managedWindow
-	newEditorWindow editorWindowFactory
-	editorSequence  uint64
-	editorRead      *fileReadState
-	edit            *editor.State
-	editorSaving    *editor.State
-	editPath        string
-	editHash        string
-	editHost        string
-	editRoute       connectcfg.RouteSelection
+	editorDocument
+	backgroundEditors map[*editor.State]*editorDocument
+	editShown         bool
+	editorWin         managedWindow
+	newEditorWindow   editorWindowFactory
+	editorSequence    uint64
+	editorRead        *fileReadState
+}
+
+type editorDocument struct {
+	editLocal          bool
+	edit               *editor.State
+	saveTarget         string
+	editorSaveError    string
+	editorSaveMessage  string
+	editorSaveHidden   bool
+	editorSaveDiverged bool
+	editPath           string
+	editHash           string
+	editHost           string
+	editRoute          connectcfg.RouteSelection
+	editTarget         fileTarget
 }
 
 // appSnippets holds saved commands and their dialogs.
 // It is embedded in app so its fields keep their names; resetOnLock clears what
 // a lock must not leave behind.
 type appSnippets struct {
+	snippetSaving        bool
 	snippetGrid          ui.GridState
 	snippetSelected      int
 	snippets             []snippet.Command
@@ -175,6 +190,9 @@ type appSnippets struct {
 	snippetSearch        string
 	snippetGroup         string
 	snippetForm          snippet.Command
+	snippetOriginal      snippet.Command
+	snippetVariant       int // 0 selects the default body; variants start at 1.
+	snippetRun           *snippetRunState
 	snippetDraft         uint64
 	snippetError         string
 	snippetOpen          bool
@@ -185,6 +203,8 @@ type appSnippets struct {
 // It is embedded in app so its fields keep their names; resetOnLock clears what
 // a lock must not leave behind.
 type appTransfers struct {
+	uploadPickerOpen     bool
+	preparingTransfers   int
 	transfers            *transfer.Manager
 	jobs                 []transfer.Job
 	dockerJobs           []*dockerJob
@@ -193,8 +213,12 @@ type appTransfers struct {
 	transferHistoryBusy  bool
 	transferHistoryError string
 	transferCancelling   map[string]bool
+	transferQueue        []string
+	transferRunning      map[string]bool
 	uploadConflicts      []uploadConflict
 	transferJobsVersion  atomic.Uint64
+	transferJobsApplied  uint64
+	transferJobChanges   map[string]uint64
 	transfersOpen        bool
 	transferTable        ui.ListState
 	activityTable        ui.ListState
@@ -204,6 +228,9 @@ type appTransfers struct {
 // It is embedded in app so its fields keep their names; resetOnLock clears what
 // a lock must not leave behind.
 type appAuth struct {
+	grantBusy             bool
+	quickUnlockBusy       bool
+	pairingCLI            bool
 	authCancel            context.CancelFunc
 	authSequence          uint64
 	approvalTab           int
@@ -232,14 +259,19 @@ type appAuth struct {
 // It is embedded in app so its fields keep their names; resetOnLock clears what
 // a lock must not leave behind.
 type appUnlock struct {
-	unlockService    client.ServiceClient
-	lastUnlockNotice time.Time
-	pass             string
-	confirm          string
-	unlockError      string
-	unlockState      *unlockState
-	unlockCleanup    <-chan struct{}
-	ownerPass        string
+	unlockPanel       *mygo.Window
+	lockedGrant       *initialGrantReview
+	reviewAfterUnlock *unlockedReview
+	unlockIntent      string // Retained to reject replays after the binding is consumed.
+	unlockService     client.ServiceClient
+	lastUnlockNotice  time.Time
+	pass              string
+	confirm           string
+	unlockError       string
+	unlockState       *unlockState
+	unlockCleanup     <-chan struct{}
+	lockReceipt       *serviceLockReceipt // Survives repeated lock events until the next session.
+	ownerPass         string
 }
 
 // appTerminals holds terminal sessions, their split layout and pending opens.

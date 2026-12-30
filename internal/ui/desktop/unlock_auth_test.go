@@ -40,7 +40,7 @@ func newVaultUnlockHarness(t *testing.T) *vaultUnlockHarness {
 		result := <-h.results // Deliberately ignores cancellation.
 		return result.owner, result.err
 	}
-	h.state.openBroker = func(_ context.Context, dir string, owner *vault.Session) (*desktopSession, error) {
+	h.state.openBroker = func(_ context.Context, dir string, owner *vault.Session, _ *unlockedReview) (*desktopSession, error) {
 		h.count.Add(1)
 		h.opened <- owner
 		return testDesktopOpen(broker.OpenSession(dir, owner))
@@ -144,7 +144,7 @@ func TestVaultUnlockCancelledWaiterPreservesBrokerCleanupChain(t *testing.T) {
 	h := newVaultUnlockHarness(t)
 	release := make(chan struct{})
 	defer close(release)
-	h.state.openBroker = func(_ context.Context, dir string, owner *vault.Session) (*desktopSession, error) {
+	h.state.openBroker = func(_ context.Context, dir string, owner *vault.Session, _ *unlockedReview) (*desktopSession, error) {
 		count := h.count.Add(1)
 		h.opened <- owner
 		if count == 1 {
@@ -190,7 +190,7 @@ func TestVaultUnlockCancelledWaiterPreservesBrokerCleanupChain(t *testing.T) {
 func TestVaultUnlockCancellationDuringBrokerStartupNeedsNoUICallback(t *testing.T) {
 	h := newVaultUnlockHarness(t)
 	release := make(chan struct{})
-	h.state.openBroker = func(_ context.Context, dir string, owner *vault.Session) (*desktopSession, error) {
+	h.state.openBroker = func(_ context.Context, dir string, owner *vault.Session, _ *unlockedReview) (*desktopSession, error) {
 		h.opened <- owner
 		<-release
 		return testDesktopOpen(broker.OpenSession(dir, owner))

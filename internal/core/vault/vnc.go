@@ -30,9 +30,5 @@ func (s *Session) SaveVNCSettings(file, id string, settings VNCSettings) error {
 		return errors.New("连接不存在")
 	}
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: profiles, snippets: s.snippets, notes: s.notes, auditHead: s.auditHead}
-	if err := Save(file, copy, false); err != nil {
-		return err
-	}
-	s.profiles = profiles
-	return nil
+	return s.commitLocked(file, copy)
 }

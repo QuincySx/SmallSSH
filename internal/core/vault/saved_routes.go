@@ -86,9 +86,5 @@ func (s *Session) SaveRoute(file string, value SavedRoute, keepPassword, remove 
 		}
 	}
 	copy := &Session{header: s.header, key: s.key, routes: values, profiles: s.profiles, snippets: s.snippets, notes: s.notes, auditHead: s.auditHead}
-	if err := Save(file, copy, false); err != nil {
-		return err
-	}
-	s.routes = values
-	return nil
+	return s.commitLocked(file, copy)
 }

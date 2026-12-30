@@ -16,6 +16,8 @@ import (
 
 const MaxInput = 64 << 10
 
+const CoreRequiredMessage = "此线路需要代理内核，当前构建未启用。"
+
 type Node struct {
 	Name, Kind, Address, Config string
 	Secret                      string `json:"-"`

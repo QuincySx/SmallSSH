@@ -1,8 +1,8 @@
 {
   "darwin/amd64": "cb59a7709598437188e1735d19ad1549dbe0f39bc867dd1e011730fafb495c66",
-  "darwin/amd64/embedded": "778d9e74d5b1614ac6ed64e1f8e14d2988341a8bb0cdd6837926207487a0f121",
-  "darwin/amd64/identity": "2bcb8da9e79186d54727abe09561f7de4850501cc0f6305db60c9eb8eeb91391",
+  "darwin/amd64/embedded": "83daaf9eac7fdc0e585b5efe343653bf08762b640ab73773ab549f03fcaf5d0d",
+  "darwin/amd64/identity": "4a98a35bc55987dbc9b06f45b184ccff6a121c2bf65410fb9f46d7f0ba52d4ad",
   "darwin/arm64": "bd19b3892b4efe1c9df0607d06ff95bf0e7bc955656a51e75c78d0b11ce6597a",
-  "darwin/arm64/embedded": "5db5cca89d5a74ed6637ee86b5ec35d97215a8641975ab62a615b565fa898ccd",
-  "darwin/arm64/identity": "6bc28ee6fb9c038392f41ae8bdb2e98e8ed09977b4bd92dbc7313ad8ee261f6b"
+  "darwin/arm64/embedded": "9a6e63c3a969bc530c965f943a1bec0eb50adab9701ca77da9ea0950a29f7586",
+  "darwin/arm64/identity": "c45b8b6035f1597d2647a3598309d1889decf951a50da82157db762e0054f02a"
 }

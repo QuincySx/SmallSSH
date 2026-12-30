@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"sshclient/tools/internal/project"
 )
 
 func runCheck(args []string) error {
@@ -37,13 +39,8 @@ func runCheck(args []string) error {
 		fmt.Fprintf(out, "\n格式检查失败：%s\n", logPath)
 		return e
 	}
-	if e := verifyFrontendDependencies(out); e != nil {
-		return e
-	}
-	if e := verifyProtocolContractDependencies(out); e != nil {
-		return e
-	}
-	if e := verifyLayerDependencies(out); e != nil {
+	tags := project.Tags(p.tags)
+	if e := verifyDependencyGraphs(out, tags); e != nil {
 		return e
 	}
 	return p.run(out, logPath)

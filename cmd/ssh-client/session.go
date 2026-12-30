@@ -39,6 +39,7 @@ func sessionCommand(ctx context.Context, c client.Client, label string, args []s
 type cliSessionOptions struct {
 	host, permission, readRoot, writeRoot string
 	lifetime, idle                        time.Duration
+	explicitConnect                       bool
 }
 
 type sessionInput struct {
@@ -53,6 +54,7 @@ type sessionInput struct {
 
 type sessionOutput struct {
 	ID         string            `json:"id"`
+	Status     string            `json:"status,omitempty"`
 	Request    *approval.Request `json:"request,omitempty"`
 	ExitCode   int               `json:"exitCode"`
 	Stdout     []byte            `json:"stdout,omitempty"`
@@ -80,6 +82,7 @@ func parseSessionOptions(args []string, notices io.Writer, fixedPermission strin
 	fs.SetOutput(notices)
 	fs.StringVar(&options.readRoot, "read-root", "", "限定文件读取的绝对路径")
 	if fixedPermission == "" {
+		fs.BoolVar(&options.explicitConnect, "pair", false, "由 connect 发起审批，同意后原调用返回已连接")
 		fs.StringVar(&options.writeRoot, "write-root", "", "限定文件写入的绝对根目录")
 	}
 	if err := fs.Parse(args); err != nil {
@@ -113,11 +116,16 @@ func parseSessionOptions(args []string, notices io.Writer, fixedPermission strin
 }
 
 func approvedCLISession(ctx context.Context, c client.Client, label string, options cliSessionOptions, notices io.Writer) (client.Client, *client.Delegation, error) {
+	c.OnLockedGrant = func(scope approval.GrantScope) {
+		fmt.Fprintf(notices, "请在 SmallSSH 解锁后核对服务器并确认授权。详情配对码 %s\n", scope.PairingCode())
+	}
 	r, d, err := c.RequestScopedSession(ctx, options.host, label, options.permission, options.lifetime, min(options.idle, options.lifetime), options.readRoot, options.writeRoot)
 	if err != nil {
 		return c, nil, err
 	}
-	fmt.Fprintf(notices, "%s\n请在所有者界面核对配对码 %s，再批准会话。退出此进程即撤销授权。\n", client.Describe(r), r.Operation.Grant.PairingCode())
+	if r.Operation.UnlockIntent == "" {
+		fmt.Fprintf(notices, "%s\n等待 SmallSSH 同意。退出此进程即撤销授权。\n", client.Describe(r))
+	}
 	if err = c.Wait(ctx, r.ID, d.Ticket); err != nil {
 		d.Close()
 		return c, nil, err
@@ -138,31 +146,85 @@ func serveWithPermission(ctx context.Context, c client.Client, label string, arg
 	if err != nil {
 		return 2, err
 	}
-	c, d, err := approvedCLISession(ctx, c, label, options, notices)
-	if err != nil {
-		return 1, err
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	agent := &agentSession{lifetime: ctx, client: c, label: label}
+	var d *client.Delegation
+	if options.explicitConnect {
+		defer agent.close()
+	} else {
+		c, d, err = approvedCLISession(ctx, c, label, options, notices)
+		if err != nil {
+			return 1, err
+		}
+		defer d.Close()
 	}
-	defer d.Close()
 	if closer, ok := input.(io.Closer); ok {
 		stop := context.AfterFunc(ctx, func() { closer.Close() })
-		defer stop()
+		defer func() { stop(); closer.Close() }()
 	}
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), 64<<10)
 	encoder := json.NewEncoder(output)
-	for scanner.Scan() {
-		if ctx.Err() != nil {
+	lines, readDone := scanSessionLines(ctx, scanner)
+	var connecting chan error
+	var connectID string
+	defer func() {
+		if connecting != nil {
+			cancel()
+			<-connecting
+		}
+	}()
+	for {
+		var line []byte
+		select {
+		case <-ctx.Done():
 			return 1, ctx.Err()
+		case err := <-readDone:
+			if err != nil {
+				return 1, err
+			}
+			return 0, nil
+		case err := <-connecting:
+			connecting = nil
+			result := sessionOutput{ID: connectID}
+			if err != nil {
+				result.Error = err.Error()
+			} else {
+				result.Status = "connected"
+			}
+			c, d = agent.client, agent.client.Delegation
+			if err := encoder.Encode(result); err != nil {
+				return 1, err
+			}
+			continue
+		case line = <-lines:
 		}
 		var q sessionInput
 		result := sessionOutput{}
-		if err := json.Unmarshal(scanner.Bytes(), &q); err != nil {
+		if err := json.Unmarshal(line, &q); err != nil {
 			result.Error = "无效 JSON 操作"
 		} else {
 			result.ID = q.ID
+			if q.Action != "close" && (connecting != nil || options.explicitConnect && d == nil && q.Action != "connect") {
+				result.Error = "请等待服务器连接完成"
+				if err := encoder.Encode(result); err != nil {
+					return 1, err
+				}
+				continue
+			}
 			switch q.Action {
 			case "close":
 				return 0, encoder.Encode(sessionOutput{ID: q.ID})
+			case "connect":
+				if !options.explicitConnect {
+					result.Error = "显式连接需要 session serve --pair"
+					break
+				}
+				connectID = q.ID
+				connecting = make(chan error, 1)
+				go func(done chan<- error) { done <- agent.connect(ctx, options, notices) }(connecting)
+				continue
 			case "status":
 				message, e := c.CallWithSession(ctx, protocol.Message{Action: "sessionStatus", ID: d.ParentID, Ticket: d.Ticket}, d)
 				result.Request = message.Request
@@ -188,10 +250,23 @@ func serveWithPermission(ctx context.Context, c client.Client, label string, arg
 			return 1, err
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return 1, err
-	}
-	return 0, nil
+}
+
+func scanSessionLines(ctx context.Context, scan *bufio.Scanner) (<-chan []byte, <-chan error) {
+	messages := make(chan []byte)
+	readDone := make(chan error, 1)
+	go func() {
+		for scan.Scan() {
+			line := bytes.Clone(scan.Bytes())
+			select {
+			case messages <- line:
+			case <-ctx.Done():
+				return
+			}
+		}
+		readDone <- scan.Err()
+	}()
+	return messages, readDone
 }
 
 func runSessionBackup(ctx context.Context, c client.Client, label, host string, q sessionInput) sessionOutput {

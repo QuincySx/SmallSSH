@@ -72,7 +72,7 @@ func TestFileDragMovesSelectionIntoFolderAndBackThroughTree(t *testing.T) {
 			b.chosen.Add("same.txt")
 			h.ui = ui.NewTester(func(c *ui.Context) { h.a.browserPane(c, p) }, 950, 540)
 			dragFile(t, h.ui, "notes.txt", "target-folder")
-			h.wait(func() bool { return !h.a.busy })
+			h.wait(func() bool { return len(h.a.mutating) == 0 })
 			if b.chosen.Len() != 1 || !b.chosen.Has("same.txt") || !strings.Contains(b.moveFeedback, "已移动 1/2 项") {
 				t.Fatal("partial move lost selection or feedback", b.moveFeedback, b.chosen.Len())
 			}
@@ -89,7 +89,7 @@ func TestFileDragMovesSelectionIntoFolderAndBackThroughTree(t *testing.T) {
 			b.showDirectory(local, childDir)
 			h.ui.Frame()
 			dragFile(t, h.ui, "outside.txt", "source-folder")
-			h.wait(func() bool { return !h.a.busy })
+			h.wait(func() bool { return len(h.a.mutating) == 0 })
 			assertMovedFile(t, filepath.Join(root, "outside.txt"), "move to parent")
 			if _, err := os.Stat(filepath.Join(child, "outside.txt")); !os.IsNotExist(err) {
 				t.Fatal("parent drop left the source in the child directory", err)
@@ -97,7 +97,7 @@ func TestFileDragMovesSelectionIntoFolderAndBackThroughTree(t *testing.T) {
 			p.treeHidden = true
 			h.ui.Frame()
 			dragFile(t, h.ui, "notes.txt", "上一级")
-			h.wait(func() bool { return !h.a.busy })
+			h.wait(func() bool { return len(h.a.mutating) == 0 })
 			assertMovedFile(t, filepath.Join(root, "notes.txt"), "move me")
 		})
 	}
@@ -116,7 +116,7 @@ func TestFileDragRejectsDifferentRoutesAndFolderCycles(t *testing.T) {
 	p := newFilePane("host", false)
 	b := p.browser()
 	b.showDirectory(false, "/srv")
-	d := fileDrag{endpoint: p.endpoint, dir: b.dir, file: sshdata.File{Name: "assets", Directory: true}, browser: b}
+	d := fileDrag{endpoint: p.endpoint, dir: b.dir, files: []sshdata.File{{Name: "assets", Directory: true}}, browser: b}
 	for _, target := range []string{"/srv", "/srv/assets", "/srv/assets/nested"} {
 		if a.canMoveDroppedFiles(d, p, target) {
 			t.Fatal("accepted a no-op or cyclic directory move", target)

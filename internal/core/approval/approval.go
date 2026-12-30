@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sshclient/internal/core/operationrisk"
 	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/model/fileattrs"
@@ -29,6 +30,7 @@ type Operation struct {
 	Docker          serverops.DockerRequest   `json:"docker,omitzero"`
 	Compose         serverops.ComposeRequest  `json:"compose,omitzero"`
 	Attributes      fileattrs.Change          `json:"attributes,omitzero"`
+	UnlockIntent    string                    `json:"unlockIntent,omitempty"`
 	Grant           GrantScope                `json:"grant,omitzero"`
 	ServerStatus    bool                      `json:"serverStatus,omitempty"`
 	TransferID      string                    `json:"transferId,omitempty"`
@@ -76,6 +78,9 @@ type Request struct {
 	Operation        Operation `json:"operation"`
 	Expires          time.Time `json:"expires"`
 	Status           string    `json:"status"`
+	// ContextRisk is set on guarded child requests when multi-step taint or an
+	// optional System 1 judge escalates or annotates the operation.
+	ContextRisk *ContextRiskSummary `json:"contextRisk,omitempty"`
 }
 type entry struct {
 	// bucket is the caller identity the broker established for this request.
@@ -90,6 +95,11 @@ type entry struct {
 	ticketHash           [32]byte
 	used                 bool
 	cancel               context.CancelFunc
+	// sessionCtx tracks multi-step taint for an approved guarded parent grant.
+	// It is released with the entry on revoke, expiry, or eviction.
+	sessionCtx *operationrisk.SessionContext
+	// hostOS feeds SessionScope for FormatJudgePrompt (train/serve alignment).
+	hostOS string
 }
 type Manager struct {
 	expired     []Request
@@ -100,6 +110,7 @@ type Manager struct {
 	pending     map[string]*entry
 	prove       func([]byte) ([]byte, error)
 	now         func() time.Time
+	judge       System1Judge
 }
 
 func New(prove func([]byte) ([]byte, error)) *Manager {
@@ -177,6 +188,9 @@ func (m *Manager) createFor(op Operation, ttl time.Duration, owner bool, bucket,
 	}
 	if ttl <= 0 || ttl > 15*time.Minute || op.Host == "" || op.Client == "" {
 		return Request{}, "", errors.New("授权需指定服务器、申请方和不超过15分钟的期限")
+	}
+	if op.UnlockIntent != "" && ((op.Kind != "grant" && op.Kind != "exec") || parentID != "" || owner || len(op.UnlockIntent) != 32) {
+		return Request{}, "", ErrDenied
 	}
 	if op.ServerStatus && (op.Kind != "shell" && op.Kind != "docker-terminal" || op.Command != "") {
 		return Request{}, "", errors.New("自动服务器状态仅用于终端连接，并且只运行固定读取命令")
@@ -258,10 +272,65 @@ func (m *Manager) createFor(op Operation, ttl time.Duration, owner bool, bucket,
 	if op.Kind != "grant" && op.Grant != (GrantScope{}) {
 		return Request{}, "", errors.New("普通操作不能携带会话授权")
 	}
+	// Phase 1: under lock, prune and prove the parent still allows this op
+	// (host/fingerprint/roots) and is not a duplicate pending review. Only then
+	// snapshot sessionCtx/judge for a single out-of-lock assessment.
+	var (
+		guardedAssessment *operationrisk.ContextualAssessment
+		sessionCtx        *operationrisk.SessionContext
+		judge             System1Judge
+		needAssess        bool
+	)
+	m.mu.Lock()
+	m.prune()
+	var parent *entry
+	if parentID != "" {
+		parent = m.pending[parentID]
+		if parent == nil || !grantAllows(parent.request, op) {
+			m.mu.Unlock()
+			return Request{}, "", ErrDenied
+		}
+		bucket = parent.bucket
+		if parent.request.Operation.Grant.Permission == "guarded" {
+			candidate := op
+			candidate.Client = ""
+			for _, existing := range m.pending {
+				previous := existing.request.Operation
+				previous.Client = ""
+				if existing.request.ParentID == parentID && existing.request.Status == "pending" && previous == candidate {
+					m.mu.Unlock()
+					return Request{}, "", ErrReviewPending
+				}
+			}
+			if parent.sessionCtx != nil {
+				sessionCtx, judge, needAssess = parent.sessionCtx, m.judge, true
+			}
+		}
+		ttl = min(ttl, parent.request.Expires.Sub(m.now()))
+	}
+	m.mu.Unlock()
+
+	// Phase 2: optional System 1 + context assessment outside m.mu so a slow
+	// judge cannot freeze unrelated approval traffic. checkAutomation already
+	// applied deterministic High rules without the judge.
+	if needAssess {
+		assessment := assessGuarded(sessionCtx, judge, op)
+		if assessment.Level == operationrisk.High {
+			m.RecordOutcome(parentID, op, "denied", -1)
+			reason := assessment.Reason
+			if reason == "" {
+				reason = "上下文高风险操作"
+			}
+			return Request{}, "", fmt.Errorf("%w：%s", ErrContextHighRisk, reason)
+		}
+		guardedAssessment = &assessment
+	}
+
+	// Phase 3: re-lock, re-validate parent, then enqueue.
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.prune()
-	var parent *entry
+	parent = nil
 	if parentID != "" {
 		parent = m.pending[parentID]
 		if parent == nil || !grantAllows(parent.request, op) {
@@ -277,6 +346,10 @@ func (m *Manager) createFor(op Operation, ttl time.Duration, owner bool, bucket,
 				if existing.request.ParentID == parentID && existing.request.Status == "pending" && previous == candidate {
 					return Request{}, "", ErrReviewPending
 				}
+			}
+			if needAssess && parent.sessionCtx != sessionCtx {
+				// Parent session context was replaced; do not apply a stale assess.
+				return Request{}, "", ErrDenied
 			}
 		}
 		ttl = min(ttl, parent.request.Expires.Sub(m.now()))
@@ -311,9 +384,28 @@ func (m *Manager) createFor(op Operation, ttl time.Duration, owner bool, bucket,
 		if scope.Permission == "guarded" {
 			r.MediumReview = parent.confirmsMediumReview()
 			r.ParentGeneration = parent.request.Generation()
-		}
-		if scope.Permission != "guarded" || operationrisk.Assess(op.Kind, op.Command, op.Path, op.Destination).Level == operationrisk.Low ||
-			!r.MediumReview && operationrisk.ReviewOptionalMutation(op.Kind, op.Path, op.Destination) {
+			base := operationrisk.Assess(op.Kind, op.Command, op.Path, op.Destination)
+			if guardedAssessment != nil {
+				assessment := *guardedAssessment
+				r.ContextRisk = contextRiskFrom(assessment)
+				contextEscalated := assessment.Level > base.Level || len(assessment.Patterns) > 0 || len(assessment.Correctness) > 0
+				switch {
+				case assessment.Level == operationrisk.Low:
+					r.Status = "approved"
+				case contextEscalated:
+					// Multi-step escalation always needs a fresh human review,
+					// even when the owner opted out of medium file confirmation.
+					r.Status = "pending"
+					r.MediumReview = true
+				case !r.MediumReview && operationrisk.ReviewOptionalMutation(op.Kind, op.Path, op.Destination):
+					r.Status = "approved"
+				}
+			} else if base.Level == operationrisk.Low ||
+				!r.MediumReview && operationrisk.ReviewOptionalMutation(op.Kind, op.Path, op.Destination) {
+				r.Status = "approved"
+			}
+		} else {
+			// Non-guarded parent grants mint approved child tickets directly.
 			r.Status = "approved"
 		}
 		if r.Status == "approved" {
@@ -488,32 +580,49 @@ func (m *Manager) DecideWithLifetime(id string, allow bool, lifetimeSeconds, idl
 	return m.DecideWithTerms(id, allow, lifetimeSeconds, idleSeconds, false, proof)
 }
 
-func (m *Manager) DecideWithTerms(id string, allow bool, lifetimeSeconds, idleSeconds int, skipMediumReview bool, proof []byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.prune()
-	e, ok := m.pending[id]
-	if !ok || e.request.Status != "pending" {
-		return ErrDenied
-	}
-	reviewed := e.request
+func (r Request) InitialGrant() bool {
+	return r.Status == "pending" && r.Operation.Kind == "grant" && !r.OwnerIssued && !r.OwnerSession && !r.Renewal && r.ParentID == ""
+}
+
+func (r Request) PendingExternalOperation() bool {
+	return r.Status == "pending" && r.Operation.Kind != "grant" && !r.OwnerIssued && !r.OwnerSession && !r.Renewal
+}
+
+func (r Request) LockedCommand() bool {
+	return r.PendingExternalOperation() && r.ParentID == "" && r.Operation.Kind == "exec" && r.Operation.Command != "" && len(r.Operation.UnlockIntent) == 32
+}
+
+// A denial certificate can never sign an allow decision.
+func DenialAuthority(sessionID string) []byte {
+	return []byte("smallssh/deny-external-operation/v1\x00" + sessionID)
+}
+
+// The service and broker observe the same process. Only the broker fills the
+// display path. The final decision separately signs the broker's ID and nonce.
+func LockedCommandAuthority(sessionID string, r Request) []byte {
+	peer := r.Peer
+	peer.Path = ""
+	payload, _ := json.Marshal(struct {
+		Lease     string
+		Peer      Peer
+		Operation Operation
+	}{sessionID, peer, r.Operation})
+	return append([]byte("smallssh/approve-locked-command/v1\x00"), payload...)
+}
+
+// ReviewedTerms produces the exact generation and terms covered by a decision signature.
+func ReviewedTerms(reviewed Request, allow bool, lifetimeSeconds, idleSeconds int, skipMediumReview bool) (Request, error) {
 	if skipMediumReview {
 		if !allow || reviewed.Operation.Kind != "grant" || reviewed.Operation.Grant.Permission != "guarded" {
-			return ErrDenied
+			return Request{}, ErrDenied
 		}
 	}
 	if allow && reviewed.Operation.Kind == "grant" {
 		reviewed.Operation.Grant.SkipMediumReview = skipMediumReview
 	}
-	if reviewed.ParentID != "" {
-		parent := m.pending[reviewed.ParentID]
-		if parent == nil || !grantAllows(parent.request, reviewed.Operation) {
-			return ErrDenied
-		}
-	}
 	if allow && lifetimeSeconds > 0 {
 		if reviewed.Operation.Kind != "grant" || lifetimeSeconds < 60 || lifetimeSeconds > MaxGrantLifetime {
-			return ErrDenied
+			return Request{}, ErrDenied
 		}
 		scope := reviewed.Operation.Grant
 		scope.LifetimeSeconds = lifetimeSeconds
@@ -526,7 +635,32 @@ func (m *Manager) DecideWithTerms(id string, allow bool, lifetimeSeconds, idleSe
 		reviewed.Operation.Grant = scope
 	}
 	if allow && reviewed.Operation.Kind == "grant" && reviewed.Operation.Grant.Validate() != nil {
+		return Request{}, ErrDenied
+	}
+	return reviewed, nil
+}
+
+func InitialReviewAuthority(sessionID string) []byte {
+	return []byte("smallssh/initial-grant-review/v1\x00" + sessionID)
+}
+
+func (m *Manager) DecideWithTerms(id string, allow bool, lifetimeSeconds, idleSeconds int, skipMediumReview bool, proof []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.prune()
+	e, ok := m.pending[id]
+	if !ok || e.request.Status != "pending" {
 		return ErrDenied
+	}
+	reviewed, err := ReviewedTerms(e.request, allow, lifetimeSeconds, idleSeconds, skipMediumReview)
+	if err != nil {
+		return err
+	}
+	if reviewed.ParentID != "" {
+		parent := m.pending[reviewed.ParentID]
+		if parent == nil || !grantAllows(parent.request, reviewed.Operation) {
+			return ErrDenied
+		}
 	}
 	message := append(canonical(reviewed), byte(0))
 	if allow {
@@ -545,6 +679,7 @@ func (m *Manager) DecideWithTerms(id string, allow bool, lifetimeSeconds, idleSe
 			e.approvedAt = m.now()
 			e.idleOverride = nil
 			e.mediumReviewOverride = nil
+			initGuardedSessionContext(e)
 		} else if parent := m.pending[e.request.ParentID]; parent != nil {
 			// A fresh owner decision is activity; merely queueing an
 			// unapproved request must not keep an idle session alive.
@@ -552,6 +687,9 @@ func (m *Manager) DecideWithTerms(id string, allow bool, lifetimeSeconds, idleSe
 		}
 	} else {
 		e.request.Status = "denied"
+		if parent := m.pending[e.request.ParentID]; parent != nil {
+			m.recordOutcomeLocked(parent, e.request.Operation, "denied", -1)
+		}
 	}
 	return nil
 }

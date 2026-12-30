@@ -13,6 +13,7 @@ import (
 func TestSavedConnectionImmediatelyReopensWithItsPublicOptions(t *testing.T) {
 	h := newConnectionFlowHarness(t)
 	p := h.fixture.Profile()
+	p.HostKeyAlgorithm = h.fixture.Host.PublicKey().Type()
 	p.Terminal = connectcfg.Terminal{Encoding: "gb18030", Backspace: "bs"}
 	p.Network = connectcfg.Network{Proxy: connectcfg.Proxy{Mode: "socks5", Address: "127.0.0.1:1080", User: "example", Password: "synthetic proxy password"}, KeepaliveSeconds: 30}
 	h.a.form, h.a.port = p, strconv.Itoa(p.Port)
@@ -28,9 +29,20 @@ func TestSavedConnectionImmediatelyReopensWithItsPublicOptions(t *testing.T) {
 	if h.a.details.Network.Proxy.Password != "" || h.a.form.Network.Proxy.Password != "" {
 		t.Fatal("public cache retained the proxy password")
 	}
+	h.a.form.Name = "renamed"
 	change, ok := h.a.connectionDraft()
+	if change.Profile.HostKeyAlgorithm != p.HostKeyAlgorithm {
+		t.Fatal("rename lost the pinned algorithm")
+	}
 	if !ok || !change.KeepCredential || !change.KeepProxyCredential {
 		t.Fatal("metadata edit did not preserve saved secrets", h.a.connection.errors)
+	}
+	h.wait(func() bool { return !h.a.connectionNotesBlocked() })
+	h.a.saveProfile()
+	h.wait(func() bool { return h.a.page == 1 })
+	stored, err := h.server.OwnerVault().Profile(p.ID)
+	if err != nil || stored.Name != "renamed" || stored.HostKeyAlgorithm != p.HostKeyAlgorithm {
+		t.Fatal("metadata save lost the host identity", err)
 	}
 }
 

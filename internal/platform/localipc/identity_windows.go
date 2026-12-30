@@ -49,7 +49,7 @@ func processIdentity(pid int) (*ProcessIdentity, error) {
 	if err != nil {
 		return fail()
 	}
-	p := &ProcessIdentity{PID: pid, Instance: fmt.Sprintf("windows:%d:%08x%08x", pid, created.HighDateTime, created.LowDateTime), CodeID: code, close: func() { windows.CloseHandle(handle) }}
+	p := &ProcessIdentity{PID: pid, Path: path, Instance: fmt.Sprintf("windows:%d:%08x%08x", pid, created.HighDateTime, created.LowDateTime), CodeID: code, close: func() { windows.CloseHandle(handle) }}
 	p.verify = func() error {
 		status, err := windows.WaitForSingleObject(handle, 0)
 		if err != nil || status != uint32(windows.WAIT_TIMEOUT) {

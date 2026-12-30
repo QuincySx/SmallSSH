@@ -15,7 +15,7 @@ import (
 	"sshclient/internal/shared/client"
 )
 
-func TestLockedRequestRestoresExistingUnlockViewOnce(t *testing.T) {
+func TestLockedRequestShowsUnlockPanelOnce(t *testing.T) {
 	base := ""
 	if runtime.GOOS != "windows" {
 		base = "/tmp"
@@ -51,7 +51,7 @@ func TestLockedRequestRestoresExistingUnlockViewOnce(t *testing.T) {
 	}
 	reader = a.pollUnlockNotice(a.epoch.Load(), reader)
 	reader = a.pollUnlockNotice(a.epoch.Load(), reader)
-	if !reflect.DeepEqual(events, []string{"dock-on", "show", "focus"}) || a.online {
+	if !reflect.DeepEqual(events, []string{"panel"}) || a.online {
 		t.Fatalf("request did not reveal the still-locked window exactly once: %v", events)
 	}
 	tt := ui.NewTester(a.view, 900, 640)

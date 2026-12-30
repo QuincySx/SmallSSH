@@ -17,6 +17,7 @@ func (c Client) CallWithOwner(ctx context.Context, q protocol.Message, owner Own
 		if err != nil {
 			return protocol.Message{}, err
 		}
+		q = ownerQueryForVersion(q, challenge.Version)
 		q.Challenge = challenge.ID
 		q.Proof, err = protocol.OwnerQueryProof(q.Challenge, q, owner.Proof)
 		if err != nil {
@@ -38,4 +39,16 @@ func (c Client) CallWithOwner(ctx context.Context, q protocol.Message, owner Own
 		}
 		q.After = page.Next
 	}
+}
+
+// The proof covers the JSON the peer reconstructs from its own schema.
+func ownerQueryForVersion(q protocol.Message, version int) protocol.Message {
+	if version == 0 && q.WorkspaceChange != nil && q.WorkspaceChange.HostTrust != nil {
+		change := *q.WorkspaceChange
+		trust := *change.HostTrust
+		trust.Algorithm = ""
+		change.HostTrust = &trust
+		q.WorkspaceChange = &change
+	}
+	return q
 }

@@ -110,6 +110,7 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 	}
 	gen, cli := a.epoch.Load(), a.client
 	finished := false
+	var prompted *connectionTrustStep
 	var stop func() bool
 	finish := func(err error) {
 		if finished {
@@ -121,6 +122,10 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 		}
 		if gen != a.epoch.Load() || !a.online {
 			return
+		}
+		if prompted != nil && a.prompt.trustStep == prompted {
+			a.prompt = promptState{}
+			a.invalidateWindows()
 		}
 		if err != nil {
 			failed(err)
@@ -192,6 +197,8 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 						})
 					}()
 				}, func() { finish(context.Canceled) })
+				prompted = &step
+				a.prompt.trustStep = prompted
 			})
 		}()
 	}

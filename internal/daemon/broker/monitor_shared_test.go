@@ -21,6 +21,7 @@ import (
 
 func newSharedMonitorTestServer(t *testing.T) *Server {
 	t.Helper()
+	UseFastMonitorIntervalsForTest(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	owner, err := vault.New([]byte("synthetic shared monitor audit"))
 	if err != nil {
@@ -240,6 +241,8 @@ func TestSharedMonitorSeparatesSavedProfilesAndSSHAuthorities(t *testing.T) {
 
 func TestSharedMonitorSlowDockerDoesNotMultiplyWork(t *testing.T) {
 	var counters, docker atomic.Int32
+	dockerStarted := make(chan struct{}, 1)
+	releaseDocker := make(chan struct{})
 	fixture := testserver.NewWithExec(t, func(command string) (string, string, int) {
 		switch command {
 		case monitor.Command:
@@ -248,12 +251,26 @@ func TestSharedMonitorSlowDockerDoesNotMultiplyWork(t *testing.T) {
 			return "@@OS\nShared Linux\n", "", 0
 		case monitor.DockerStatsCommand:
 			docker.Add(1)
-			time.Sleep(3 * time.Second)
+			select {
+			case dockerStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseDocker:
+			case <-time.After(5 * time.Second):
+			}
 			return "@@DOCKER_STATUS\nmissing\n", "", 0
 		}
 		return "", "", 1
 	})
 	server := newSharedMonitorTestServer(t)
+	t.Cleanup(func() {
+		select {
+		case <-releaseDocker:
+		default:
+			close(releaseDocker)
+		}
+	})
 	var subscribers []*monitorSubscription
 	profile := fixture.Profile()
 	for range 3 {
@@ -271,8 +288,13 @@ func TestSharedMonitorSlowDockerDoesNotMultiplyWork(t *testing.T) {
 		subscribers = append(subscribers, sub)
 	}
 	initial := sharedMonitorUpdate(t, subscribers[0])
+	select {
+	case <-dockerStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("docker probe did not start")
+	}
 	second := sharedMonitorUpdate(t, subscribers[0])
-	if second.stats.Time.Sub(initial.stats.Time) > 2800*time.Millisecond || counters.Load() != 2 || docker.Load() != 1 {
+	if second.stats.Time.Sub(initial.stats.Time) > 2*time.Second || counters.Load() != 2 || docker.Load() != 1 {
 		t.Fatal("slow shared Docker lane delayed or multiplied counter work", counters.Load(), docker.Load())
 	}
 }
@@ -357,16 +379,33 @@ func TestSharedMonitorBlockedProbesCancelAndHandoffWithGrantLifetime(t *testing.
 }
 
 func TestSharedMonitorCounterFailuresAreRetriedCentrally(t *testing.T) {
+	// Hold the retry's response until every subscriber has seen the original
+	// failure. Connecting all four clients can take longer than the backoff.
+	retry := make(chan struct{})
+	release := sync.OnceFunc(func() { close(retry) })
+	defer release()
+	finished := make(chan struct{})
+	defer close(finished)
 	var counters atomic.Int32
 	fixture := testserver.NewWithExec(t, func(command string) (string, string, int) {
-		if command == monitor.Command {
-			counters.Add(1)
-			return "", "fixture failure", 1
+		if command != monitor.Command {
+			return "", "", 0
 		}
-		return "", "", 0
+		switch counters.Add(1) {
+		case 1:
+			return "", "fixture failure", 1
+		case 2:
+			<-retry
+		default:
+			// A slow test reader must still observe the recovery sample.
+			<-finished
+		}
+		return sharedCounterFixture(2), "", 0
 	})
 	server := newSharedMonitorTestServer(t)
 	profile := fixture.Profile()
+	var first *monitorCollector
+	var subscribers []*monitorSubscription
 	for range 4 {
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
@@ -375,22 +414,33 @@ func TestSharedMonitorCounterFailuresAreRetriedCentrally(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { client.Close() })
-		_, sub, err := server.subscribeMonitor(ctx, client, profile.ID, profile.Fingerprint)
+		collector, sub, err := server.subscribeMonitor(ctx, client, profile.ID, profile.Fingerprint)
 		if err != nil {
 			t.Fatal(err)
 		}
+		if first == nil {
+			first = collector
+		} else if first != collector {
+			t.Fatal("failed collector was not reused")
+		}
+		subscribers = append(subscribers, sub)
 		select {
 		case update := <-sub.updates:
 			if !errors.Is(update.err, errMonitorRead) || update.stats != nil {
 				t.Fatal("central failure was not shared")
 			}
-		case <-time.After(time.Second):
+		case <-time.After(4 * time.Second):
 			t.Fatal("cached collector failure did not reach subscriber")
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
-	if counters.Load() != 1 {
-		t.Fatal("subscribers multiplied failed samples or retry loops", counters.Load())
+	release()
+	var recovered *monitor.Stats
+	for _, sub := range subscribers {
+		stats := sharedMonitorUpdate(t, sub).stats
+		if recovered != nil && stats != recovered {
+			t.Fatal("subscribers did not share the same retry result")
+		}
+		recovered = stats
 	}
 }
 
@@ -645,7 +695,7 @@ func TestSharedMonitorProbesPauseWhileNothingShowsThem(t *testing.T) {
 
 	server.activateMonitor(collector, sub, false)
 	settled := counters.Load()
-	time.Sleep(monitorCounterInterval + 600*time.Millisecond)
+	time.Sleep(monitorCounterInterval + 120*time.Millisecond)
 	if got := counters.Load(); got != settled {
 		t.Fatalf("a hidden panel kept probing: %d -> %d rounds", settled, got)
 	}

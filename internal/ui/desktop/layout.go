@@ -2,14 +2,19 @@ package desktop
 
 import (
 	"fmt"
-	"sshclient/internal/ui/desktop/components"
+	"weak"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/vault"
+	"sshclient/internal/ui/desktop/components"
 )
 
 func (a *app) deleteConnection(d vault.Summary) {
+	if a.deletingConnection {
+		a.status = tr(nil, "正在删除")
+		return
+	}
 	a.ask(tr(nil, "删除连接？"), d.Name+" · "+d.User+"@"+d.Host, tr(nil, "删除本机连接资料及已保存凭据，撤销现有授权。该连接的编辑标签会关闭，未保存内容会丢失；服务器上的文件保留。"), "", "", tr(nil, "删除连接"), func(value string) {
 		owner, err := a.unlockedOwner()
 		if err != nil {
@@ -17,7 +22,7 @@ func (a *app) deleteConnection(d vault.Summary) {
 			return
 		}
 		cli, gen, ctx := a.client, a.epoch.Load(), a.operationContext()
-		a.work(func() (func(), error) {
+		a.work(&a.deletingConnection, func() (func(), error) {
 			e := cli.DeleteProfile(ctx, d.ID, owner)
 			return func() {
 				if gen != a.epoch.Load() {
@@ -42,11 +47,13 @@ func filterConnections(values []vault.Summary, id string) []vault.Summary {
 }
 
 type promptState struct {
+	fingerprints                                 []identityFingerprint
+	paste                                        *terminalPasteReview
+	trustStep                                    *connectionTrustStep
 	route                                        *savedRouteEditor
 	host                                         dialogHost
 	docker                                       *dockerDialogState
 	properties                                   *filePropertiesState
-	snippet                                      *snippetRunState
 	open                                         bool
 	detached                                     bool
 	title, target, message, value, field, accept string
@@ -86,14 +93,21 @@ func (a *app) promptView(c *ui.Context) {
 		a.filePropertiesView(c)
 		return
 	}
-	if a.prompt.snippet != nil {
-		a.snippetRunDialog(c)
-		return
-	}
 	submit := false
-	components.Dialog(c, &a.prompt.open, components.DialogOptions{
+	options := components.DialogOptions{
 		Title: a.prompt.title, Target: reviewText(a.prompt.target), Description: a.prompt.message, Width: a.prompt.width, Size: a.prompt.size,
-	}, func() {
+	}
+	if len(a.prompt.fingerprints) > 0 {
+		options.Description = ""
+	}
+	components.Dialog(c, &a.prompt.open, options, func() {
+		if len(a.prompt.fingerprints) > 0 {
+			a.prompt.fingerprintReview(c)
+		}
+		if paste := a.prompt.paste; paste != nil {
+			ui.Checkbox(c, &paste.remember, tr(c, "此终端后续粘贴不再询问"))
+			submit = c.Shortcut(0, ui.KeyEnter)
+		}
 		if a.prompt.field != "" {
 			ui.Field(c, a.prompt.field, func() {
 				if a.prompt.multiline {
@@ -123,8 +137,9 @@ func (a *app) promptView(c *ui.Context) {
 		if a.prompt.danger {
 			variant = components.Destructive
 		}
-		button := components.Button(c, a.prompt.accept, components.ButtonOptions{Variant: variant, Disabled: a.busy}).Height(components.FormHeight)
-		if button.Clicked() || submit && !a.busy {
+		busy := a.busy && a.prompt.paste == nil
+		button := components.Button(c, a.prompt.accept, components.ButtonOptions{Variant: variant, Disabled: busy}).Height(components.FormHeight)
+		if button.Clicked() || submit && !busy {
 			if a.prompt.generation != a.epoch.Load() || !a.online {
 				a.prompt = promptState{}
 				return
@@ -168,7 +183,7 @@ func (a *app) workspaceView(c *ui.Context) {
 type workspaceLayout struct {
 	sidebarHidden, toolsHidden, toolsRight, expanded, detached bool
 	filesSelected                                              bool
-	terminals                                                  *terminalLayoutNode
+	terminals                                                  weak.Pointer[terminalLayoutNode]
 	edge                                                       string
 	revision                                                   uint64
 }
@@ -176,7 +191,7 @@ type workspaceLayout struct {
 func (a *app) currentWorkspaceLayout() workspaceLayout {
 	return workspaceLayout{sidebarHidden: a.sidebarHidden, toolsHidden: a.toolsHidden, toolsRight: a.toolsRight,
 		expanded: a.fileExpanded, detached: a.toolsDetached, filesSelected: a.filesTabSelected,
-		terminals: a.terminalLayout, edge: a.toolsEdge, revision: a.workspaceRevision}
+		terminals: weak.Make(a.terminalLayout), edge: a.toolsEdge, revision: a.workspaceRevision}
 }
 
 func (a *app) contentLayoutReady() bool { return a.layoutRendered == a.currentWorkspaceLayout() }
@@ -282,7 +297,7 @@ func (a *app) workspaceContent(c *ui.Context, page int) {
 			a.settingsView(c)
 		default:
 			if a.workspaceCanvas {
-				ui.Row(c).Fill().Gap(8).Children(func() {
+				ui.Row(c).Fill().Gap(components.WorkspaceGap).Children(func() {
 					body := ui.Column(c).FillHeight().Grow(1).MinWidth(0).MinHeight(0)
 					body.Children(func() { a.terminalWorkspace(c, body.Bounds().W, body.Bounds().H) })
 					a.workspaceAppsRail(c)
@@ -316,8 +331,8 @@ func (a *app) terminalWorkspace(c *ui.Context, width, height float32) {
 			limits.Min, limits.Max = minimum, min(80, maximum)
 		}
 		components.SplitPercent(c, &a.terminalWidthShare, limits, func() {
-			ui.Column(c).Fill().Padding(0, 4, 0, 0).Children(terminal)
-		}, func() { ui.Column(c).Fill().Padding(0, 0, 0, 3).Children(tools) }).Fill()
+			ui.Column(c).Fill().Padding(0, 3, 0, 0).Children(terminal)
+		}, func() { ui.Column(c).Fill().Padding(0, 0, 0, 2).Children(tools) }).Fill()
 	} else {
 		limits := components.SplitLimits{Min: 30, Max: 90, Default: 72}
 		if height > 8 {
@@ -326,8 +341,8 @@ func (a *app) terminalWorkspace(c *ui.Context, width, height float32) {
 			limits.Max = max(limits.Min, min(90, (room-165)*100/room))
 		}
 		components.SplitVerticalPercent(c, &a.terminalShare, limits, func() {
-			ui.Column(c).Fill().Padding(0, 0, 4, 0).Children(terminal)
-		}, func() { ui.Column(c).Fill().Padding(3, 0, 0, 0).Children(tools) }).Fill()
+			ui.Column(c).Fill().Padding(0, 0, 3, 0).Children(terminal)
+		}, func() { ui.Column(c).Fill().Padding(2, 0, 0, 0).Children(tools) }).Fill()
 	}
 }
 
@@ -397,7 +412,7 @@ func (a *app) editConnection() {
 		if d.ID == a.selected {
 			copy := d
 			a.details = &copy
-			a.form = vault.Profile{ID: d.ID, Name: d.Name, Group: d.Group, Host: d.Host, Port: d.Port, User: d.User, Fingerprint: d.Fingerprint, Auth: d.Auth, AgentFingerprint: d.AgentFingerprint, Policy: d.Policy, Terminal: d.Terminal, Network: d.Network, Hardware: d.Hardware}
+			a.form = vault.Profile{ID: d.ID, Name: d.Name, Group: d.Group, Host: d.Host, Port: d.Port, User: d.User, Fingerprint: d.Fingerprint, HostKeyAlgorithm: d.HostKeyAlgorithm, Auth: d.Auth, AgentFingerprint: d.AgentFingerprint, Policy: d.Policy, Terminal: d.Terminal, Network: d.Network, Hardware: d.Hardware}
 			a.form.Policy.ProtectedPaths = append([]string(nil), d.Policy.ProtectedPaths...)
 			a.formNote, a.formNoteOriginal = vault.ServerNote{}, vault.ServerNote{}
 			a.port = fmt.Sprint(d.Port)
@@ -454,15 +469,15 @@ func (a *app) workspaceSplitView(c *ui.Context, node *terminalLayoutNode) {
 			padding := [4]float32{}
 			if node.vertical {
 				if first {
-					padding[2] = 4
+					padding[2] = 3
 				} else {
-					padding[0] = 3
+					padding[0] = 2
 				}
 			} else {
 				if first {
-					padding[1] = 4
+					padding[1] = 3
 				} else {
-					padding[3] = 3
+					padding[3] = 2
 				}
 			}
 			ui.Column(c).Fill().MinWidth(0).MinHeight(0).Padding(padding[:]...).Children(func() {
@@ -498,7 +513,7 @@ func (a *app) sessionTerminal(c *ui.Context, s *session) {
 		}
 		a.nativeTerminal(c, s)
 	} else {
-		ui.Spacer(c).Fill()
+		ui.Spacer(c).FillWidth().Grow(1).MinHeight(0)
 	}
 }
 func (a *app) closeSession() { a.closeSessionAt(a.active) }
@@ -512,6 +527,10 @@ func (a *app) closeSessionAt(index int) {
 	}) {
 		return
 	}
+	if a.snippetRun != nil && a.snippetRun.target == s {
+		a.snippetRun = nil
+	}
+	a.cancelTerminalPaste(s)
 	a.detachServerStatus(s)
 	if s.connectionCancel != nil {
 		s.connectionCancel()
@@ -534,31 +553,38 @@ func (a *app) closeSessionAt(index int) {
 }
 
 func (a *app) closeEditor() {
-	if a.edit != nil && a.editorSaving == a.edit {
-		a.status = tr(nil, "正在保存，请稍后关闭")
+	if a.edit != nil && a.saveTarget != "" {
+		a.editorSaveHidden = true
+		a.hideEditor()
+		a.invalidateWindows()
 		return
 	}
-	standalone := a.editorWin.handle != nil || a.editorWin.pending
 	close := func(string) {
-		a.cancelEditorRead()
-		a.editorSequence++
-		if a.editorTerminalGroup != nil {
-			a.editorTerminalGroup.editorSelected = false
-		}
-		a.editorTerminalGroup = nil
-		a.editPath = ""
-		a.editHash = ""
-		a.editHost = ""
-		a.editShown = false
-		a.edit = &editor.State{Buffer: editor.NewBuffer("")}
-		a.closeEditorWindow()
-		a.contentFocus = !standalone && a.terminalFocusWanted()
+		a.hideEditor()
+		a.clearEditorDocument()
 	}
-	if a.edit != nil && a.edit.Buffer.Modified() {
+	if a.edit != nil && a.editorModified() {
 		a.ask(tr(nil, "关闭未保存的文件？"), a.editPath, tr(nil, "放弃修改后关闭。需要保留修改时，请取消并先保存。"), "", "", tr(nil, "放弃并关闭"), close)
 	} else {
 		close("")
 	}
+}
+
+func (a *app) hideEditor() {
+	standalone := a.editorWin.handle != nil || a.editorWin.pending
+	if a.editorTerminalGroup != nil {
+		a.editorTerminalGroup.editorSelected = false
+	}
+	a.editorTerminalGroup = nil
+	a.editShown = false
+	a.closeEditorWindow()
+	a.contentFocus = !standalone && a.terminalFocusWanted()
+}
+
+func (a *app) clearEditorDocument() {
+	a.cancelEditorRead()
+	a.editorSequence++
+	a.resetDocument()
 }
 func (a *app) editorStage(c *ui.Context) {
 	if a.editorRead != nil {
@@ -572,10 +598,15 @@ func (a *app) editorStage(c *ui.Context) {
 		}
 		ui.Text(c, label+" · "+a.editPath).SingleLine().Grow(1).FontSize(12)
 		components.ButtonGroup(c, func() {
-			if components.Button(c, tr(c, "保存"), components.ButtonOptions{Variant: components.Primary, Disabled: a.busy || !a.edit.Buffer.Modified(), Busy: a.editorSaving == a.edit}).Clicked() {
+			saving := a.saveTarget != ""
+			label := tr(c, "保存")
+			if saving {
+				label = tr(c, "正在保存…")
+			}
+			if components.Button(c, label, components.ButtonOptions{Variant: components.Primary, Disabled: a.busy || !a.editorModified(), Busy: saving}).Clicked() {
 				a.saveEditor()
 			}
-			if components.Button(c, tr(c, "另存为")).Clicked() {
+			if components.Button(c, tr(c, "另存为")).Disabled(saving || a.busy).Clicked() {
 				a.saveEditorAs()
 			}
 		}).Label(tr(c, "编辑操作"))

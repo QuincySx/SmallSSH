@@ -12,6 +12,7 @@ import (
 )
 
 type serverOptions struct {
+	additionalHostKey         ssh.Signer
 	publicKey                 ssh.PublicKey
 	sessionGate               func() bool
 	forwarding, dropKeepalive bool

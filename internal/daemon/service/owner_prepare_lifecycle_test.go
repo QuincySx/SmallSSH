@@ -109,14 +109,15 @@ func TestOwnerPrepareCapacityReleasedOnDisconnect(t *testing.T) {
 }
 
 func TestOwnerPrepareDeadlineDoesNotSlideWithStatus(t *testing.T) {
+	t.Cleanup(service.SetPendingOwnerLifetimeForTest(400 * time.Millisecond))
 	fixture := newB04c2b1Fixture(t)
 	prepared := prepareB04c2b2(t, fixture.dir, fixture.source, "deadline-prepare")
 	waitB04c2b2Pending(t, fixture.host, 1)
 	start := time.Now()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ticker := time.NewTicker(time.Second)
+	ticker := time.NewTicker(40 * time.Millisecond)
 	defer ticker.Stop()
 	var closedAt time.Time
 
@@ -160,10 +161,10 @@ waitForClose:
 	}
 
 	elapsed := closedAt.Sub(start)
-	if elapsed < 25*time.Second {
+	if elapsed < 320*time.Millisecond {
 		t.Fatalf("pending closed too early: %s", elapsed)
 	}
-	if elapsed >= 40*time.Second {
+	if elapsed >= 5*time.Second {
 		t.Fatalf("pending close used the full context: %s", elapsed)
 	}
 	waitB04c2b2Pending(t, fixture.host, 0)

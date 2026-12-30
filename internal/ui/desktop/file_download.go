@@ -1,25 +1,23 @@
 package desktop
 
 import (
+	"context"
 	"errors"
-	"fmt"
-	"net"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
-	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/transfer"
 )
 
-func (a *app) promptDownload(endpoint, dir string, entries []sshdata.File, selectedRoute ...connectcfg.RouteSelection) {
+func (a *app) promptDownload(target fileTarget, dir string, entries []sshdata.File) {
+	endpoint := target.host
 	if endpoint == "" || endpoint == localEndpoint || len(entries) == 0 {
 		return
 	}
 	entries = append([]sshdata.File(nil), entries...)
-	route := a.fileRoute(endpoint, selectedRoute...)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		a.status = err.Error()
@@ -43,7 +41,7 @@ func (a *app) promptDownload(endpoint, dir string, entries []sshdata.File, selec
 				a.status = tr(nil, "请输入本地目标文件夹的完整路径")
 				return
 			}
-			a.queueFileEntries(endpoint, dir, entries, localEndpoint, filepath.Clean(value), route)
+			a.queueFileEntries(endpoint, dir, entries, filepath.Clean(value), target)
 		})
 }
 
@@ -52,80 +50,78 @@ type fileTransferItem struct {
 	directory    bool
 }
 
-func (a *app) queueFileEntries(fromEndpoint, sourceDir string, entries []sshdata.File, toEndpoint, destinationDir string, selectedRoute ...connectcfg.RouteSelection) {
+func (a *app) queueFileEntries(fromEndpoint, sourceDir string, entries []sshdata.File, destinationDir string, target fileTarget) {
 	upload := fromEndpoint == localEndpoint
-	host, direction := fromEndpoint, "download"
+	direction := "download"
 	if upload {
-		host, direction = toEndpoint, "upload"
+		direction = "upload"
 	}
 	items := make([]fileTransferItem, 0, len(entries))
 	for _, entry := range entries {
 		source := joinPath(upload, sourceDir, entry.Name)
 		items = append(items, fileTransferItem{name: entry.Name, source: source, directory: entry.Directory})
 	}
-	a.queueFileTransfers(host, direction, destinationDir, a.fileRoute(host, selectedRoute...), items)
+	a.queueFileTransfers(target, direction, destinationDir, items)
 }
 
-func (a *app) queueFileTransfers(host, direction, destinationDir string, route connectcfg.RouteSelection, entries []fileTransferItem) {
+func (a *app) queueFileTransfers(target fileTarget, direction, destinationDir string, entries []fileTransferItem) {
 	upload := direction == "upload"
-	endpoint, fingerprint := "", ""
-	for _, profile := range a.connections {
-		if profile.ID == host {
-			endpoint = fmt.Sprintf("%s@%s", profile.User, net.JoinHostPort(profile.Host, fmt.Sprint(profile.Port)))
-			fingerprint = profile.Fingerprint
-			break
-		}
+	gen, manager, ctx := a.epoch.Load(), a.transfers, a.operationContext()
+	if manager == nil || len(entries) == 0 {
+		return
 	}
-	gen, manager, detached := a.epoch.Load(), a.transfers, a.toolsWindowFocused()
-	a.work(func() (func(), error) {
+	a.preparingTransfers += len(entries)
+	go func() {
+		var setupErr error
 		if !upload {
-			if endpoint == "" || fingerprint == "" {
-				return nil, errors.New(tr(nil, "连接身份不可用，请刷新连接后重试"))
-			}
-			st, err := os.Stat(destinationDir)
-			if err != nil {
-				return nil, err
-			}
-			if !st.IsDir() {
-				return nil, errors.New(tr(nil, "本地目标必须是文件夹"))
+			if target.endpoint == "" || target.fingerprint == "" {
+				setupErr = errors.New(tr(nil, "连接身份不可用，请刷新连接后重试"))
+			} else if st, err := os.Stat(destinationDir); err != nil {
+				setupErr = err
+			} else if !st.IsDir() {
+				setupErr = errors.New(tr(nil, "本地目标必须是文件夹"))
 			}
 		}
-		ids := []string{}
-		var failed error
+		var jobs []transfer.Job
+		var failures []string
 		for _, entry := range entries {
-			if entry.name == "" || entry.name == "." || entry.name == ".." || strings.ContainsAny(entry.name, "/\\\x00") {
-				failed = errors.New(tr(nil, "文件名称无效"))
+			if setupErr != nil || ctx.Err() != nil {
 				break
 			}
 			var job transfer.Job
-			if upload {
-				job, failed = queueUploadFile(manager, host, destinationDir, entry, route)
-			} else {
-				job, failed = manager.AddDownload(host, filepath.Join(destinationDir, entry.name), entry.source, endpoint, fingerprint, entry.directory, route)
+			var err error
+			switch {
+			case entry.name == "" || entry.name == "." || entry.name == ".." || strings.ContainsAny(entry.name, "/\\\x00"):
+				err = errors.New(tr(nil, "文件名称无效"))
+			case upload:
+				job, err = queueUploadFile(ctx, manager, target, destinationDir, entry)
+			default:
+				job, err = manager.AddDownloadContext(ctx, target.host, filepath.Join(destinationDir, entry.name), entry.source, target.endpoint, target.fingerprint, entry.directory, target.route)
 			}
-			if failed != nil {
-				break
+			if err != nil {
+				failures = append(failures, reviewText(entry.name)+": "+reviewText(err.Error()))
+				continue
 			}
-			ids = append(ids, job.ID)
+			jobs = append(jobs, job)
 		}
-		return func() {
-			if a.epoch.Load() != gen {
+		a.postUI(func() {
+			if a.epoch.Load() != gen || a.transfers != manager {
 				return
 			}
-			a.jobs = manager.List()
-			a.setTransferWindow(detached)
-			a.transfersOpen = true
-			for _, id := range ids {
-				a.runTransfer(id)
+			a.preparingTransfers -= len(entries)
+			a.startPreparedTransfers(jobs)
+			if setupErr != nil {
+				failures = append(failures, reviewText(setupErr.Error()))
 			}
-			if failed != nil {
-				a.status = fmt.Sprintf(tr(nil, "已建立 %d 项，后续失败: %s"), len(ids), failed)
+			if len(failures) > 0 {
+				a.transferHistoryError = a.endpointName(target.host) + " · " + reviewText(destinationDir) + " · " + strings.Join(failures, " · ")
+				a.status = a.transferHistoryError
 			}
-		}, nil
-	})
+		})
+	}()
 }
 
-func queueUploadFile(manager *transfer.Manager, host, destination string, item fileTransferItem, route connectcfg.RouteSelection) (transfer.Job, error) {
+func queueUploadFile(ctx context.Context, manager *transfer.Manager, target fileTarget, destination string, item fileTransferItem) (transfer.Job, error) {
 	if !filepath.IsAbs(item.source) {
 		return transfer.Job{}, errors.New(tr(nil, "请选择普通文件"))
 	}
@@ -139,5 +135,5 @@ func queueUploadFile(manager *transfer.Manager, host, destination string, item f
 	if !info.Mode().IsRegular() {
 		return transfer.Job{}, errors.New(tr(nil, "请选择普通文件"))
 	}
-	return manager.Add(host, "upload", item.source, path.Join(destination, item.name), route)
+	return manager.AddUploadContext(ctx, target.host, item.source, path.Join(destination, item.name), target.endpoint, target.fingerprint, target.route)
 }

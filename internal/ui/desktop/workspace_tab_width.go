@@ -3,16 +3,16 @@ package desktop
 import "sshclient/docs/design"
 
 const (
-	workspaceTabMaxWidth = 210
+	workspaceTabMaxWidth = 168
 	// About four CJK characters or eight Latin ones stay readable.
-	workspaceTabMinWidth = 72
+	workspaceTabMinWidth = 68
 )
 
 var (
-	workspaceTabInset      = design.Length("spacing-space-sm")
-	workspaceTabGap        = design.Length("spacing-space-xs")
-	workspaceTabCloseWidth = design.Length("size-panel-tab")
-	workspaceTabStripGap   = design.Length("spacing-workspace-tabs")
+	workspaceTabInset      float32 = 8
+	workspaceTabGap        float32 = 2
+	workspaceTabCloseWidth float32 = 24
+	workspaceTabStripGap           = design.Length("spacing-workspace-tabs")
 	// The title width includes its left inset. The strip also needs room for
 	// the close target and the gaps on either side of it.
 	workspaceTabChrome = workspaceTabCloseWidth + workspaceTabGap + workspaceTabStripGap

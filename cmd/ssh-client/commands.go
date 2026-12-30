@@ -290,6 +290,9 @@ func cmdRemoteOperation(env commandEnv) (int, error) {
 		}
 		op.Kind = "exec"
 		op.Command = args[2]
+		c.OnLockedCommand = func() {
+			fmt.Fprintln(os.Stderr, "请在 SmallSSH 解锁后核对服务器和命令，再确认执行。")
+		}
 	case "monitor":
 		op.Kind = "monitor"
 		ttl = 15 * time.Minute

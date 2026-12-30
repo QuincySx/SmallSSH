@@ -377,7 +377,7 @@ func (a *app) tunnelRouteOptions() []connectionOption {
 	for _, route := range a.liveConnectionRoutes(s.host) {
 		options = append(options, connectionOption{route.route.Key(), route.label})
 	}
-	for _, r := range a.routes {
+	for _, r := range a.selectableSavedRoutes("") {
 		options = append(options, connectionOption{"saved:" + r.ID, r.Name})
 	}
 	return options

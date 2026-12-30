@@ -39,12 +39,13 @@ func (s *Server) handle(raw net.Conn) {
 	defer identity.Close()
 	peer := approval.Peer{}
 	bucket := ""
-	if pid, err := localipc.PeerPID(raw); err == nil && pid > 0 {
-		peer = s.peerProcess(pid)
-		bucket = fmt.Sprintf("pid:%d", pid)
-	}
 	if identity != nil {
-		peer.Instance, peer.CodeID, peer.Bundle = identity.Instance, identity.CodeID, identity.AppID
+		peer = RequestPeer(identity)
+	} else if pid, err := localipc.PeerPID(raw); err == nil {
+		peer.PID = pid
+	}
+	if peer.PID > 0 {
+		bucket = fmt.Sprintf("pid:%d", peer.PID)
 	}
 	connection := tls.Server(raw, s.tlsConfig)
 	stop := context.AfterFunc(s.ctx, func() { raw.Close() })

@@ -25,7 +25,7 @@ type unlockState struct {
 	// Isolated tests substitute authentication and backend attachment, never an
 	// authentication-success flag. Both paths still consume a real authenticated vault.
 	authenticate func(context.Context, []byte, bool) (*vault.Session, error)
-	openBroker   func(context.Context, string, *vault.Session) (*desktopSession, error)
+	openBroker   func(context.Context, string, *vault.Session, *unlockedReview) (*desktopSession, error)
 }
 
 // An authenticated vault remains revocable until the final UI handoff. The
@@ -137,7 +137,7 @@ func (a *app) cancelUnlockVerification() {
 }
 
 func (a *app) placeUnlockAuthentication(bounds ui.Rect) {
-	placeAuthenticationFrame(a.win, a.ensureUnlockState().presentation, bounds)
+	placeAuthenticationFrame(a.unlockHost(), a.ensureUnlockState().presentation, bounds)
 }
 
 // readyForAutomaticUnlock keeps the landing page's own state out of the shared
@@ -177,14 +177,14 @@ func (s *unlockState) retryAutomaticUnlock(err error, automatic bool, now time.T
 
 func (a *app) queueUnlockAuthentication() {
 	s, win := a.unlockState, a.win
-	if s == nil || win == nil || win.IsDestroyed() || a.online || a.create || a.busy {
+	if a.unlockPanel != nil || a.lockedGrant != nil || s == nil || win == nil || win.IsDestroyed() || a.online || a.create || a.busy {
 		return
 	}
 	readiness := func() authReadiness {
 		return authReadiness{windowReady: a.mainWindowReady, visible: win.IsVisible(), focused: win.IsFocused(), active: a.isActive(), systemReady: a.unlockSystemReady()}
 	}
 	s.queueAutomaticUnlock(readiness(), time.Now, win.Update, func() (authReadiness, bool) {
-		return readiness(), a.unlockState == s && !win.IsDestroyed() && !a.online && !a.create && !a.busy
+		return readiness(), a.unlockPanel == nil && a.lockedGrant == nil && a.unlockState == s && !win.IsDestroyed() && !a.online && !a.create && !a.busy
 	}, func() { a.beginVaultUnlockAttempt(true, true) })
 }
 
@@ -195,7 +195,11 @@ func (a *app) beginVaultUnlock(system bool) {
 }
 
 func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
-	if a.online || a.create || a.busy {
+	a.beginReviewedUnlock(system, automatic, nil)
+}
+
+func (a *app) beginReviewedUnlock(system, automatic bool, review *initialGrantReview) {
+	if review != a.lockedGrant || review != nil && (automatic || review.submitting || !time.Now().Before(review.info.Expires)) || a.online || a.create || a.busy {
 		return
 	}
 	s := a.ensureUnlockState()
@@ -205,6 +209,13 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 		}
 	} else if a.pass == "" {
 		return
+	}
+	var binding *unlockedReview
+	reason := tr(nil, "解锁 SmallSSH 保险库")
+	if review != nil {
+		r := review.request()
+		binding = &unlockedReview{expected: r}
+		reason = tr(nil, "解锁并查看") + " · " + reviewText(r.Operation.Host)
 	}
 	base := a.operationContext()
 	if base.Err() != nil {
@@ -217,13 +228,14 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 	stopCancellation := context.AfterFunc(ctx, u.reject)
 	s.cancel, s.attempt, s.busy, s.systemAttempt = cancel, u, true, system
 	a.busy, a.unlockError = true, ""
-	pass, dir, auth, presentation, store := []byte(a.pass), a.dir, a.auth, s.presentation, a.quickStore()
+	host := a.unlockHost()
+	pass, dir, auth, presentation, store := []byte(a.pass), a.dir, a.approvalAuth(host), s.presentation, a.quickStore()
 	a.pass = ""
 	authenticate := s.authenticate
 	if authenticate == nil {
 		authenticate = func(ctx context.Context, pass []byte, system bool) (*vault.Session, error) {
 			if system {
-				return openQuickUnlock(ctx, auth, store, dir, tr(nil, "解锁 SmallSSH 保险库（AI 请求仍需逐条批准）"), presentation)
+				return openQuickUnlock(ctx, auth, store, dir, reason, presentation)
 			}
 			return vault.Read(vault.Path(dir), pass)
 		}
@@ -236,13 +248,13 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 	}
 	openBroker := s.openBroker
 	if openBroker == nil {
-		openBroker = func(ctx context.Context, dir string, owner *vault.Session) (*desktopSession, error) {
-			return openDesktopSession(ctx, dir, owner, seal)
+		openBroker = func(ctx context.Context, dir string, owner *vault.Session, binding *unlockedReview) (*desktopSession, error) {
+			return openDesktopSession(ctx, dir, owner, binding, seal)
 		}
 	}
 	valid := func() bool {
 		return a.unlockState == s && !s.closed && s.sequence == seq && a.epoch.Load() == gen && !a.online && !a.create && ctx.Err() == nil &&
-			(a.win == nil || !a.win.IsDestroyed() && a.win.IsVisible())
+			a.unlockHost() == host && (host == nil || !host.IsDestroyed() && host.IsVisible())
 	}
 	finishError := func(err error) {
 		u.reject()
@@ -254,6 +266,9 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 		s.busy, s.systemAttempt, s.cancel = false, false, nil
 		a.busy = false
 		if system && systemauth.IsAuthenticationCancelled(err) {
+			a.status, a.unlockError = "", ""
+		} else if system && review != nil && (systemauth.AuthenticationErrorCode(err) == "authenticationFailed" || errors.Is(err, systemauth.ErrFingerprintNotRecognized)) {
+			s.passwordMode = true
 			a.status, a.unlockError = "", ""
 		} else if system && s.retryAutomaticUnlock(err, automatic, time.Now()) {
 			a.status, a.unlockError = "", ""
@@ -278,6 +293,14 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 			}
 			a.postUI(func() { finishError(err) })
 			return
+		}
+		if binding != nil {
+			binding, err = binding.resolve(owner)
+			if err != nil {
+				owner.Close()
+				a.postUI(func() { finishError(err) })
+				return
+			}
 		}
 		if !u.adopt(owner) || ctx.Err() != nil {
 			u.reject()
@@ -307,7 +330,7 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 					u.reject()
 					return
 				}
-				server, err := openBroker(ctx, dir, owner) // Takes ownership, even on failure.
+				server, err := openBroker(ctx, dir, owner, binding) // Takes ownership, even on failure.
 				if err != nil {
 					if ctx.Err() != nil {
 						u.reject()
@@ -324,6 +347,10 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 							u.reject()
 							return
 						}
+						a.lockedGrant, a.reviewAfterUnlock = nil, binding
+						if binding != nil {
+							a.unlockIntent = binding.expected.Operation.UnlockIntent
+						}
 						a.server, a.online, a.page, a.create = server, true, 1, false
 						a.client.BrokerKey = server.PublicKeyPin()
 						a.epoch.Add(1)
@@ -331,6 +358,7 @@ func (a *app) beginVaultUnlockAttempt(system, automatic bool) {
 						a.status, a.unlockError, a.busy = "", "", false
 						s.busy = false
 						a.disposeUnlockState() // Accepted owner now belongs to a.server.
+						a.closeUnlockPanel()
 						a.initializeWorkspace()
 						a.refreshAuth() // a password unlock may have armed quick unlock
 					})

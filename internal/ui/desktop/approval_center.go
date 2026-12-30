@@ -144,7 +144,7 @@ func (a *app) approvalContent(c *ui.Context, compact bool) {
 		labels := make([]string, len(items))
 		selected := ""
 		for i, r := range items {
-			labels[i] = fmt.Sprintf("%d. %s · %s", i+1, reviewText(r.Operation.Client), operationTitle(r.Operation.Kind))
+			labels[i] = fmt.Sprintf("%d. %s · %s", i+1, grantApplicant(r), operationTitle(r.Operation.Kind))
 			if r.ID == chosen.ID {
 				selected = labels[i]
 			}
@@ -166,10 +166,7 @@ func (a *app) approvalContent(c *ui.Context, compact bool) {
 			ui.Scroll(c).Width(200).Shrink(0).FillHeight().Children(func() {
 				ui.Column(c).FillWidth().Gap(6).Role(ui.RoleList).Label(tr(c, "授权请求列表")).Children(func() {
 					for _, r := range items {
-						caller := reviewText(r.Operation.Client)
-						if r.OwnerIssued {
-							caller = tr(c, "本机所有者")
-						}
+						caller := grantApplicant(r)
 						server := a.approvalServerName(r)
 						if server == "" {
 							server = r.Operation.Host
@@ -211,6 +208,7 @@ func (a *app) approvalContent(c *ui.Context, compact bool) {
 			}
 			lifetime, idle := 0, 0
 			review := chosen
+			review.Expires = a.reviewExpiry(chosen)
 			if a.inlineApproval != nil && chosen.Status == "pending" {
 				a.initializeApprovalGrant(chosen, a.inlineApproval)
 				lifetime = a.inlineApproval.chosenLifetime(chosen)
@@ -221,7 +219,7 @@ func (a *app) approvalContent(c *ui.Context, compact bool) {
 			}
 			c.Key("approval-review")
 			ui.Scroll(c).FillWidth().Grow(1).Children(func() {
-				requestReviewWithTerms(c, review, lifetime, idle, chosen.Status != "pending", a.approvalServerName(chosen))
+				requestReviewWithTerms(c, review, lifetime, idle, a.approvalServerName(chosen))
 			})
 			if chosen.Status == "pending" {
 				state := a.inlineApproval
@@ -237,9 +235,11 @@ func (a *app) approvalContent(c *ui.Context, compact bool) {
 				})
 				a.ownerPass, a.approvalPasswordMode = state.password, state.passwordMode
 			} else if chosen.Status == "running" || chosen.Status == "approved" {
-				if components.Button(c, tr(c, "撤销并断开")).Height(36).Disabled(a.busy).Clicked() {
-					a.decide(chosen.ID, false, true)
-				}
+				ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
+					if components.Button(c, tr(c, "撤销并断开"), components.ButtonOptions{Variant: components.Destructive}).Height(36).Disabled(a.grantBusy).Clicked() {
+						a.decide(chosen.ID, false, true)
+					}
+				})
 			} else {
 				ui.Text(c, requestState(chosen.Status)).TextColor(c.Theme().TextMuted)
 			}

@@ -291,9 +291,11 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 							}).Error(e.errors["key"])
 							a.connectionField(c, "key", tr(c, "私钥口令"), &a.form.KeyPassphrase, true, tr(c, "仅在私钥已加密时填写"))
 							ui.Field(c, tr(c, "私钥检查"), func() {
-								if components.Button(c, tr(c, "检查私钥")).Disabled(a.keyFile == "" && a.form.PrivateKey == "").Clicked() {
-									a.checkPrivateKey()
-								}
+								ui.Row(c).FillWidth().Children(func() {
+									if components.Button(c, tr(c, "检查私钥")).Disabled(a.keyFile == "" && a.form.PrivateKey == "").Clicked() {
+										a.checkPrivateKey()
+									}
+								})
 								if e.keyInfo != nil {
 									ui.Text(c, e.keyInfo.Algorithm+" · "+e.keyInfo.Fingerprint).FontSize(11).Selectable()
 								}
@@ -319,9 +321,11 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 										})
 									})
 								}
-								if components.Button(c, tr(c, "读取代理密钥")).Tooltip(tr(c, "只读取公钥供选择，私钥由密钥代理保管")).Clicked() {
-									a.readAgentIdentities()
-								}
+								ui.Row(c).FillWidth().Children(func() {
+									if components.Button(c, tr(c, "读取代理密钥")).Tooltip(tr(c, "只读取公钥供选择，私钥由密钥代理保管")).Clicked() {
+										a.readAgentIdentities()
+									}
+								})
 							}).Error(e.errors["agent"])
 						case "pkcs11":
 							a.hardwareForm(c)
@@ -337,12 +341,14 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 			if a.form.Fingerprint != "" {
 				ui.Field(c, tr(c, "服务器身份"), func() {
 					ui.Text(c, tr(c, "已信任 · ")+a.form.Fingerprint).FontSize(11).Selectable()
-					if components.Button(c, tr(c, "重新核对服务器身份")).Clicked() {
-						a.invalidateHostIdentity()
-						e.message = tr(c, "下次连接时核对服务器身份")
-						delete(e.errors, "trust")
-						delete(e.errors, "form")
-					}
+					ui.Row(c).FillWidth().Children(func() {
+						if components.Button(c, tr(c, "重新核对服务器身份"), components.ButtonOptions{Variant: components.Quiet}).TextColor(c.Theme().Danger).Clicked() {
+							a.invalidateHostIdentity()
+							e.message = tr(c, "下次连接时核对服务器身份")
+							delete(e.errors, "trust")
+							delete(e.errors, "form")
+						}
+					})
 				})
 			}
 		}
@@ -363,9 +369,11 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 				}
 				if load != nil && load.loadError != "" {
 					ui.Text(c, tr(c, "读取服务器备注失败：")+load.loadError).FontSize(11)
-					if components.Button(c, tr(c, "重试读取")).Clicked() {
-						a.retryConnectionNotes(load)
-					}
+					ui.Row(c).FillWidth().Children(func() {
+						if components.Button(c, tr(c, "重试读取")).Clicked() {
+							a.retryConnectionNotes(load)
+						}
+					})
 				}
 			}).Error(e.errors["note"])
 		}).FillWidth().Gap(components.SectionGap).Disabled(e.phase != "")
@@ -497,7 +505,7 @@ func (a *app) connectionFooter(c *ui.Context) {
 }
 
 func (a *app) invalidateHostIdentity() {
-	a.form.Fingerprint = ""
+	a.form.Fingerprint, a.form.HostKeyAlgorithm = "", ""
 	a.connection.trustedTarget = ""
 }
 
@@ -746,8 +754,8 @@ func (a *app) connectionDraft() (vault.ProfileChange, bool) {
 		}
 	}
 	if a.connection.trustedTarget != targetID(p.Host, port) {
-		p.Fingerprint = ""
-		a.form.Fingerprint = ""
+		p.Fingerprint, p.HostKeyAlgorithm = "", ""
+		a.form.Fingerprint, a.form.HostKeyAlgorithm = "", ""
 	}
 	a.connection.errors = errs
 	if e := p.Terminal.Validate(); e != nil {
@@ -983,9 +991,7 @@ func (a *app) offerHostKeyUpdate(host string, route connectcfg.RouteSelection, r
 				return
 			}
 			next, algorithm := result.HostIdentity.Fingerprint, result.HostIdentity.Algorithm
-			message := tr(nil, "服务器返回的指纹与已保存的不同，已阻止登录。\n\n旧：") + old +
-				tr(nil, "\n新：") + next + tr(nil, "\n\n保存新指纹会替换这条服务器的旧记录；只有确认服务器确实换过密钥时才保存。")
-			a.ask(tr(nil, "服务器指纹已变化"), a.hostName(host), message, "", "", tr(nil, "保存新指纹并连接"), func(string) {
+			a.showChangedIdentityPrompt(a.hostName(host), old, next, func(string) {
 				if !a.online || gen != a.epoch.Load() {
 					return
 				}
@@ -1016,8 +1022,6 @@ func (a *app) offerHostKeyUpdate(host string, route connectcfg.RouteSelection, r
 					})
 				}()
 			})
-			a.prompt.danger = true
-			a.prompt.size = components.DialogSmall
 		})
 	}()
 }

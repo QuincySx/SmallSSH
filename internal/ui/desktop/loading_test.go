@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/shared/transfer"
 	"sshclient/internal/testkit/testserver"
 )
@@ -52,7 +53,7 @@ func TestEditorWindowOpensBeforeReadingAndCompletionDoesNotStealFocus(t *testing
 	if err := os.WriteFile(file, []byte("ready\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	a.readEditor(localEndpoint, file)
+	a.readEditor(fileTarget{host: localEndpoint}, file)
 	if a.editShown || a.editPath != file || a.editorRead == nil || !a.editorRead.loading || a.edit.Buffer.String() != "" {
 		t.Fatal("file tab waited for I/O")
 	}
@@ -80,7 +81,7 @@ func TestEditorWindowOpensBeforeReadingAndCompletionDoesNotStealFocus(t *testing
 		t.Fatal("completion stole focus or lost content")
 	}
 	// A canceled/replaced document must never receive a late result.
-	a.readEditor(localEndpoint, file)
+	a.readEditor(fileTarget{host: localEndpoint}, file)
 	a.installEditor(localEndpoint, "/synthetic/new.txt", "keep this document", "")
 	deadline := time.NewTimer(100 * time.Millisecond)
 	defer deadline.Stop()
@@ -122,7 +123,7 @@ func TestUnsupportedFileShowsReasonAndCanRetryInItsExistingWindow(t *testing.T) 
 	windows := fakeEditorFactory(a)
 	file := filepath.Join(t.TempDir(), "binary.dat")
 	os.WriteFile(file, []byte{'a', 0, 'b'}, 0600)
-	a.readEditor(localEndpoint, file)
+	a.readEditor(fileTarget{host: localEndpoint}, file)
 	select {
 	case update := <-updates:
 		update()
@@ -184,7 +185,7 @@ func TestServerAndRemoteFileExposeLoadingBeforeNetworkAndCloseCancels(t *testing
 		t.Fatal("canceled connection restored a tab")
 	}
 	windows := fakeEditorFactory(h.a)
-	h.a.readEditor(p.ID, "/synthetic/stalled.txt")
+	h.a.readEditor(h.a.fileTarget(p.ID, connectcfg.RouteSelection{}, nil), "/synthetic/stalled.txt")
 	h.wait(func() bool { return len(*windows) == 1 })
 	ed := ui.NewTester(h.a.editorWindowView, 720, 480)
 	if h.a.editorRead == nil || !ed.HasText("正在读取文件…") || (*windows)[0].shown != 1 {
@@ -256,7 +257,7 @@ func TestRemoteFolderMenuDownloadsWithoutALocalPane(t *testing.T) {
 	pane.endpoint = "another-server"
 	confirm(destination)
 	h.wait(func() bool { return len(h.a.jobs) == 1 && h.a.jobs[0].State == "done" })
-	if !h.a.transfersOpen || !h.a.jobs[0].Directory || h.a.jobs[0].Host != p.ID {
+	if h.a.transfersOpen || !h.a.jobs[0].Directory || h.a.jobs[0].Host != p.ID {
 		t.Fatal("download did not expose its captured task", h.a.jobs)
 	}
 	body, err := os.ReadFile(filepath.Join(destination, "folder", "readme.txt"))

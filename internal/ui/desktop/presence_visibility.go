@@ -21,9 +21,6 @@ func (a *app) presenceWindows() []toolsWindow {
 			windows = append(windows, w)
 		}
 	}
-	if a.approvalWin != nil {
-		windows = append(windows, a.approvalWin)
-	}
 	for _, run := range a.vnc.runs {
 		if run.window != nil {
 			windows = append(windows, run.window)

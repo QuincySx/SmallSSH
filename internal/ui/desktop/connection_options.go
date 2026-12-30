@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"sshclient/docs/design"
 	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 	"sshclient/internal/platform/hardware"
 	"sshclient/internal/shared/protocol"
 	"sshclient/internal/ui/desktop/components"
@@ -121,8 +122,19 @@ func (a *app) connectionNetworkForm(c *ui.Context) {
 }
 
 func (a *app) connectionCustomNetwork(c *ui.Context) {
-	optionSelect(c, "网络代理", &a.form.Network.Proxy.Mode, []connectionOption{{"", "不使用代理"}, {"http", "HTTP CONNECT"}, {"https", "HTTPS CONNECT"}, {"socks5", "SOCKS5"}})
-	if mode := a.form.Network.Proxy.Mode; mode != "" && mode != "none" {
+	proxy := &a.form.Network.Proxy
+	previous := proxy.Mode
+	choices := []connectionOption{{"", "不使用代理"}, {"http", "HTTP CONNECT"}, {"https", "HTTPS CONNECT"}, {"socks5", "SOCKS5"}}
+	if proxyconfig.Supported(previous) {
+		choices = append(choices, connectionOption{previous, proxyconfig.Label(previous)})
+	}
+	if optionSelect(c, "网络代理", &proxy.Mode, choices) && previous != proxy.Mode && proxyconfig.Supported(previous) {
+		*proxy = connectcfg.Proxy{Mode: proxy.Mode}
+		a.connection.replaceProxy = true
+	}
+	if proxyconfig.Supported(proxy.Mode) {
+		ui.Text(c, proxyDescription(c, *proxy)).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
+	} else if mode := proxy.Mode; mode != "" && mode != "none" {
 		a.connectionField(c, "proxy-address", tr(c, "代理主机:端口"), &a.form.Network.Proxy.Address, false, "")
 		a.connectionField(c, "proxy-user", tr(c, "代理用户名"), &a.form.Network.Proxy.User, false, tr(c, "留空表示不认证；代理负责解析目标域名"))
 		if a.details != nil {
@@ -155,13 +167,15 @@ func (a *app) routeMeasurementKey() string {
 }
 func (a *app) routeMeasurementsView(c *ui.Context) {
 	ui.Field(c, tr(c, "路径实测"), func() {
-		if a.connection.phase == "route-measure" {
-			if components.Button(c, tr(c, "停止测量")).Clicked() {
-				a.stopEditorOperation()
+		ui.Row(c).FillWidth().Children(func() {
+			if a.connection.phase == "route-measure" {
+				if components.Button(c, tr(c, "停止测量")).Clicked() {
+					a.stopEditorOperation()
+				}
+			} else if components.Button(c, tr(c, "测量耗时")).Tooltip(tr(c, "先核对指纹；不登录目标服务器。中转会登录已保存的跳板机。")).Disabled(a.form.Fingerprint == "" || a.connection.phase != "").Clicked() {
+				a.measureConnectionRoutes()
 			}
-		} else if components.Button(c, tr(c, "测量耗时")).Tooltip(tr(c, "先核对指纹；不登录目标服务器。中转会登录已保存的跳板机。")).Disabled(a.form.Fingerprint == "" || a.connection.phase != "").Clicked() {
-			a.measureConnectionRoutes()
-		}
+		})
 	}).Description(tr(c, "测量连接耗时，不代表下载速度。"))
 	if a.connection.measuredNetwork != a.routeMeasurementKey() {
 		return

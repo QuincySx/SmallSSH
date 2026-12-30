@@ -157,7 +157,7 @@ func TestAgentSignsExactPayloadAndRejectsManagement(t *testing.T) {
 	for _, c := range b.calls {
 		if c.Action == "sign" {
 			signs++
-			if c.PID != os.Getpid() || string(c.Data) != string(data) {
+			if c.PID != os.Getpid() || c.Executable == "" || c.ExecutableID == "" || string(c.Data) != string(data) {
 				t.Fatal("signature lost kernel provenance or payload")
 			}
 		} else if c.Action != "list" {

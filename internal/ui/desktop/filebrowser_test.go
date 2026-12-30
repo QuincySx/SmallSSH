@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
 	"sshclient/internal/model/snippet"
@@ -96,7 +95,7 @@ func TestFileOperationSnapshotsParentAndUpdatesTree(t *testing.T) {
 	}
 }
 func TestTerminalFirstLayoutAndCommandsPanelWithoutATerminal(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "web", groups: map[string]*bool{}, sidebarWidth: 210, connections: []vault.Summary{{ID: "web", Name: "Web", Host: "127.0.0.1", User: "user"}}}, appLayout: appLayout{terminalShare: 72}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}, appTerminals: appTerminals{sessions: []*session{{host: "web", name: "Web"}, {host: "other", name: "Other"}}}}
+	a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{selected: "web", groups: map[string]*bool{}, sidebarWidth: 210, connections: []vault.Summary{{ID: "web", Name: "Web", Host: "127.0.0.1", User: "user"}}}, appLayout: appLayout{terminalShare: 72}, appEditor: newAppEditor(), appTerminals: appTerminals{sessions: []*session{{host: "web", name: "Web"}, {host: "other", name: "Other"}}}}
 	tt := ui.NewTester(a.view, 1280, 900)
 	for _, label := range []string{"目录路径", "文件窗口菜单", "工具面板布局"} {
 		if _, ok := tt.Find(label); !ok {
@@ -116,7 +115,7 @@ func TestTerminalFirstLayoutAndCommandsPanelWithoutATerminal(t *testing.T) {
 	}
 	a.snippets = []snippet.Command{{ID: "uptime", Name: "运行时间", Group: "运维", Body: "uptime"}}
 	a.runSnippet(a.snippets[0])
-	if a.prompt.snippet != nil || a.status != "请先打开终端" {
+	if a.snippetRun != nil || a.status != "请先打开终端" {
 		t.Fatal("a command was prepared without a terminal", a.status)
 	}
 	a.showTool(toolCommands)
@@ -172,7 +171,7 @@ func TestFailedDirectoryNavigationShowsTheTargetAndCanRetry(t *testing.T) {
 	b := p.browser()
 	a.applyDirectory(b, true, root, []sshconn.File{{Name: "previous-directory.txt"}}, b.seq, true)
 	b.chosen.Add("previous-directory.txt")
-	b.selected, b.anchor = 0, 0
+	b.selected = 0
 	blocked := filepath.Join(root, "unavailable")
 	if err := os.WriteFile(blocked, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -188,7 +187,7 @@ func TestFailedDirectoryNavigationShowsTheTargetAndCanRetry(t *testing.T) {
 	}
 	a.navigateDirectory(p, blocked)
 	wait()
-	if b.dir != blocked || b.address != blocked || b.chosen.Len() != 0 || b.selected != -1 || b.anchor != -1 {
+	if b.dir != blocked || b.address != blocked || b.chosen.Len() != 0 || b.selected != -1 {
 		t.Fatal("failed navigation retained the previous directory or selection", b.dir, b.address)
 	}
 	tt := ui.NewTester(func(c *ui.Context) { a.fileList(c, p, b) }, 640, 400)
@@ -299,7 +298,7 @@ func TestBatchDeleteSelectionAndCapturedLocalEndpoint(t *testing.T) {
 	a.prompt = promptState{}
 	p.endpoint = "different-server"
 	confirm("")
-	pumpFileUpdates(t, updates, func() bool { return !a.busy })
+	pumpFileUpdates(t, updates, func() bool { return len(a.removing) == 0 })
 	for _, name := range []string{"a.txt", "b.txt", "c.txt", "empty"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s remained: %v", name, err)
@@ -348,7 +347,7 @@ func TestBatchDeleteRemoteReportsNonemptyDirectoryAndPreservesTarget(t *testing.
 	pane.endpoint = "different-server"
 	entries[0].Name = "not-empty"
 	confirm("")
-	h.wait(func() bool { return !h.a.busy })
+	h.wait(func() bool { return len(h.a.removing) == 0 })
 	for _, name := range []string{"a.txt", "empty"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s not removed: %v; %s", name, err, h.a.status)
@@ -415,7 +414,7 @@ func TestDeleteCompletionPreservesSelectionAfterNavigation(t *testing.T) {
 	a.applyDirectory(b, true, other, []sshconn.File{{Name: "same.txt"}}, b.seq, true)
 	b.chosen.Add("same.txt")
 	b.selected = 0
-	pumpFileUpdates(t, updates, func() bool { return !a.busy })
+	pumpFileUpdates(t, updates, func() bool { return len(a.removing) == 0 })
 	if b.dir != other || b.selected != 0 || b.chosen.Len() != 1 || !b.chosen.Has("same.txt") {
 		t.Fatal("late delete changed the new directory's selection", b.dir, b.selected, b.chosen.Len())
 	}
@@ -439,5 +438,47 @@ func TestDeleteRejectsRootAndTraversalNames(t *testing.T) {
 		if a.prompt.open || a.status == "" {
 			t.Fatalf("unsafe root/traversal name %q was accepted", name)
 		}
+	}
+}
+
+func TestDeleteSelectedButtonUsesOnlyConfirmedFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{"first.txt", "second.txt", "keep.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	updates := make(chan func(), 8)
+	a := &app{ctx: context.Background(), online: true, dispatch: func(fn func()) { updates <- fn }}
+	p := newFilePane(localEndpoint, false)
+	p.treeHidden = true
+	b := p.browser()
+	a.applyDirectory(b, true, dir, []sshconn.File{{Name: "first.txt"}, {Name: "second.txt"}, {Name: "keep.txt"}}, b.seq, true)
+	tt := ui.NewTester(func(c *ui.Context) {
+		a.browserPane(c, p)
+		a.promptForHost(c, dialogHostMain)
+	}, 420, 440)
+	for _, label := range []string{"first.txt", "second.txt", "删除所选", "取消", "删除所选", "删除"} {
+		mod := ui.Modifiers(0)
+		if label == "second.txt" {
+			mod = ui.Shift
+		}
+		if err := tt.ClickWith(mod, label); err != nil {
+			t.Fatal(err)
+		}
+		if label == "删除所选" && (!a.prompt.open || !strings.Contains(a.prompt.message, "2 项") || strings.Contains(a.prompt.message, "keep.txt")) {
+			t.Fatal("confirmation did not match the two highlighted rows", a.prompt.message)
+		}
+		if label == "取消" && (a.busy || b.chosen.Len() != 2) {
+			t.Fatal("cancel changed the selection or started to delete files")
+		}
+	}
+	pumpFileUpdates(t, updates, func() bool { return len(a.removing) == 0 })
+	tt.Frame()
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 1 || files[0].Name() != "keep.txt" || b.chosen.Len() != 0 {
+		t.Fatal("batch delete did not leave exactly the unselected file", files, err)
+	}
+	if _, ok := tt.Find("删除所选"); ok {
+		t.Fatal("empty selection kept a delete action")
 	}
 }

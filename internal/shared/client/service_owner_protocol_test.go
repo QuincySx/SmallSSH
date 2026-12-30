@@ -440,13 +440,16 @@ func TestServiceOwnerCommittedRejectsWrongTypedJSON(t *testing.T) {
 }
 
 func TestServiceOwnerCommittedAcceptsDelayedResponse(t *testing.T) {
+	prevSkew := ownerCommitSkewTolerance
+	ownerCommitSkewTolerance = 80 * time.Millisecond
+	t.Cleanup(func() { ownerCommitSkewTolerance = prevSkew })
 	const lifetime = 2 * time.Minute
 	registered := make(chan time.Time, 1)
 	endpoint := newSyntheticOwnerEndpoint(t, func(wire *localipc.Wire, hello protocol.ServiceMessage, _ protocol.ServiceMessage) error {
-		if err := wire.Conn.SetDeadline(time.Now().Add(9 * time.Second)); err != nil {
+		if err := wire.Conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 			return err
 		}
-		time.Sleep(6 * time.Second)
+		time.Sleep(160 * time.Millisecond)
 		expires := time.Now().Add(lifetime)
 		response, err := syntheticOwnerCommitted(hello, expires)
 		if err != nil {
@@ -498,6 +501,9 @@ func TestServiceOwnerCommittedAcceptsDelayedResponse(t *testing.T) {
 }
 
 func TestServiceOwnerHeartbeatRejectsWrongHeader(t *testing.T) {
+	prevHeartbeat := ownerSessionHeartbeatInterval
+	ownerSessionHeartbeatInterval = 50 * time.Millisecond
+	t.Cleanup(func() { ownerSessionHeartbeatInterval = prevHeartbeat })
 	const lifetime = 2 * time.Minute
 	heartbeatResult := make(chan error, 1)
 	endpoint := newSyntheticOwnerEndpoint(t, func(wire *localipc.Wire, hello protocol.ServiceMessage, commit protocol.ServiceMessage) error {

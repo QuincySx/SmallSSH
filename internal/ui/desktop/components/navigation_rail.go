@@ -119,7 +119,8 @@ func NavigationIcon(c *ui.Context, key any, label string, icon *ui.SVG, selected
 	return NavigationItem(c, key, label, selected, compact, func() {
 		background := c.Theme().TextMuted.Alpha(.10)
 		if selected {
-			background = c.Theme().Accent.Alpha(.12)
+			// Use a solid fill so the selected row tint cannot reduce icon contrast.
+			background = ui.Hex(design.Color(c.Theme().Dark, "color-connection-nav-symbol-selected"))
 		}
 		c.Key("navigation-item-icon")
 		ui.Box(c).Size(NavigationCircleSize, NavigationCircleSize).Shrink(0).Radius(NavigationCircleSize / 2).Background(background).

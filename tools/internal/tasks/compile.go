@@ -20,6 +20,9 @@ func runCompile(args []string) error {
 	if err := parse(fs, args); err != nil {
 		return err
 	}
+	if err := forbidFastTestKDFBuild(); err != nil {
+		return err
+	}
 	if _, err := project.Chdir(); err != nil {
 		return err
 	}
@@ -36,7 +39,7 @@ func runCompile(args []string) error {
 	}
 	defer out.Close()
 	for _, target := range targets {
-		directory := filepath.Join("build", "compile", target.goos+"-"+target.goarch)
+		directory := filepath.Join(project.BundleDir, "compile", target.goos+"-"+target.goarch)
 		if err := os.MkdirAll(directory, 0755); err != nil {
 			return err
 		}

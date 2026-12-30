@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"weak"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/ui/desktop/components"
@@ -23,7 +25,7 @@ type toolsWindowFactory func(mygo.WindowOptions, func()) toolsWindow
 type toolsSharedState struct {
 	online, detached, hidden, right, expanded         bool
 	page, dock                                        int
-	active                                            *session
+	active                                            weak.Pointer[session]
 	editShown, prompt, snippet, transfers             bool
 	promptDetached, snippetDetached, transferDetached bool
 	status, title                                     string
@@ -34,13 +36,16 @@ type toolsSharedState struct {
 func (a *app) sharedToolsState() toolsSharedState {
 	return toolsSharedState{online: a.online, detached: a.toolsDetached, hidden: a.toolsHidden,
 		right: a.toolsRight, expanded: a.fileExpanded, page: a.page, dock: a.dock,
-		active: a.serverStateSession(), editShown: a.editShown, prompt: a.prompt.open, snippet: a.snippetOpen,
+		active: weak.Make(a.serverStateSession()), editShown: a.editShown, prompt: a.prompt.open, snippet: a.snippetOpen,
 		transfers: a.transfersOpen, promptDetached: a.prompt.detached, snippetDetached: a.snippetDetached,
 		transferDetached: a.transfersDetached, status: a.status, title: a.toolsWindowTitle(),
 		edge: a.toolsEdge, layoutRevision: a.workspaceRevision}
 }
 
 func (a *app) invalidateWindows() {
+	if a.unlockPanel != nil {
+		a.unlockPanel.Invalidate()
+	}
 	a.settingsWin.invalidate()
 	a.editorWin.invalidate()
 	if a.win != nil {
@@ -140,6 +145,9 @@ func (a *app) moveToolDialogsToMain() {
 		a.prompt.host = dialogHostMain
 	}
 	a.prompt.detached, a.snippetDetached = false, false
+	if a.snippetRun != nil {
+		a.snippetRun.detached = false
+	}
 	if a.serverNotes != nil {
 		a.serverNotes.detached = false
 	}
@@ -162,7 +170,12 @@ func (a *app) detachedToolsView(c *ui.Context) {
 		if a.status != "" {
 			ui.Text(c, reviewText(a.status)).FillWidth().Padding(4, 8).FontSize(11).SingleLine().TextColor(c.Theme().TextMuted).Tooltip(reviewText(a.status))
 		}
+		if a.departure != nil {
+			a.departureDialog(c, dialogHostTools)
+			return
+		}
 		a.promptForHost(c, dialogHostTools)
+		a.snippetRunDialog(c)
 		if a.snippetDetached {
 			a.snippetDialog(c)
 		}

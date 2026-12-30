@@ -33,6 +33,8 @@ const grantCookie = "smallssh_vnc"
 
 var errViewerReplaced = errors.New("viewer replaced by a newer connection")
 
+const viewerDrainTimeout = 250 * time.Millisecond
+
 // Session is private to one viewer. Close releases its listener and every
 // upgraded connection, including idle WebSockets that HTTP shutdown omits.
 type Session struct {
@@ -249,9 +251,8 @@ func (s *Session) release(conn net.Conn) {
 	s.mu.Unlock()
 }
 
-// bridge lets a reconnect replace the earlier viewer instead of failing. The
-// new viewer dials only after the old target connection is released, so the
-// VNC server never sees two clients from one viewer.
+// bridge lets a reconnect replace the earlier viewer. Before dialing again,
+// give the target a bounded opportunity to finish its previous connection.
 func (s *Session) bridge(w http.ResponseWriter, r *http.Request, target string) {
 	ctx, cancel := s.requestContext(r)
 	defer cancel(context.Canceled)
@@ -304,6 +305,9 @@ func (s *Session) bridge(w http.ResponseWriter, r *http.Request, target string) 
 	writeFrame := func(op ws.OpCode, payload []byte) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
+		if op == ws.OpBinary && ctx.Err() != nil {
+			return nil // Discard trailing target data after the viewer was replaced.
+		}
 		return wsutil.WriteServerMessage(socket, op, payload)
 	}
 	stop := context.AfterFunc(ctx, func() {
@@ -311,8 +315,10 @@ func (s *Session) bridge(w http.ResponseWriter, r *http.Request, target string) 
 			// The deadline also unblocks a frame write stuck on a stalled page.
 			_ = socket.SetWriteDeadline(time.Now().Add(time.Second))
 			_ = writeFrame(ws.OpClose, ws.NewCloseFrameBody(ws.StatusNormalClosure, "viewer replaced"))
+			_ = tcp.SetWriteDeadline(time.Now())
+		} else {
+			tcp.Close()
 		}
-		tcp.Close()
 		socket.Close()
 	})
 	defer stop()
@@ -334,8 +340,16 @@ func (s *Session) bridge(w http.ResponseWriter, r *http.Request, target string) 
 		}
 	}()
 	defer func() {
-		tcp.Close()
 		socket.Close()
+		// A local Close can return before the target sees EOF. On takeover,
+		// half-close and let the existing reader wait for the peer's FIN.
+		// Session.Close still force-closes both tracked connections.
+		if conn, ok := tcp.(*net.TCPConn); ok && errors.Is(context.Cause(ctx), errViewerReplaced) &&
+			conn.SetReadDeadline(time.Now().Add(viewerDrainTimeout)) == nil && conn.CloseWrite() == nil {
+			<-done
+			return
+		}
+		tcp.Close()
 		<-done
 	}()
 	reader := wsutil.Reader{Source: buffered, State: ws.StateServerSide, MaxFrameSize: 1 << 20}

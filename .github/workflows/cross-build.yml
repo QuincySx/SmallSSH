@@ -40,4 +40,6 @@ jobs:
       - name: go build (desktop and CLI)
         env:
           CGO_ENABLED: "0"
-        run: go run ./tools compile -platform ${{ matrix.goos }}/${{ matrix.goarch }}
+        run: |
+          go run ./tools compile -platform ${{ matrix.goos }}/${{ matrix.goarch }}
+          go run -tags with_proxy_core ./tools compile -platform ${{ matrix.goos }}/${{ matrix.goarch }} -pkg ./cmd/smallsshd

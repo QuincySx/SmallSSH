@@ -39,7 +39,7 @@ func TestAgentAuditFailureNeverReleasesSignature(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if len(events) == 0 || events[0].PeerPID == 0 || events[0].ProcessInstance == "" || events[0].DataHash == "" || events[0].Fingerprint == "" {
+			if len(events) == 0 || events[0].PeerPID == 0 || events[0].Executable == "" || events[0].ExecutableID == "" || events[0].ProcessInstance == "" || events[0].DataHash == "" || events[0].Fingerprint == "" {
 				t.Fatal("audit lost verified caller or payload commitment", events)
 			}
 		})

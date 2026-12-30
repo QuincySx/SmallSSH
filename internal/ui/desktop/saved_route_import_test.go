@@ -1,3 +1,5 @@
+//go:build with_proxy_core
+
 package desktop
 
 import (

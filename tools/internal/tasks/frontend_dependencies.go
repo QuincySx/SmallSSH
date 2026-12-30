@@ -2,11 +2,13 @@ package tasks
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
-	"sshclient/tools/internal/project"
 	"strings"
+	"sync"
 )
 
 // frontendTargets are the release platforms of both frontends. Build tags and
@@ -33,24 +35,158 @@ var forbiddenFrontendPrefixes = []string{
 	"github.com/caddyserver/",
 }
 
-func verifyFrontendDependencies(out *tee) error {
-	for _, t := range frontendTargets {
-		for _, cgo := range []string{"1", "0"} {
-			for _, entry := range []string{"./cmd/desktop", "./cmd/ssh-client"} {
-				cmd := exec.Command("go", "list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}", entry)
-				cmd.Env = proxyProbeEnv(os.Environ(), map[string]string{"GOOS": t.goos, "GOARCH": t.goarch, "CGO_ENABLED": cgo})
-				var result bytes.Buffer
-				cmd.Stdout = &result
-				cmd.Stderr = out
-				if err := cmd.Run(); err != nil {
-					return fmt.Errorf("前端依赖图检查 %s（%s，CGO_ENABLED=%s）: %w", entry, t, cgo, err)
+type listedPackage struct {
+	ImportPath string   `json:"ImportPath"`
+	Deps       []string `json:"Deps"`
+}
+
+func listPackageGraphs(tags string, env map[string]string, patterns ...string) (map[string][]string, error) {
+	args := append([]string{"list", "-mod=vendor", "-tags", tags, "-json"}, patterns...)
+	cmd := exec.Command("go", args...)
+	if len(env) > 0 {
+		cmd.Env = proxyProbeEnv(os.Environ(), env)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return nil, fmt.Errorf("%w: %s", err, msg)
+		}
+		return nil, err
+	}
+	dec := json.NewDecoder(&stdout)
+	graphs := make(map[string][]string)
+	for {
+		var pkg listedPackage
+		if err := dec.Decode(&pkg); err != nil {
+			if err == io.EOF {
+				break
+			}
+			return nil, err
+		}
+		all := make([]string, 0, len(pkg.Deps)+1)
+		all = append(all, pkg.ImportPath)
+		all = append(all, pkg.Deps...)
+		graphs[pkg.ImportPath] = all
+	}
+	return graphs, nil
+}
+
+// verifyDependencyGraphs runs all frontend, protocol, and layer dependency
+// checks in a single concurrent batch of `go list -json` queries (3 targets ×
+// layer/protocol graph + 3 targets × 2 CGO frontend graphs) instead of 28
+// sequential `go list` subprocesses.
+func verifyDependencyGraphs(out *tee, tags string) error {
+	frontendErrs := make([]error, len(frontendTargets))
+	layerErrs := make([]error, len(frontendTargets))
+	var protocolErr error
+
+	var wg sync.WaitGroup
+	for i, t := range frontendTargets {
+		i, t := i, t
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			frontendErrs[i] = checkFrontendTarget(t, tags)
+		}()
+		go func() {
+			defer wg.Done()
+			graphs, err := listPackageGraphs(tags, map[string]string{"GOOS": t.goos, "GOARCH": t.goarch},
+				"./cmd/smallsshd", "./cmd/ssh-client", "./internal/...")
+			if err != nil {
+				layerErrs[i] = fmt.Errorf("层级依赖图检查（%s）: %w", t, err)
+				return
+			}
+			layerErrs[i] = validateLayerGraphs(t, graphs)
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		graphs, err := listPackageGraphs(tags, nil, "./internal/shared/protocol")
+		if err != nil {
+			protocolErr = fmt.Errorf("协议契约依赖图检查: %w", err)
+			return
+		}
+		protocolErr = validateProtocolGraph(graphs)
+	}()
+	wg.Wait()
+
+	for i, t := range frontendTargets {
+		if frontendErrs[i] != nil {
+			return frontendErrs[i]
+		}
+		fmt.Fprintf(out, "== %s 前端依赖图通过：无 broker/SSH/SFTP/代理运行时\n", t)
+	}
+	if protocolErr != nil {
+		return protocolErr
+	}
+	fmt.Fprintln(out, "== internal/shared/protocol 依赖图通过：无保险库引擎、界面、测试夹具、argon2 或连接后端")
+	for i, t := range frontendTargets {
+		if layerErrs[i] != nil {
+			return layerErrs[i]
+		}
+		fmt.Fprintf(out, "== %s 层级依赖图通过：底层不依赖 ui，cmd 不依赖 ui 与 testkit，model 不依赖其他层，core 与 platform 不依赖 shared，底层不依赖 daemon\n", t)
+	}
+	return nil
+}
+
+func checkFrontendTarget(t target, tags string) error {
+	var wg sync.WaitGroup
+	cgoValues := []string{"1", "0"}
+	errs := make([]error, len(cgoValues))
+	for idx, cgo := range cgoValues {
+		idx, cgo := idx, cgo
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			graphs, err := listPackageGraphs(tags, map[string]string{"GOOS": t.goos, "GOARCH": t.goarch, "CGO_ENABLED": cgo},
+				"./cmd/desktop", "./cmd/ssh-client")
+			if err != nil {
+				errs[idx] = fmt.Errorf("前端依赖图检查（%s，CGO_ENABLED=%s）: %w", t, cgo, err)
+				return
+			}
+			for _, entry := range []string{"sshclient/cmd/desktop", "sshclient/cmd/ssh-client"} {
+				deps, ok := graphs[entry]
+				if !ok {
+					errs[idx] = fmt.Errorf("前端依赖图缺少入口包 %s（%s，CGO_ENABLED=%s）", entry, t, cgo)
+					return
 				}
-				for _, path := range strings.Fields(result.String()) {
+				for _, path := range deps {
 					if forbiddenFrontendDependency(path) {
-						return fmt.Errorf("前端 %s（%s，CGO_ENABLED=%s）不得编入连接后端: %s", entry, t, cgo, path)
+						errs[idx] = fmt.Errorf("前端 %s（%s，CGO_ENABLED=%s）不得编入连接后端: %s", entry, t, cgo, path)
+						return
 					}
 				}
 			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func verifyFrontendDependencies(out *tee, tags string) error {
+	errs := make([]error, len(frontendTargets))
+	var wg sync.WaitGroup
+	for i, t := range frontendTargets {
+		i, t := i, t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = checkFrontendTarget(t, tags)
+		}()
+	}
+	wg.Wait()
+	for i, t := range frontendTargets {
+		if errs[i] != nil {
+			return errs[i]
 		}
 		fmt.Fprintf(out, "== %s 前端依赖图通过：无 broker/SSH/SFTP/代理运行时\n", t)
 	}
@@ -96,18 +232,26 @@ func forbiddenProtocolDependency(path string) bool {
 	return forbiddenFrontendDependency(path)
 }
 
-func verifyProtocolContractDependencies(out *tee) error {
-	cmd := exec.Command("go", "list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}", "./internal/shared/protocol")
-	var result bytes.Buffer
-	cmd.Stdout = &result
-	cmd.Stderr = out
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("协议契约依赖图检查: %w", err)
+func validateProtocolGraph(graphs map[string][]string) error {
+	deps, ok := graphs["sshclient/internal/shared/protocol"]
+	if !ok {
+		return fmt.Errorf("协议契约依赖图缺少入口包 sshclient/internal/shared/protocol")
 	}
-	for _, path := range strings.Fields(result.String()) {
+	for _, path := range deps {
 		if forbiddenProtocolDependency(path) {
 			return fmt.Errorf("internal/shared/protocol 不得依赖存储引擎、界面、测试夹具或连接后端: %s", path)
 		}
+	}
+	return nil
+}
+
+func verifyProtocolContractDependencies(out *tee, tags string) error {
+	graphs, err := listPackageGraphs(tags, nil, "./internal/shared/protocol")
+	if err != nil {
+		return fmt.Errorf("协议契约依赖图检查: %w", err)
+	}
+	if err := validateProtocolGraph(graphs); err != nil {
+		return err
 	}
 	fmt.Fprintln(out, "== internal/shared/protocol 依赖图通过：无保险库引擎、界面、测试夹具、argon2 或连接后端")
 	return nil
@@ -119,16 +263,12 @@ func verifyProtocolContractDependencies(out *tee) error {
 // platform. The check runs the transitive graph, so a violation hidden behind
 // an intermediate package is still found.
 var (
-	uiBelowLayers = []string{"./internal/daemon/...", "./internal/core/...", "./internal/platform/...", "./internal/shared/...", "./internal/model/..."}
-	binaryEntries = []string{"./cmd/smallsshd", "./cmd/ssh-client"}
-	modelLayer    = []string{"./internal/model/..."}
-	coreAndBelow  = []string{"./internal/core/...", "./internal/platform/..."}
-	noDaemon      = []string{"./internal/core/...", "./internal/platform/...", "./internal/shared/...", "./internal/model/..."}
 	uiLayer       = "sshclient/internal/ui"
 	daemonLayer   = "sshclient/internal/daemon"
 	coreLayer     = "sshclient/internal/core"
 	platformLayer = "sshclient/internal/platform"
 	sharedLayer   = "sshclient/internal/shared"
+	modelLayerPkg = "sshclient/internal/model"
 	testkitLayer  = "sshclient/internal/testkit"
 )
 
@@ -141,33 +281,94 @@ func layerViolation(path string, forbidden ...string) bool {
 	return false
 }
 
-func verifyLayerDependencies(out *tee) error {
-	for _, t := range frontendTargets {
-		checks := []struct {
-			patterns  []string
-			forbidden []string
-		}{
-			{uiBelowLayers, []string{uiLayer}},
-			{binaryEntries, []string{uiLayer, testkitLayer}},
-			{modelLayer, []string{uiLayer, daemonLayer, coreLayer, platformLayer, sharedLayer, testkitLayer}},
-			{coreAndBelow, []string{sharedLayer}},
-			{noDaemon, []string{daemonLayer}},
+func matchesLayerPrefix(pkg string, prefixes ...string) bool {
+	return layerViolation(pkg, prefixes...)
+}
+
+func validateLayerGraphs(t target, graphs map[string][]string) error {
+	rules := []struct {
+		label     string
+		match     func(pkg string) bool
+		forbidden []string
+	}{
+		{
+			label: "底层",
+			match: func(pkg string) bool {
+				return matchesLayerPrefix(pkg, daemonLayer, coreLayer, platformLayer, sharedLayer, modelLayerPkg)
+			},
+			forbidden: []string{uiLayer},
+		},
+		{
+			label:     "cmd/smallsshd 与 cmd/ssh-client",
+			match:     func(pkg string) bool { return pkg == "sshclient/cmd/smallsshd" || pkg == "sshclient/cmd/ssh-client" },
+			forbidden: []string{uiLayer, testkitLayer},
+		},
+		{
+			label:     "internal/model",
+			match:     func(pkg string) bool { return matchesLayerPrefix(pkg, modelLayerPkg) },
+			forbidden: []string{uiLayer, daemonLayer, coreLayer, platformLayer, sharedLayer, testkitLayer},
+		},
+		{
+			label:     "internal/core 与 internal/platform",
+			match:     func(pkg string) bool { return matchesLayerPrefix(pkg, coreLayer, platformLayer) },
+			forbidden: []string{sharedLayer},
+		},
+		{
+			label: "底层（非 daemon）",
+			match: func(pkg string) bool {
+				return matchesLayerPrefix(pkg, coreLayer, platformLayer, sharedLayer, modelLayerPkg)
+			},
+			forbidden: []string{daemonLayer},
+		},
+	}
+	for _, required := range []string{"sshclient/cmd/smallsshd", "sshclient/cmd/ssh-client"} {
+		if _, ok := graphs[required]; !ok {
+			return fmt.Errorf("层级依赖图缺少入口包 %s（%s）", required, t)
 		}
-		for _, check := range checks {
-			args := append([]string{"list", "-mod=vendor", "-tags", project.RuntimeTags, "-deps", "-f", "{{.ImportPath}}"}, check.patterns...)
-			cmd := exec.Command("go", args...)
-			cmd.Env = proxyProbeEnv(os.Environ(), map[string]string{"GOOS": t.goos, "GOARCH": t.goarch})
-			var result bytes.Buffer
-			cmd.Stdout = &result
-			cmd.Stderr = out
-			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("层级依赖图检查 %s（%s）: %w", strings.Join(check.patterns, " "), t, err)
+	}
+	matchedRule := make([]bool, len(rules))
+	for pkg, deps := range graphs {
+		for idx, rule := range rules {
+			if !rule.match(pkg) {
+				continue
 			}
-			for _, path := range strings.Fields(result.String()) {
-				if layerViolation(path, check.forbidden...) {
-					return fmt.Errorf("层级依赖违规（%s）：%s 不得依赖 %s", t, strings.Join(check.patterns, " "), path)
+			matchedRule[idx] = true
+			for _, dep := range deps {
+				if layerViolation(dep, rule.forbidden...) {
+					return fmt.Errorf("层级依赖违规（%s）：%s（%s）不得依赖 %s", t, pkg, rule.label, dep)
 				}
 			}
+		}
+	}
+	for idx, ok := range matchedRule {
+		if !ok {
+			return fmt.Errorf("层级依赖图未匹配任何 %s 包（%s）", rules[idx].label, t)
+		}
+	}
+	return nil
+}
+
+func verifyLayerDependencies(out *tee, tags string) error {
+	errs := make([]error, len(frontendTargets))
+	var wg sync.WaitGroup
+	for i, t := range frontendTargets {
+		i, t := i, t
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			graphs, err := listPackageGraphs(tags, map[string]string{"GOOS": t.goos, "GOARCH": t.goarch},
+				"./cmd/smallsshd", "./cmd/ssh-client", "./internal/...")
+			if err != nil {
+				errs[i] = fmt.Errorf("层级依赖图检查（%s）: %w", t, err)
+				return
+			}
+			errs[i] = validateLayerGraphs(t, graphs)
+		}()
+	}
+	wg.Wait()
+	for i, t := range frontendTargets {
+		if errs[i] != nil {
+			return errs[i]
 		}
 		fmt.Fprintf(out, "== %s 层级依赖图通过：底层不依赖 ui，cmd 不依赖 ui 与 testkit，model 不依赖其他层，core 与 platform 不依赖 shared，底层不依赖 daemon\n", t)
 	}

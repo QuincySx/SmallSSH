@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -345,6 +346,10 @@ func TestWorkspaceWriteRejectsInvalidChanges(t *testing.T) {
 	longID := strings.Repeat("x", 129)
 	commandA := seed.commandA.Clone()
 	commandB := seed.commandB.Clone()
+	large := snippet.Command{ID: "many-versions", Name: "many versions"}
+	for i := range snippet.MaxVariants {
+		large.Variants = append(large.Variants, snippet.Variant{OS: "ubuntu", Version: strconv.Itoa(i), Body: strings.Repeat("x", snippet.MaxBody)})
+	}
 	tooManyInputs := make([]string, snippet.MaxArgs+1)
 	for i := range tooManyInputs {
 		tooManyInputs[i] = "x"
@@ -359,6 +364,7 @@ func TestWorkspaceWriteRejectsInvalidChanges(t *testing.T) {
 		{"snippet missing command", &protocol.WorkspaceChange{Kind: "snippet-save"}},
 		{"snippet long ID", &protocol.WorkspaceChange{Kind: "snippet-save", Command: &snippet.Command{ID: longID, Name: "Long", Body: "echo long"}}},
 		{"snippet invalid command", &protocol.WorkspaceChange{Kind: "snippet-save", Command: &snippet.Command{ID: "invalid-command", Name: "Invalid"}}},
+		{"versioned command cannot fit list page", &protocol.WorkspaceChange{Kind: "snippet-save", Command: &large}},
 		{"delete missing ID", &protocol.WorkspaceChange{Kind: "snippet-delete"}},
 		{"delete long ID", &protocol.WorkspaceChange{Kind: "snippet-delete", CommandID: longID}},
 		{"note missing host", &protocol.WorkspaceChange{Kind: "server-note-save", Note: &vault.ServerNote{Manual: "note"}}},

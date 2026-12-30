@@ -21,6 +21,8 @@ func TestMessageJSONFieldContract(t *testing.T) {
 		typ  string
 		tag  string
 	}{
+		{"OperationReviewCertificate", "[]uint8", `json:"operationReviewCertificate,omitempty"`},
+		{"InitialReviewCertificate", "[]uint8", `json:"initialReviewCertificate,omitempty"`},
 		{"Version", "int", `json:"v,omitempty"`},
 		{"RouteMeasurements", "[]sshdata.RouteMeasurement", `json:"routeMeasurements,omitempty"`},
 		{"ExpectedFingerprint", "string", `json:"expectedFingerprint,omitempty"`},

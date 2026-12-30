@@ -1,4 +1,4 @@
-//go:build !with_utls || !with_quic
+//go:build !with_proxy_core
 
 package netroute
 
@@ -8,8 +8,9 @@ import (
 	"net"
 
 	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 )
 
 func dialEmbedded(context.Context, string, connectcfg.Proxy) (net.Conn, error) {
-	return nil, errors.New("当前构建未包含代理协议；请通过 go run ./tools 构建")
+	return nil, errors.New(proxyconfig.CoreRequiredMessage)
 }

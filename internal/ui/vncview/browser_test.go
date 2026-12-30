@@ -207,11 +207,11 @@ func assertVNCToolbarLayout(t *testing.T, cdp *browserCDP) {
 	t.Helper()
 	cdp.wait(t, `(() => {
         const screen=document.getElementById('screen').getBoundingClientRect(), rail=document.getElementById('toolbar').getBoundingClientRect();
-        return !document.querySelector('header') && screen.y===4 && screen.height===innerHeight-8 && rail.width===40 && rail.right===innerWidth-4 && document.getElementById('toolbar-primary').children.length===8 && document.getElementById('more-toggle').hidden && document.getElementById('overflow-actions').children.length===0;
+        return !document.querySelector('header') && screen.x===0 && screen.y===0 && screen.height===innerHeight && screen.right===rail.left && rail.width===40 && rail.right===innerWidth && document.getElementById('toolbar-primary').children.length===8 && document.getElementById('more-toggle').hidden && document.getElementById('overflow-actions').children.length===0;
     })()`)
 	cdp.evaluate(t, `window.originalVNCCanvas=document.querySelector('#screen canvas'); true`, nil)
 	cdp.command(t, "Emulation.setDeviceMetricsOverride", map[string]any{"width": 320, "height": 180, "deviceScaleFactor": 1, "mobile": false}, nil)
-	cdp.wait(t, `!document.getElementById('more-toggle').hidden && document.getElementById('overflow-actions').children.length>0 && document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight && document.getElementById('screen').getBoundingClientRect().height===innerHeight-8`)
+	cdp.wait(t, `!document.getElementById('more-toggle').hidden && document.getElementById('overflow-actions').children.length>0 && document.documentElement.scrollWidth<=innerWidth && document.documentElement.scrollHeight<=innerHeight && document.getElementById('screen').getBoundingClientRect().height===innerHeight`)
 	cdp.evaluate(t, `document.getElementById('more-toggle').click(); true`, nil)
 	cdp.wait(t, `!document.getElementById('more-panel').hidden && document.getElementById('keyboard-panel').hidden && (()=>{const r=document.getElementById('more-panel').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.bottom<=innerHeight&&r.right<=innerWidth-40;})()`)
 	cdp.evaluate(t, `document.getElementById('scale').click(); true`, nil)

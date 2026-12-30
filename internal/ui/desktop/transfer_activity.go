@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -11,6 +12,49 @@ import (
 	"sshclient/internal/shared/transfer"
 	"sshclient/internal/ui/desktop/components"
 )
+
+// Track only changes newer than the last full scan. An older scan can still
+// refresh other rows, but must not undo a completion or resurrect a deletion.
+func (a *app) transferJobChanged(id string) {
+	if a.transferJobChanges == nil {
+		a.transferJobChanges = make(map[string]uint64)
+	}
+	a.transferJobChanges[id] = a.transferJobsVersion.Add(1)
+}
+
+func (a *app) applyTransferJobs(version uint64, jobs []transfer.Job) {
+	if version <= a.transferJobsApplied {
+		return
+	}
+	for id, changed := range a.transferJobChanges {
+		if changed <= version {
+			delete(a.transferJobChanges, id)
+		}
+	}
+	if len(a.transferJobChanges) > 0 {
+		jobs = slices.DeleteFunc(jobs, func(j transfer.Job) bool { return a.transferJobChanges[j.ID] != 0 })
+		for _, job := range a.jobs {
+			if a.transferJobChanges[job.ID] != 0 {
+				jobs = append(jobs, job)
+			}
+		}
+		sortTransfers(jobs)
+	}
+	a.transferJobsApplied, a.jobs = version, jobs
+}
+
+func sortTransfers(jobs []transfer.Job) {
+	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].Created.Before(jobs[j].Created) })
+}
+
+func (a *app) transferJobIndex(id string) int {
+	for i := range a.jobs {
+		if a.jobs[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
 
 func transferActivityCounts(jobs []transfer.Job) (active, failed int) {
 	for _, job := range jobs {
@@ -49,6 +93,10 @@ func (a *app) setTransferWindow(detached bool) {
 // neither select a tool tab nor open a popup over the user's current work.
 func (a *app) transferActivity(c *ui.Context) {
 	active, failed := transferActivityCounts(a.jobs)
+	active += a.preparingTransfers
+	if a.transferHistoryError != "" {
+		failed++
+	}
 	for _, job := range a.dockerJobs {
 		if job.status == "running" {
 			active++
@@ -176,13 +224,21 @@ func (a *app) activityContent(c *ui.Context, state *ui.ListState) {
 			}
 		}
 	})
+	if a.activityTab == 0 && a.activityHistory[0] == 0 && a.preparingTransfers > 0 {
+		ui.Text(c, fmt.Sprintf(tr(c, "正在准备 %d 项传输…"), a.preparingTransfers)).FontSize(12)
+	}
 	if a.activityTab == 1 {
 		a.dockerJobsView(c)
 	} else {
 		a.transferViewWithState(c, state)
 	}
 	if a.transferHistoryError != "" && a.activityTab == 0 {
-		ui.Text(c, reviewText(a.transferHistoryError)).FillWidth().FontSize(11).TextColor(c.Theme().Danger)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Text(c, reviewText(a.transferHistoryError)).Grow(1).MinWidth(0).MaxLines(3).FontSize(11).TextColor(c.Theme().Danger).Tooltip(reviewText(a.transferHistoryError))
+			if components.SVGButton(c, components.CloseIcon, tr(c, "关闭提示")).Clicked() {
+				a.transferHistoryError = ""
+			}
+		})
 	}
 }
 
@@ -202,9 +258,11 @@ func (a *app) transferMaintenance(run func(*transfer.Manager) error) {
 		return
 	}
 	a.transferHistoryBusy, a.transferHistoryError = true, ""
-	manager, gen := a.transfers, a.epoch.Load()
+	manager, gen, ctx := a.transfers, a.epoch.Load(), a.operationContext()
 	go func() {
 		err := run(manager)
+		version := a.transferJobsVersion.Add(1)
+		jobs, listErr := manager.ListContext(ctx)
 		a.postUI(func() {
 			if a.epoch.Load() != gen || a.transfers != manager {
 				return
@@ -213,8 +271,11 @@ func (a *app) transferMaintenance(run func(*transfer.Manager) error) {
 			if err != nil {
 				a.transferHistoryError = err.Error()
 			}
-			a.transferJobsVersion.Add(1)
-			a.jobs = manager.List()
+			if listErr == nil {
+				a.applyTransferJobs(version, jobs)
+			} else if err == nil {
+				a.transferHistoryError = listErr.Error()
+			}
 		})
 	}()
 }
@@ -230,6 +291,7 @@ func (a *app) cancelTransfer(id string) {
 		a.transferCancelling = map[string]bool{}
 	}
 	a.transferCancelling[id], a.transferHistoryError = true, ""
+	a.dequeueTransfer(id)
 	manager, gen := a.transfers, a.epoch.Load()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -242,9 +304,12 @@ func (a *app) cancelTransfer(id string) {
 			delete(a.transferCancelling, id)
 			if err != nil {
 				a.transferHistoryError = err.Error()
+				return
 			}
-			a.transferJobsVersion.Add(1)
-			a.jobs = manager.List()
+			a.transferJobChanged(id)
+			if i := a.transferJobIndex(id); i >= 0 {
+				a.jobs = slices.Delete(a.jobs, i, i+1)
+			}
 		})
 	}()
 }
@@ -263,7 +328,7 @@ func (a *app) transferRowActions(c *ui.Context, j transfer.Job, history, cancell
 	switch j.State {
 	case "running", "waiting":
 		if components.Button(c, tr(c, "暂停")).Disabled(busy).Clicked() {
-			a.transfers.Pause(j.ID)
+			go a.transfers.Pause(j.ID)
 		}
 	case "error":
 		if components.Button(c, tr(c, "重试")).Disabled(busy).Clicked() {
@@ -291,12 +356,13 @@ func (a *app) transferRowActions(c *ui.Context, j transfer.Job, history, cancell
 
 // activitySummary counts both tabs, so the header agrees with the badge.
 func (a *app) activitySummary(c *ui.Context) string {
-	var active, paused, failed int
+	active := a.preparingTransfers
+	var paused, failed int
 	for _, job := range a.jobs {
 		switch job.State {
-		case "waiting", "running":
+		case "queued", "waiting", "running":
 			active++
-		case "queued", "paused":
+		case "paused":
 			paused++
 		case "error":
 			failed++

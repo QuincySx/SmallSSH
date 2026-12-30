@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
-	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/model/fileattrs"
 	"sshclient/internal/shared/client"
 	"sshclient/internal/ui/desktop/components"
@@ -16,6 +15,7 @@ import (
 
 type filePropertiesState struct {
 	source              *filePane
+	target              fileTarget
 	path                string
 	info                fileattrs.Info
 	checks              [9]bool
@@ -34,7 +34,7 @@ func (a *app) cancelFileProperties() {
 func (a *app) openFileProperties(p *filePane, name string) {
 	endpoint, b := p.endpoint, p.browser()
 	a.ask(tr(nil, "权限 / 属性"), a.endpointName(endpoint)+" · "+name, "", "", "", tr(nil, "保存"), nil)
-	s := &filePropertiesState{source: p.snapshot(), path: name}
+	s := &filePropertiesState{source: p.snapshot(), target: a.fileTarget(endpoint, b.route, b), path: name}
 	s.ctx, s.cancel = context.WithCancel(client.WithRoute(a.operationContext(), endpoint, b.route))
 	a.prompt.properties = s
 	a.readFileProperties(s)
@@ -75,10 +75,16 @@ func (a *app) readFileProperties(s *filePropertiesState) {
 		}()
 		return
 	}
-	a.beginContext(s.ctx, approval.Operation{Host: s.source.endpoint, Kind: "file-info", Path: s.path}, func(stream *client.Stream) (func(), error) {
+	a.beginContext(s.ctx, s.target.bind(approval.Operation{Kind: "file-info", Path: s.path}), func(stream *client.Stream) (func(), error) {
 		defer stream.Close()
 		info, err := stream.ReadFileInfo()
-		return func() { finish(info, err) }, nil
+		observed := fileTargetFromOperation(stream.Operation)
+		return func() {
+			if err == nil {
+				s.target = observed
+			}
+			finish(info, err)
+		}, nil
 	}, func(err error) { finish(fileattrs.Info{}, err) })
 }
 
@@ -124,11 +130,18 @@ func (a *app) saveFileProperties(s *filePropertiesState) {
 		s.error = err.Error()
 		return
 	}
+	loc := fileLocation{s.source.endpoint, s.path, s.source.route}
+	m := a.startFileMutation([]fileLocation{loc})
+	if m == nil {
+		s.error = a.status
+		return
+	}
 	s.saving, s.error = true, ""
 	finish := func(info fileattrs.Info, err error) {
-		if !a.currentFileProperties(s) {
+		if !a.finishFileMutation(m) {
 			return
 		}
+		attached := a.currentFileProperties(s)
 		s.saving = false
 		if info.Valid {
 			if len(info.Users) == 0 {
@@ -147,22 +160,29 @@ func (a *app) saveFileProperties(s *filePropertiesState) {
 			if !change.SetMode {
 				s.checks = components.PermissionChecks(info.Mode)
 			}
-			a.refreshFileMetadata(s.source.endpoint, s.path, info, s.source.route)
+			a.refreshFileMetadata(s.target, s.path, info)
 		}
 		if err != nil {
 			s.error = err.Error()
+			if !attached {
+				a.status = reviewText(s.path) + " · " + reviewText(s.error)
+				b := s.source.browser()
+				if b.dir == parentDir(loc.endpoint == localEndpoint, loc.path) {
+					b.moveFeedback = a.status
+				}
+			}
 			return
 		}
 		a.closeFileProperties(s)
 	}
 	if s.source.endpoint == localEndpoint {
 		go func() {
-			info, err := fileattrs.SetLocalAttributes(s.ctx, s.path, change)
+			info, err := fileattrs.SetLocalAttributes(m.ctx, s.path, change)
 			a.postUI(func() { finish(info, err) })
 		}()
 		return
 	}
-	a.beginContext(s.ctx, approval.Operation{Host: s.source.endpoint, Kind: "file-attributes", Path: s.path, Attributes: change}, func(stream *client.Stream) (func(), error) {
+	a.beginContext(m.ctx, s.target.bind(approval.Operation{Kind: "file-attributes", Path: s.path, Attributes: change}), func(stream *client.Stream) (func(), error) {
 		defer stream.Close()
 		info, err := stream.ReadFileInfo()
 		return func() { finish(info, err) }, nil
@@ -189,7 +209,7 @@ func (a *app) filePropertiesView(c *ui.Context) {
 	disabled := s.loading || s.saving || !s.info.Valid || readonly
 	_, windowHeight := c.Size()
 	components.Dialog(c, &a.prompt.open, components.DialogOptions{Title: tr(c, "权限 / 属性"), Target: reviewText(a.prompt.target), Width: 540,
-		Close: func() { a.closeFileProperties(s) }, CloseDisabled: s.saving}, func() {
+		Close: func() { a.closeFileProperties(s) }}, func() {
 		ui.Scroll(c).FillWidth().MaxHeight(max(120, windowHeight-180)).Children(func() {
 			ui.Column(c).FillWidth().Gap(16).Children(func() {
 				if s.loading {
@@ -237,29 +257,27 @@ func (a *app) filePropertiesView(c *ui.Context) {
 		if s.error != "" && !s.loading && components.Button(c, tr(c, "重新读取")).Disabled(s.saving).Clicked() {
 			a.readFileProperties(s)
 		}
-		if components.Button(c, tr(c, "取消"), components.ButtonOptions{Disabled: s.saving}).Clicked() {
+		dismiss := tr(c, "取消")
+		if s.saving {
+			dismiss = tr(c, "关闭")
+		}
+		if components.Button(c, dismiss).Clicked() {
 			a.closeFileProperties(s)
 			return
 		}
-		if components.PrimaryButton(c, tr(c, "保存属性")).Disabled(disabled).Clicked() {
+		if components.Button(c, tr(c, "保存属性"), components.ButtonOptions{Variant: components.Primary, Busy: s.saving, Disabled: disabled}).Clicked() {
 			a.saveFileProperties(s)
 		}
 	})
 	if !a.prompt.open {
-		if s.saving {
-			a.prompt.open = true
-			a.invalidateWindows()
-		} else {
-			a.closeFileProperties(s)
-		}
+		a.closeFileProperties(s)
 	}
 }
 
-func (a *app) refreshFileMetadata(endpoint, name string, info fileattrs.Info, selectedRoute ...connectcfg.RouteSelection) {
-	local := endpoint == localEndpoint
-	route := a.fileRoute(endpoint, selectedRoute...)
+func (a *app) refreshFileMetadata(target fileTarget, name string, info fileattrs.Info) {
+	local := target.host == localEndpoint
 	for _, p := range a.allFilePanes() {
-		if b := p.states[fileRouteKey(endpoint, route)]; b != nil {
+		if b := p.states[fileRouteKey(target.host, target.route)]; b != nil && target.matches(b.target) {
 			dir, base := parentDir(local, name), baseName(local, name)
 			fs := b.cache[dir]
 			for i := range fs {

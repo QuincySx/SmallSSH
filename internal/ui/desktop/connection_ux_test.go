@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
@@ -27,7 +26,7 @@ func TestIdentityConfirmationFitsSmallDialogWithoutHidingTrustActions(t *testing
 			dialog, ok := tt.Find(a.prompt.title + tr(nil, "对话框"))
 			trust, found := tt.Find(a.prompt.accept)
 			back, cancelFound := tt.Find(tr(nil, "取消"))
-			fp, fpFound := tt.Find(a.prompt.message)
+			fp, fpFound := tt.Find(identity.Fingerprint)
 			if !ok || !found || !cancelFound || !fpFound || dialog.W != 480 || dialog.H >= 380 {
 				t.Fatal("identity dialog oversized or missing content", dialog, trust, back, fp)
 			}
@@ -238,7 +237,7 @@ func TestUnlockedSessionSavesWithoutPasswordAndCannotApproveOtherRequests(t *tes
 }
 
 func TestEveryTabContainsCloseAndClosingInactivePreservesSelection(t *testing.T) {
-	a := &app{ctx: context.Background(), online: true, appConnections: appConnections{selected: "sidebar-only"}, appEditor: appEditor{edit: &editor.State{Buffer: editor.NewBuffer("")}}, appTerminals: appTerminals{sessions: []*session{{name: "生产", host: "prod"}, {name: "测试", host: "test"}, {name: "开发", host: "dev"}}, active: 1}}
+	a := &app{ctx: context.Background(), online: true, appConnections: appConnections{selected: "sidebar-only"}, appEditor: newAppEditor(), appTerminals: appTerminals{sessions: []*session{{name: "生产", host: "prod"}, {name: "测试", host: "test"}, {name: "开发", host: "dev"}}, active: 1}}
 	tt := ui.NewTester(a.workspaceHeader, 900, 450)
 	for _, name := range []string{"生产", "测试", "开发"} {
 		tab, ok := tt.Find(name)

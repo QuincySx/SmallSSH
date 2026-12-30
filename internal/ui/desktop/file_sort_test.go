@@ -1,6 +1,8 @@
 package desktop
 
 import (
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -39,8 +41,8 @@ func TestFileHeadersSortSizeAndTimeWithoutChangingSelection(t *testing.T) {
 			bottom = rect.Y
 		}
 		selection := chosenFiles(b)
-		if len(selection) != 1 || selection[0].Name != "alpha.txt" || b.anchor < 0 || b.fileRows[b.anchor].Name != "alpha.txt" {
-			t.Fatal("sorting changed the selected item or range anchor", selection, b.anchor)
+		if len(selection) != 1 || selection[0].Name != "alpha.txt" || b.selected < 0 || b.fileRows[b.selected].Name != "alpha.txt" {
+			t.Fatal("sorting changed the selected item or range anchor", selection, b.selected)
 		}
 	}
 	click("alpha.txt")
@@ -70,4 +72,50 @@ func TestFileHeadersSortSizeAndTimeWithoutChangingSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkOrder("folder", "alpha.txt", "zeta.txt", "beta.txt")
+}
+
+func TestFileRangeSharesAnchorAcrossMouseKeyboardAndSort(t *testing.T) {
+	a := fileFollowDemo()
+	p := a.primaryFilePane
+	p.treeHidden = true
+	b := p.browser()
+	a.applyDirectory(b, false, b.dir, []sshdata.File{
+		{Name: "alpha.txt", Size: 50}, {Name: "bravo.txt", Size: 10},
+		{Name: "charlie.txt", Size: 30}, {Name: "delta.txt", Size: 20},
+		{Name: "echo.txt", Size: 40},
+	}, b.seq, true)
+	tt := ui.NewTester(func(c *ui.Context) { a.browserPane(c, p) }, 900, 480)
+	click := func(mod ui.Modifiers, label string) {
+		t.Helper()
+		if err := tt.ClickWith(mod, label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(names ...string) {
+		t.Helper()
+		files := chosenFiles(b)
+		var got []string
+		for _, f := range files {
+			got = append(got, f.Name)
+		}
+		if !slices.Equal(names, got) {
+			t.Fatalf("selected %v, want %v", got, names)
+		}
+	}
+	click(0, "bravo.txt")
+	tt.Key(0, ui.KeyDown)
+	want("charlie.txt")
+	click(ui.Shift, "echo.txt")
+	want("charlie.txt", "delta.txt", "echo.txt")
+	click(ui.Shift, "bravo.txt")
+	want("bravo.txt", "charlie.txt")
+	click(0, "大小")
+	click(ui.Shift, "50 B")
+	want("charlie.txt", "echo.txt", "alpha.txt")
+	tt.Key(ui.Shift, ui.KeyUp)
+	want("charlie.txt", "echo.txt")
+	tt.Key(0, ui.KeyBackspace)
+	if !a.prompt.open || !strings.Contains(a.prompt.message, "2 项") || !strings.Contains(a.prompt.message, "charlie.txt") || !strings.Contains(a.prompt.message, "echo.txt") {
+		t.Fatal("Delete key did not confirm the displayed selection", a.prompt)
+	}
 }

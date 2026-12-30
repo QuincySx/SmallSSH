@@ -1,10 +1,15 @@
 package protocol
 
-import "time"
+import (
+	"sshclient/internal/core/approval"
+	"time"
+)
 
 const (
 	ServiceProtocolMajor       = 1
-	ServiceProtocolMinor       = 3 // 2: in-memory quick unlock; 3: locked-vault notice
+	ServiceProtocolMinor       = 5 // 5: preserve a single exec request across unlock
+	ServiceLockedCommandMinor  = 5
+	ServiceInitialGrantMinor   = 4
 	ServiceUnlockNoticeMinor   = 3
 	ServiceActionRequestUnlock = "requestUnlock"
 	ServiceStateLocked         = "locked"
@@ -12,7 +17,19 @@ const (
 	ServiceStateStopping       = "stopping"
 )
 
+// LockedGrant is held only for the lifetime of the waiting local connection.
+type LockedGrant struct {
+	Command string              `json:"command,omitempty"`
+	Host    string              `json:"host"`
+	Client  string              `json:"client"`
+	Scope   approval.GrantScope `json:"scope"`
+	Peer    approval.Peer       `json:"peer,omitzero"`
+	ID      string              `json:"id,omitempty"`
+	Expires time.Time           `json:"expires,omitzero"`
+}
+
 type ServiceMessage struct {
+	LockedGrant  *LockedGrant      `json:"lockedGrant,omitempty"`
 	Action       string            `json:"action"`
 	Major        int               `json:"major"`
 	Minor        int               `json:"minor"`

@@ -14,7 +14,22 @@ CLI 产物在 `build/compile/<goos>-<goarch>/ssh-client`（Windows 带 `.exe`）
 
 CLI 只用主密码验证所有者（从本机终端读取）。系统验证（Touch ID 等）只在桌面端使用：CLI 可被其他进程放进它控制的终端运行，弹出的系统框无法说明真正授权的内容，所以 `--biometric` 与 `smallssh biometric …` 已停用并会直接报错。
 
-桌面 App 驻留期间，服务器操作或会话申请遇到已锁定的保险库时，会显示现有解锁页。短时间内的重复提示会合并。请求返回锁定状态，解锁后可重新申请。锁定前的活会话需重新建立，列连接等查询保持安静。
+## Agent 的首次审批与会话内确认
+
+将本地 Agent 的 stdio MCP 命令设为 `smallssh mcp`。macOS 包内的程序是 `/Applications/SmallSSH.app/Contents/Resources/cli/smallssh`，参数为 `mcp`。每个独立 Agent 会话启动自己的 stdio 子进程。
+
+1. Agent 调用一次 `connect(host)`。桌面驻留时，审批窗在指针所在屏幕显示。可直接核对服务器、范围和期限，展开服务器卡片的「详情」可查看配对码。
+2. 如果保险库已锁定，先点「解锁并查看」。核对服务器、权限和期限后点「同意」，原调用返回已连接，Agent 随即可以发起下一项操作。点「拒绝」会让原调用返回拒绝结果。
+3. `exec(host, command)` 对普通查询直接返回结果。需要人工确认时，这条调用等待桌面决定。拒绝只结束当前操作，后续命令仍可使用同一会话。策略明确禁止的操作直接拒绝。
+4. `close()` 或关闭 stdio 会释放会话。签名密钥仅存在于这条 stdio 通道所属的进程中。
+
+如果从锁屏恢复的申请无法点「同意」，请看审批窗的提示。连接尚未保存主机指纹时，请先在桌面端连接并核对指纹，再重新申请。原申请已失效时也需要重新申请。
+
+自有工具适配器可启动 `smallssh session serve --pair 连接ID`。保持 stdio 打开，发送一行 `{"id":"first","action":"connect"}`。批准后，该 ID 的响应包含 `"status":"connected"`，随后即可发送普通操作。拒绝时，该 ID 的响应包含 `error`。
+
+## 交互终端
+
+桌面 App 驻留期间，首次申请服务器会话会在终端显示配对码。保险库锁定时，原进程最多等候 5 分钟。点「解锁并查看」，使用主密码或系统验证解锁。解锁后请核对服务器名、登录账号、地址、端口、主机指纹以及申请的权限和期限。点「同意」后原申请才继续。保险库已经解锁时直接进入核对步骤。拒绝会将结果返回原进程。单次命令（如 `smallssh exec server-id 'uptime'`）也保留原调用，解锁页和审批页都显示完整命令。同意后执行一次，拒绝直接返回。其他单次操作遇到锁定仍需解锁后重新申请。
 
 连续命令优先使用 `smallssh exec 连接ID`，批准一次后逐行输入命令。下列带完整命令的形式是单次操作，每次启动均单独申请：
 
@@ -78,6 +93,8 @@ smallssh --client '我的 AI 助手' session exec server-id 2h 15m
 
 AI 调用方应保持这个子进程及其 stdin / stdout 活着，后续命令写到同一输入，不能每条命令都重新启动 `smallssh exec server-id '命令'`。后者保留一次性语义，不会凭程序名或 PID 继承之前授权。
 
+如果任务从一开始就确定了全部步骤，可以用单次请求提交完整命令。例如在终端执行 `smallssh exec server-id 'uptime && df -h && systemctl restart nginx'`。首次弹窗展示这条完整命令，批准后按顺序执行，前一步失败即停止。这次许可只消费一次。若正在现有受控会话中排查，临时决定重启时仍在原会话内提交该操作，批准后等待中的调用自动继续。
+
 需要结构化结果、文件操作时，继续使用 JSON 行客户端，在同一个进程内保持会话：
 
 ```sh
@@ -85,7 +102,7 @@ smallssh --client '我的 AI 助手' session serve server-id read 2h 15m
 smallssh session serve --read-root /srv/project server-id read 30m 10m
 ```
 
-所有者核对配对码、服务器、权限、期限和当前进程后批准。随后在 stdin 发送 JSON 行，例如 `{"id":"one","operation":{"kind":"list","path":"/srv"}}`；stdout 返回 JSON 结果，字节输出使用 base64。支持 `exec/list/get/file-info`，`status/close` 作为控制动作。写入、终端和大型传输使用同进程 SDK 或逐次批准的一次性 CLI。权限边界见 [安全与边界](SECURITY.md#受托会话)。
+所有者核对服务器、权限、期限和当前进程后批准。配对码可在技术详情中查看。随后在 stdin 发送 JSON 行，例如 `{"id":"one","operation":{"kind":"list","path":"/srv"}}`；stdout 返回 JSON 结果，字节输出使用 base64。支持 `exec/list/get/file-info`，`status/close` 作为控制动作。写入、终端和大型传输使用同进程 SDK 或逐次批准的一次性 CLI。权限边界见 [安全与边界](SECURITY.md#受托会话)。
 
 会话绑定当前进程实例、程序摘要和活连接。macOS 从系统校验过的签名读取申请端的应用 ID。退出、断线或重启后重新批准，旧 `--session`、`SSH_CLIENT_SESSION` 和文件式会话入口均拒绝。受控等会话自然过期后可申请原范围续期，维护准备会话到期即结束。
 

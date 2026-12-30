@@ -31,8 +31,8 @@ func TestWorkspaceEmptyStatesAndSearchFocus(t *testing.T) {
 					t.Fatal("incorrect empty state or unexpected connection", tt.Texts())
 				}
 				for _, label := range tt.Texts() {
-					if strings.HasPrefix(label, "顶部标签：") || strings.HasPrefix(label, "关闭顶部标签：") || strings.HasPrefix(label, "关闭标签：") {
-						t.Fatal("empty workspace invented an open-view tab", label)
+					if label == "终端" || strings.HasPrefix(label, "顶部标签：") || strings.HasPrefix(label, "关闭顶部标签：") || strings.HasPrefix(label, "关闭标签：") {
+						t.Fatal("empty workspace invented an open-view tab or stray header label", label)
 					}
 				}
 				if _, ok := tt.Find("终端栏标题1"); !ok {

@@ -14,6 +14,7 @@ import (
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/systemauth"
 	"sshclient/internal/testkit/testserver"
 )
@@ -45,7 +46,7 @@ func TestOwnerFileActionsDoNotApproveExternalRequests(t *testing.T) {
 		t.Fatal("directory was not loaded without extra approval", b.loadError)
 	}
 	windows := fakeEditorFactory(h.a)
-	h.a.readEditor(p.ID, testserver.RemotePath(name))
+	h.a.readEditor(h.a.fileTarget(p.ID, connectcfg.RouteSelection{}, nil), testserver.RemotePath(name))
 	h.wait(func() bool { return len(*windows) == 1 && h.a.editPath != "" && h.a.editorRead == nil })
 	h.a.edit.Insert("changed ")
 	h.a.saveEditor()
@@ -125,7 +126,7 @@ func TestOldWorkCannotOverwriteNewUnlockState(t *testing.T) {
 	updates := make(chan func(), 2)
 	a := &app{ctx: context.Background(), online: true, dispatch: func(fn func()) { updates <- fn }}
 	release := make(chan struct{})
-	a.work(func() (func(), error) { <-release; return nil, errors.New("obsolete failure") })
+	a.work(&a.busy, func() (func(), error) { <-release; return nil, errors.New("obsolete failure") })
 	a.lock()
 	a.status = "current state"
 	a.busy = true
@@ -291,7 +292,7 @@ func TestDeletingBackgroundConnectionPreservesActiveSessionAndNewDraft(t *testin
 	h.a.newConnection()
 	h.a.form.Name = "new draft"
 	h.a.form.Password = "synthetic draft only"
-	h.wait(func() bool { return !h.a.busy })
+	h.wait(func() bool { return !h.a.deletingConnection })
 	if len(h.a.sessions) != 1 || h.a.sessions[h.a.active] != keep || h.a.selected != other.ID || h.a.page != 0 || h.a.form.Name != "new draft" || h.a.form.Password == "" {
 		t.Fatal("deleting a background connection changed active work")
 	}

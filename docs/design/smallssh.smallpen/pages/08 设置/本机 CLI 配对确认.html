@@ -7,23 +7,18 @@
 </head>
 <body class="flex flex-col w-[960px] h-[600px] bg-canvas">
   <div data-name="模态承载" class="flex flex-col items-center justify-center gap-space-sm p-dialog-backdrop w-full h-full bg-canvas">
-    <div data-name="对话框" class="flex flex-col gap-space-lg p-space-lg w-[480px] h-fit bg-surface rounded-panel">
-      <div data-name="标题" class="flex flex-row items-center gap-space-sm w-full">
-        <p data-name="标题文字" class="w-full text-text type-section">配对 / 修复本机 CLI</p>
-        <sp-use component="图标按钮" data-name="关闭弹窗">
-          <p data-name="图标"></p>
-        </sp-use>
+    <div data-name="对话框" class="flex flex-col gap-space-md p-space-lg w-pairing-dialog h-fit bg-surface rounded-window-panel shadow-native-dialog">
+      <p data-name="标题文字" class="w-full text-text type-native-dialog">信任此本机代理？</p>
+      <div data-name="配对信息" class="flex flex-col w-full gap-native-field p-space-sm border border-border bg-subtle rounded-control">
+        <p data-name="标签" class="type-native-hint text-muted">代理公钥指纹</p>
+        <p data-name="指纹" class="type-path text-text w-full">sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef</p>
       </div>
-      <div data-name="配对信息" class="flex flex-col gap-space-sm w-full">
-        <p data-name="区别" class="w-full text-muted type-body">只确认本机代理身份，不授予服务器权限。</p>
-        <p data-name="指纹" class="w-full text-accent type-body">sha256:EXAMPLE_LOCAL_BROKER_PUBLIC_FINGERPRINT</p>
-        <p data-name="警告" class="w-full text-muted type-body">替换已有配对前请独立核对这是你当前的保险库。</p>
-      </div>
+      <p data-name="警告" class="w-full text-text type-native-copy">只更新当前用户的代理身份信任，不授予服务器访问权限。已有不同身份的配对会被替换。</p>
       <div data-name="底部操作" class="flex flex-row items-center gap-space-sm w-full justify-end">
-        <sp-use component="按钮" props="样式: 普通" data-name="取消">
+        <sp-use component="按钮" props="样式: 普通" data-name="取消" class="h-field">
           <p data-name="文字">取消</p>
         </sp-use>
-        <sp-use component="按钮" data-name="确认配对">
+        <sp-use component="按钮" data-name="确认配对" class="h-field">
           <p data-name="文字">确认配对</p>
         </sp-use>
       </div>

@@ -17,7 +17,7 @@ func TestWorkspaceChromeOwnsRealTerminalTabs(t *testing.T) {
 	tt := ui.NewTester(a.view, 1280, 900)
 	tt.SetTitleBar(ui.TitleBar{Height: 32, Left: 78, Right: 60})
 	header, ok := tt.Find("全局导航栏")
-	if !ok || header.H != 48 {
+	if !ok || header.H != workspaceTitleBarHeight {
 		t.Fatal("missing compact title bar", header)
 	}
 	// Split workspaces retain global navigation tabs and plain pane headers.

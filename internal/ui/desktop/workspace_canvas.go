@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"sshclient/docs/design"
 	"sshclient/internal/ui/desktop/components"
 )
 
@@ -178,7 +179,7 @@ func (a *app) canvasPaneHeader(c *ui.Context, group *terminalGroup, bounds ui.Re
 	head := components.HeaderBar(c).Height(height).Padding(0, components.PanelInset, 0, 16).Gap(6).
 		Label(tr(c, "画布面板：") + a.workspaceTabTitle(c, tab)).Drag(a.workspaceTabPayload(tab))
 	if a.activeTerminalGroup == group {
-		head.Background(c.Theme().Accent.Alpha(.035))
+		head.Background(ui.Hex(design.Color(c.Theme().Dark, "color-pane-focus")))
 	}
 	head.Children(func() {
 		if tab.session != nil {

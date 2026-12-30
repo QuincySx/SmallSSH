@@ -250,12 +250,12 @@ func TestDetachedDialogsAndTransfersHaveOneOwner(t *testing.T) {
 	}
 	tools.Type("keep this draft")
 	main.Frame()
-	if !a.snippetDetached || main.HasText("保存常用命令对话框") || !tools.HasText("保存常用命令对话框") {
+	if !a.snippetDetached || main.HasText("编辑命令对话框") || !tools.HasText("编辑命令对话框") {
 		t.Fatal("snippet dialog has the wrong owner")
 	}
 	(*windows)[0].Close()
 	main.Frame()
-	if !main.HasText("保存常用命令对话框") || a.snippetForm.Name != "keep this draft" {
+	if !main.HasText("编辑命令对话框") || a.snippetForm.Name != "keep this draft" {
 		t.Fatal("closing the native window discarded an unsaved dialog")
 	}
 	if err := main.Click("取消"); err != nil {

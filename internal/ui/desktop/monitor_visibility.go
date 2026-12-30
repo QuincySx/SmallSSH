@@ -12,6 +12,9 @@ func (a *app) monitorWanted(sess *session) bool {
 	if sess == nil || !a.online || a.page != 1 {
 		return false
 	}
+	if run := a.snippetRun; run != nil && run.target == sess && !run.manualSystem && len(run.command.Variants) > 0 && sess.target.Kind != "docker-terminal" && (sess.stats == nil || sess.stats.Inventory == nil) {
+		return true
+	}
 	mainVisible := a.win == nil || !a.win.IsDestroyed() && a.win.IsVisible()
 	if tool := a.workspaceTools[toolDiagnostics]; tool != nil {
 		return mainVisible && !a.fileExpanded && tool.group.selectedTool == tool && a.workspaceToolSource(tool) == sess

@@ -142,6 +142,10 @@ func (f *Forward) Close() error {
 	})
 	return nil
 }
+
+// Done closes when the listener stops accepting. Close also drains the relays.
+func (f *Forward) Done() <-chan struct{} { return f.done }
+
 func (f *Forward) Wait() error {
 	<-f.done
 	if f.ctx.Err() != nil {

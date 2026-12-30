@@ -38,21 +38,15 @@ type directoryManifest struct {
 // AddDownload reserves a persistent file or directory download. All remote
 // reads remain structured SFTP operations; this never executes an archive tool.
 func (m *Manager) AddDownload(host, local, remote, endpoint, fingerprint string, directory bool, route ...connectcfg.RouteSelection) (Job, error) {
+	return m.AddDownloadContext(context.Background(), host, local, remote, endpoint, fingerprint, directory, route...)
+}
+
+func (m *Manager) AddDownloadContext(ctx context.Context, host, local, remote, endpoint, fingerprint string, directory bool, route ...connectcfg.RouteSelection) (Job, error) {
 	if !path.IsAbs(remote) || path.Clean(remote) != remote || strings.ContainsAny(remote, "\x00\r\n") {
 		return Job{}, errors.New("远程目录需为规范的绝对路径")
 	}
-	j, err := m.Add(host, "download", local, remote, route...)
-	if err != nil {
-		return j, err
-	}
-	release, err := m.lockJob(context.Background(), j.ID)
-	if err != nil {
-		return j, err
-	}
-	defer release()
-	j.Directory, j.Endpoint, j.HostFingerprint = directory, endpoint, fingerprint
-	err = m.save(j)
-	return j, err
+	// Publish the identity and directory flag with the first visible queue entry.
+	return m.add(ctx, Job{Host: host, Direction: "download", Local: local, Remote: remote, Directory: directory, Endpoint: endpoint, HostFingerprint: fingerprint}, route)
 }
 
 // Restrict names to portable single components, including on a case-insensitive

@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -130,21 +129,50 @@ func readJob(r io.Reader, id string) (Job, error) {
 	return j, nil
 }
 func (m *Manager) Add(host, direction, local, remote string, route ...connectcfg.RouteSelection) (Job, error) {
-	if host == "" || (direction != "upload" && direction != "download") {
+	return m.AddContext(context.Background(), host, direction, local, remote, route...)
+}
+
+// AddContext allows a closing session to stop hashing a large upload before it is queued.
+func (m *Manager) AddContext(ctx context.Context, host, direction, local, remote string, route ...connectcfg.RouteSelection) (Job, error) {
+	return m.add(ctx, Job{Host: host, Direction: direction, Local: local, Remote: remote}, route)
+}
+
+// AddUploadContext keeps the selected server identity from the first saved queue entry.
+func (m *Manager) AddUploadContext(ctx context.Context, host, local, remote, endpoint, fingerprint string, route connectcfg.RouteSelection) (Job, error) {
+	return m.add(ctx, Job{Host: host, Direction: "upload", Local: local, Remote: remote, Endpoint: endpoint, HostFingerprint: fingerprint}, []connectcfg.RouteSelection{route})
+}
+
+type uploadHashWriter struct {
+	ctx context.Context
+	io.Writer
+}
+
+func (w uploadHashWriter) Write(p []byte) (int, error) {
+	if err := w.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return w.Writer.Write(p)
+}
+
+func (m *Manager) add(ctx context.Context, j Job, route []connectcfg.RouteSelection) (Job, error) {
+	if err := ctx.Err(); err != nil {
+		return Job{}, err
+	}
+	if j.Host == "" || (j.Direction != "upload" && j.Direction != "download") {
 		return Job{}, errors.New("请选择服务器和传输方向")
 	}
-	abs, e := filepath.Abs(local)
+	abs, e := filepath.Abs(j.Local)
 	if e != nil {
 		return Job{}, e
 	}
-	j := Job{ID: vault.ShortID(), Host: host, Direction: direction, Local: abs, Remote: remote, State: "queued", Created: time.Now().UTC()}
+	j.ID, j.State, j.Created, j.Local = vault.ShortID(), "queued", time.Now().UTC(), abs
 	if len(route) != 0 {
 		j.Route = route[0]
 	}
 	if err := j.Route.Validate(); err != nil {
 		return Job{}, err
 	}
-	if direction == "upload" {
+	if j.Direction == "upload" {
 		f, e := os.Open(abs)
 		if e != nil {
 			return j, e
@@ -159,7 +187,7 @@ func (m *Manager) Add(host, direction, local, remote string, route ...connectcfg
 		}
 		j.Size = st.Size()
 		h := sha256.New()
-		if _, e = io.Copy(h, f); e != nil {
+		if _, e = io.Copy(uploadHashWriter{ctx, h}, f); e != nil {
 			return j, e
 		}
 		j.Hash = hex.EncodeToString(h.Sum(nil))
@@ -174,54 +202,93 @@ func (m *Manager) Add(host, direction, local, remote string, route ...connectcfg
 	if e = localipc.Prepare(m.dir); e != nil {
 		return j, e
 	}
-	release, e := m.lockMetadata(context.Background())
+	release, e := m.lockMetadata(ctx)
 	if e != nil {
 		return j, e
 	}
 	defer release()
+	if e = ctx.Err(); e != nil {
+		return j, e
+	}
 	if e = m.save(j); e != nil {
 		return j, e
 	}
 	return j, nil
 }
+
 func (m *Manager) List() []Job {
-	m.mu.Lock()
-	live := make(map[string]Job, len(m.live))
-	for id, job := range m.live {
-		live[id] = job
+	out, _ := m.ListContext(context.Background())
+	return out
+}
+
+// ListContext allows a desktop session to abandon the scan on lock, including
+// waits for the metadata lock. A partial listing must not replace the last one.
+func (m *Manager) ListContext(ctx context.Context) ([]Job, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	m.mu.Unlock()
 	out := []Job{}
-	entries, _ := os.ReadDir(m.dir)
+	entries, err := os.ReadDir(m.dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return out, err
+	}
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if !e.IsDir() || !validID.MatchString(e.Name()) {
 			continue
 		}
-		j, err := m.read(e.Name())
+		j, err := m.Lookup(ctx, e.Name())
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				m.reclaimTombstone(e.Name())
+				m.reclaimTombstone(ctx, e.Name())
 			}
 			continue
 		}
-		if current, ok := live[j.ID]; ok {
-			j = current
-		} else if j.State == "running" || j.State == "waiting" {
-			if release, e := m.lockJob(context.Background(), j.ID); e == nil {
-				release()
-				j.State = "paused"
-				j.Speed = 0
-				j.Error = "上次传输未完成，可继续"
-			}
+		if j.ParentID == "" {
+			out = append(out, j)
 		}
-		if j.ParentID != "" {
-			continue
-		}
-		out = append(out, j)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
-	return out
+	return out, nil
 }
+
+// Lookup has the same live progress and interrupted-job semantics as List,
+// without reading the directory or unrelated jobs.
+func (m *Manager) Lookup(ctx context.Context, id string) (Job, error) {
+	if err := ctx.Err(); err != nil {
+		return Job{}, err
+	}
+	j, err := m.read(id)
+	if err != nil {
+		return Job{}, err
+	}
+	m.mu.Lock()
+	current, live := m.live[id]
+	m.mu.Unlock()
+	if live {
+		return current, nil
+	}
+	if j.State == "running" || j.State == "waiting" {
+		if release, err := m.lockJob(ctx, id); err == nil {
+			// A writer could have completed between our read and taking the lock.
+			j, err = m.read(id)
+			release()
+			if err != nil {
+				return Job{}, err
+			}
+			if j.State == "running" || j.State == "waiting" {
+				j.State, j.Speed, j.Error = "paused", 0, "上次传输未完成，可继续"
+			}
+		}
+	}
+	return j, ctx.Err()
+}
+
 func (m *Manager) Pause(id string) {
 	if !validID.MatchString(id) {
 		return
@@ -679,6 +746,9 @@ func openPartial(root *os.Root, name string) (*os.File, error) {
 	if e == nil && (!os.SameFile(before, after) || !safePartial(after)) {
 		e = errUnsafePartial
 	}
+	if e == nil {
+		e = checkPartialLinks(f, after)
+	}
 	if e != nil {
 		f.Close()
 		return nil, e
@@ -689,25 +759,7 @@ func openPartial(root *os.Root, name string) (*os.File, error) {
 var errUnsafePartial = errors.New("本地部分文件类型或权限不安全")
 
 func safePartial(st os.FileInfo) bool {
-	if !st.Mode().IsRegular() || runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0 {
-		return false
-	}
-	return linkCount(st) <= 1
-}
-
-// linkCount reads Nlink from the platform stat structure where one exists.
-func linkCount(st os.FileInfo) uint64 {
-	v := reflect.ValueOf(st.Sys())
-	if v.Kind() == reflect.Pointer && !v.IsNil() {
-		v = v.Elem()
-	}
-	if v.Kind() != reflect.Struct {
-		return 1
-	}
-	if n := v.FieldByName("Nlink"); n.IsValid() && n.CanUint() {
-		return n.Uint()
-	}
-	return 1
+	return st.Mode().IsRegular() && (runtime.GOOS == "windows" || st.Mode().Perm()&0077 == 0)
 }
 
 type countWriter struct {

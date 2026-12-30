@@ -10,6 +10,20 @@ import (
 	"sshclient/internal/core/vault"
 )
 
+// System1Judge is the optional local System 1 adapter reserved for WP4.
+// WP1 leaves it unset on the approval manager.
+type System1Judge = approval.System1Judge
+
+// SetSystem1Judge installs or clears the optional local System 1 adapter on the
+// approval manager. Only smallsshd / daemon code should call this; frontends
+// must never import the inference adapter package.
+func (s *Server) SetSystem1Judge(judge System1Judge) {
+	if s == nil || s.auth.approvals == nil {
+		return
+	}
+	s.auth.approvals.SetSystem1Judge(judge)
+}
+
 var errAuditUnavailable = errors.New("审计不可用，授权已撤销；请修复审计存储后重新解锁")
 
 func (s *Server) failAudit(err error) error {
@@ -27,6 +41,12 @@ func (s *Server) checkAutomation(p vault.Profile, op approval.Operation, parent 
 			if permission == "guarded" || permission == approval.MaintenancePermission {
 				if err = accesspolicy.CheckGuarded(op); err != nil {
 					return s.recordRefusal(op, parent, accesspolicy.Reason(err), p.Name, err, peers...)
+				}
+			}
+			if permission == "guarded" {
+				if reason := s.auth.approvals.GuardedContextHighReason(parent, op); reason != "" {
+					err := fmt.Errorf("%w：%s", accesspolicy.ErrHighRisk, reason)
+					return s.recordRefusal(op, parent, "high_risk_operation", p.Name, err, peers...)
 				}
 			}
 		}
@@ -86,7 +106,32 @@ func (s *Server) auditCompletion(r *approval.Request, outcome string, code *int)
 	if err := s.telemetry.audit.writeOutcome("ended", r, name, outcome, code); err != nil {
 		return s.failAudit(err)
 	}
+	s.recordGuardedOutcome(r, outcome, code)
 	return nil
+}
+
+func (s *Server) recordGuardedOutcome(r *approval.Request, outcome string, code *int) {
+	if r == nil || r.ParentID == "" {
+		return
+	}
+	mapped := "err"
+	exit := 1
+	if code != nil {
+		exit = *code
+	}
+	switch outcome {
+	case "success":
+		mapped = "ok"
+		if code == nil {
+			exit = 0
+		}
+	case "failed", "cancelled", "unknown":
+		mapped = "err"
+		if code == nil {
+			exit = 1
+		}
+	}
+	s.auth.approvals.RecordOutcome(r.ParentID, r.Operation, mapped, exit)
 }
 
 func (s *Server) auditExpiries() {
@@ -208,19 +253,20 @@ func ownerProfileRequest(id, kind, host string, peer approval.Peer) approval.Req
 
 // auditedOwnerChange records the attempt before apply and its outcome after,
 // so a change the log cannot hold is never made.
-func (s *Server) auditedOwnerChange(r approval.Request, apply func() error) error {
+func (s *Server) auditedOwnerChange(r approval.Request, apply, afterCommit func() error) error {
 	if err := s.auditRequest("workspace_write", &r); err != nil {
 		return err
 	}
 	applyErr := apply()
 	outcome := "success"
-	if applyErr != nil {
+	if !vault.WriteApplied(applyErr) {
 		outcome = "failed"
 	}
-	if err := s.auditCompletion(&r, outcome, nil); err != nil {
-		return err
+	auditErr := s.auditCompletion(&r, outcome, nil)
+	if vault.WriteApplied(applyErr) {
+		return errors.Join(applyErr, auditErr, afterCommit())
 	}
-	return applyErr
+	return errors.Join(applyErr, auditErr)
 }
 
 func policyDenial(err error) bool {

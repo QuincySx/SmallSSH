@@ -54,8 +54,9 @@ type Arg struct {
 
 // A Variant replaces the default body on one system.
 type Variant struct {
-	OS   string `json:"os"`
-	Body string `json:"body"`
+	OS      string `json:"os"`
+	Version string `json:"version,omitempty"`
+	Body    string `json:"body"`
 }
 
 // Command shares the encrypted vault payload; bodies may contain secrets.
@@ -78,6 +79,10 @@ func (c Command) Clone() Command {
 	c.Args = append([]Arg(nil), c.Args...)
 	c.History = append([]InputHistory(nil), c.History...)
 	for i := range c.History {
+		if g := c.History[i].Set; g != nil {
+			copied := g.Clone()
+			c.History[i].Set = &copied
+		}
 		c.History[i].Values = append([]string(nil), c.History[i].Values...)
 	}
 	return c
@@ -88,7 +93,11 @@ var placeholder = regexp.MustCompile(`\$(?:\{([1-9][0-9]*)\}|([1-9][0-9]*))`)
 // SystemKeys lists the systems a variant may target, in menu order. The
 // default body is not a variant.
 func SystemKeys() []string {
-	return []string{OSDebian, OSRedHat, OSSUSE, OSArch, OSAlpine, OSMacOS, OSWindows}
+	keys := []string{OSDebian, OSRedHat, OSSUSE, OSArch, OSAlpine, OSMacOS, OSWindows}
+	for _, d := range distributions {
+		keys = append(keys, d.key)
+	}
+	return keys
 }
 
 func knownSystem(key string) bool {
@@ -130,7 +139,7 @@ func placeholders(body string) []int {
 func BodyFor(command Command, system string) (string, bool) {
 	if system != "" && system != OSDefault {
 		for _, variant := range command.Variants {
-			if variant.OS == system && strings.TrimSpace(variant.Body) != "" {
+			if systemKey(variant.OS, variant.Version) == system && strings.TrimSpace(variant.Body) != "" {
 				return variant.Body, true
 			}
 		}
@@ -142,40 +151,17 @@ func BodyFor(command Command, system string) (string, bool) {
 // placeholders in the editor, not choices at run time.
 func Options(command Command) []string {
 	var out []string
-	seen := map[string]bool{}
 	if strings.TrimSpace(command.Body) != "" {
 		out = append(out, OSDefault)
-		seen[OSDefault] = true
 	}
 	for _, system := range SystemKeys() {
 		for _, variant := range command.Variants {
-			if variant.OS == system && strings.TrimSpace(variant.Body) != "" && !seen[system] {
-				out = append(out, system)
-				seen[system] = true
+			if variant.OS == system && strings.TrimSpace(variant.Body) != "" {
+				out = append(out, systemKey(system, variant.Version))
 			}
 		}
 	}
 	return out
-}
-
-// ChooseSystem prefers the detected system, then the default body, then the
-// first available variant.
-func ChooseSystem(command Command, detected string) string {
-	options := Options(command)
-	if detected != "" {
-		for _, option := range options {
-			if option == detected {
-				return detected
-			}
-		}
-	}
-	if strings.TrimSpace(command.Body) != "" {
-		return OSDefault
-	}
-	if len(options) > 0 {
-		return options[0]
-	}
-	return ""
 }
 
 // PresetValues returns the configured defaults for the body chosen for
@@ -273,7 +259,11 @@ func Render(command Command, system string, values []string) (string, error) {
 	}
 	args := ArgsFor(command, system)
 	filled := make([]string, len(args))
+	used := UsedArgs(command, system)
 	for i, arg := range args {
+		if !used[i] {
+			continue
+		}
 		value := ""
 		if i < len(values) {
 			value = values[i]
@@ -318,10 +308,14 @@ func Validate(command Command) error {
 		if !knownSystem(variant.OS) {
 			return errors.New("系统类型无效")
 		}
-		if seen[variant.OS] {
-			return errors.New("同一系统只能有一个版本")
+		key := systemKey(variant.OS, variant.Version)
+		if !ValidSystemKey(key) {
+			return errors.New("系统版本请使用点分数字，例如 22.04")
 		}
-		seen[variant.OS] = true
+		if seen[key] {
+			return errors.New("同一系统和版本只能有一个模板")
+		}
+		seen[key] = true
 		if len(variant.Body) > MaxBody || !utf8.ValidString(variant.Body) || strings.ContainsAny(variant.Body, "\x00\x1b") {
 			return fmt.Errorf("命令内容最多 %d 字节，不允许控制序列", MaxBody/1024)
 		}

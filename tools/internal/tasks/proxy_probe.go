@@ -102,7 +102,7 @@ func runProxyProbe(args []string) error {
 		for _, profile := range []struct{ name, tags string }{
 			{"baseline", "probe_baseline"},
 			{"outbound", "with_utls"},
-			{"outbound-hy2", project.RuntimeTags}, // the tags the app ships with
+			{"outbound-hy2", project.ProxyTransportTags}, // the tags the app ships with
 		} {
 			directory := filepath.Join(work, target.goos+"-"+target.goarch)
 			if err := os.MkdirAll(directory, 0755); err != nil {

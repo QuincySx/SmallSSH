@@ -38,6 +38,7 @@ type AuditEvent struct {
 	Executable      string `json:"executable,omitempty"`
 	ProcessInstance string `json:"processInstance,omitempty"`
 	ExecutableID    string `json:"executableId,omitempty"`
+	AppID           string `json:"appId,omitempty"`
 	ID              string `json:"id"`
 	Time            int64  `json:"time"`
 	Event           string `json:"event"`

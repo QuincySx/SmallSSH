@@ -11,11 +11,15 @@ import (
 )
 
 func (a *app) savedRouteImport(c *ui.Context, s *savedRouteEditor) {
-	if proxyconfig.Supported(s.value.Proxy.Mode) && !s.reimport && len(s.nodes) == 0 {
+	if !proxyconfig.CoreAvailable || (proxyconfig.Supported(s.value.Proxy.Mode) && !s.reimport && len(s.nodes) == 0) {
 		ui.Column(c).FillWidth().Padding(12).Gap(6).Radius(8).Border(1, c.Theme().Border).Children(func() {
 			ui.Text(c, proxyconfig.Label(s.value.Proxy.Mode)).FontSize(13).Bold().FillWidth()
 			ui.Text(c, s.value.Proxy.Address).FontSize(12).FillWidth()
 		})
+		if !proxyconfig.CoreAvailable {
+			ui.Text(c, tr(c, proxyconfig.CoreRequiredMessage)).FontSize(12).FillWidth().TextColor(c.Theme().TextMuted)
+			return
+		}
 		ui.Row(c).FillWidth().Children(func() {
 			if components.Button(c, tr(c, "重新导入节点")).Clicked() {
 				s.reimport = true

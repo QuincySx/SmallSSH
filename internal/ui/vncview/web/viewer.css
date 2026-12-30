@@ -1,6 +1,6 @@
-:root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#29313d;background:#f4f4f7;--surface:#fff;--border:#e1e3e9;--muted:#697386;--accent:#7156ce;--selected:#7156ce12}
+:root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#29313d;background:#f3f4f7;--surface:#fff;--border:#e2e5eb;--muted:#697386;--accent:#7156ce;--selected:#7156ce12}
 *{box-sizing:border-box}
-body{margin:0;height:100vh;display:flex;padding:4px;gap:4px;overflow:hidden}
+body{margin:0;height:100vh;display:flex;padding:0;gap:0;overflow:hidden}
 [hidden]{display:none!important}
 button,input{font:inherit;color:inherit}
 button{border:1px solid var(--border);border-radius:8px;padding:7px 10px;background:transparent;cursor:pointer}
@@ -10,8 +10,8 @@ button:hover:not(:disabled){background:var(--selected)}
 button[aria-pressed=true]{background:var(--selected);color:var(--accent);border-color:var(--accent)}
 input[type=checkbox]{accent-color:var(--accent)}
 .primary{background:var(--accent);border-color:var(--accent);color:#fff}
-#screen{flex:1;min-width:0;min-height:0;overflow:auto;border-radius:8px;background:#20232a}
-#toolbar{width:40px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px;background:var(--surface);border-radius:8px}
+#screen{flex:1;min-width:0;min-height:0;overflow:auto;border-radius:12px 0 0 12px;background:#20232a}
+#toolbar{width:40px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px;background:var(--surface);border:1px solid var(--border);border-left:0;border-radius:0 12px 12px 0}
 #toolbar-primary{display:flex;flex-direction:column;gap:4px}
 #connection-indicator{width:6px;height:6px;flex:none;margin:9px 0;border-radius:50%;background:var(--muted)}
 body[data-state=connected] #connection-indicator{background:#23876e}
@@ -26,8 +26,8 @@ body[data-state=failed] #connection-indicator{background:#b33d39}
 .icon-toggle:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 .tool-label{display:none}
 #keyboard-toggle[data-held=true]{background:var(--selected);color:var(--accent)}
-.popover{position:fixed;z-index:2;right:48px;top:4px;width:min(280px,calc(100vw - 56px));max-height:calc(100vh - 8px);overflow:auto;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 32px #0003}
-#more-panel{top:auto;bottom:4px;width:min(232px,calc(100vw - 56px));padding:6px}
+.popover{position:fixed;z-index:2;right:48px;top:8px;width:min(280px,calc(100vw - 56px));max-height:calc(100vh - 16px);overflow:auto;padding:12px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 8px 32px #0003}
+#more-panel{top:auto;bottom:8px;width:min(232px,calc(100vw - 56px));padding:6px}
 #status{display:block;padding:8px;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 body[data-state=failed] #status{color:#b33d39}
 #more-panel .tool{width:100%;justify-content:flex-start;gap:8px;padding:0 8px}
@@ -50,4 +50,4 @@ input:not([type=checkbox]){height:36px;width:100%;padding:6px 10px;border:1px so
 .remember{flex-direction:row;align-items:center}
 .remember input{width:auto}
 code{display:block;overflow-wrap:anywhere;font-size:12px;line-height:1.6}
-@media(prefers-color-scheme:dark){:root{color:#e6e7ed;background:#15171c;--surface:#20232a;--border:#363a46;--muted:#a4a8b5;--accent:#bba9ff;--selected:#a28be51a}.primary{background:#7156ce;border-color:#7156ce}#screen{background:#15171c}body[data-state=failed] #status{color:#ff9c94}}
+@media(prefers-color-scheme:dark){:root{color:#e6e7ed;background:#14161b;--surface:#1c1f26;--border:#303640;--muted:#a4a8b5;--accent:#bba9ff;--selected:#a28be51a}.primary{background:#7156ce;border-color:#7156ce}#screen{background:#14161b;border:1px solid var(--border);border-right:0}#toolbar{border-left:1px solid var(--border)}body[data-state=failed] #status{color:#ff9c94}}

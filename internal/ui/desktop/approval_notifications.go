@@ -31,7 +31,18 @@ func (a *app) markApprovalHandled(r approval.Request) {
 // approved here, and a request marked as shown is not repeated if the owner
 // dismisses it (it remains visible in the authorization center).
 func (a *app) nextApprovalPopup(now time.Time) (approval.Request, bool) {
-	if !a.online || !a.startup.mayPopup() || a.presence.backgrounded || a.connection.phase != "" || a.prompt.open || a.inlineApproval != nil || a.approvalWin != nil {
+	if !a.online || !a.startup.mayPopup() || a.presence.quitting || a.approvalWin != nil {
+		return approval.Request{}, false
+	}
+	if a.inlineApproval != nil && (a.inlineApproval.busy || a.inlineApproval.submitting) {
+		return approval.Request{}, false
+	}
+	// A dialog parked behind another app cannot present an owner decision.
+	// Defer to the workbench only while the owner is actually using it.
+	if a.departure != nil {
+		return approval.Request{}, false
+	}
+	if (a.connection.phase != "" || a.prompt.open || a.inlineApproval != nil) && !a.presence.backgrounded && a.isActive() {
 		return approval.Request{}, false
 	}
 	if a.notified == nil {

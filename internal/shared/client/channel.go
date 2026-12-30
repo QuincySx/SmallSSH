@@ -147,6 +147,14 @@ func (h *requestChannel) register(r protocol.Message) error {
 
 func (c Client) request(ctx context.Context, q protocol.Message) (protocol.Message, error) {
 	h, err := c.newChannel(ctx)
+	if err != nil && q.Action == "request" && errors.Is(err, localipc.ErrBrokerUnavailable) && (q.Operation.Kind == "grant" || q.Operation.Kind == "exec") {
+		id, waitErr := c.waitForGrantUnlock(ctx, q.Operation, err)
+		if waitErr != nil {
+			return protocol.Message{}, waitErr
+		}
+		q.Operation.UnlockIntent = id
+		h, err = c.newChannel(ctx)
+	}
 	if err != nil {
 		if q.Action == "request" && errors.Is(err, localipc.ErrBrokerUnavailable) {
 			err = c.notifyVaultLocked(ctx, err)

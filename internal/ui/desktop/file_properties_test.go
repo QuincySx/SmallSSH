@@ -119,10 +119,18 @@ func TestLocalPropertiesSaveUsesOriginalFileAndClosesOnlyOnSuccess(t *testing.T)
 	if err := tt.Click("保存属性"); err != nil {
 		t.Fatal(err)
 	}
-	pumpFileUpdates(t, updates, func() bool { return !s.saving })
-	if a.prompt.open {
-		t.Fatal("successful property save kept dialog open", s.error)
+	if a.busy || !s.saving {
+		t.Fatal("property save must be local to the file")
 	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	a.ask("Another action", "", "", "", "", "OK", func(string) {})
+	pumpFileUpdates(t, updates, func() bool { return !s.saving })
+	if !a.prompt.open || a.prompt.title != "Another action" {
+		t.Fatal("a finished property save closed a newer dialog")
+	}
+	a.prompt = promptState{}
 	st, err := os.Stat(name)
 	if err != nil || st.Mode().Perm() != 0640 {
 		t.Fatal(st, err)
@@ -180,7 +188,7 @@ func TestTreeDeleteEmptyLocalDirectoryThroughConfirmation(t *testing.T) {
 	if err := tt.Click("删除"); err != nil {
 		t.Fatal(err)
 	}
-	pumpFileUpdates(t, updates, func() bool { return !a.busy })
+	pumpFileUpdates(t, updates, func() bool { return len(a.removing) == 0 })
 	if _, err := os.Stat(folder); !os.IsNotExist(err) {
 		t.Fatal("empty directory not removed", err, a.status)
 	}
@@ -199,7 +207,7 @@ func TestDirectoryMutationRebasesAllMatchingBrowsersAndDropsStaleDescendants(t *
 		a.applyDirectory(b, false, "/srv/site", []sshconn.File{{Name: "child", Directory: true}}, 0, false)
 		a.applyDirectory(b, false, "/srv/site/child", nil, 0, true)
 	}
-	a.fileMutationCompleted("a", first.browser(), "/srv", "rename", "/srv/site", "/srv/renamed", 0, true)
+	a.fileMutationCompleted(fileTarget{host: "a"}, first.browser(), "/srv", "rename", "/srv/site", "/srv/renamed", 0, true)
 	for _, p := range []*filePane{first, second} {
 		b := p.browser()
 		if b.dir != "/srv/renamed/child" || b.address != b.dir {
@@ -214,7 +222,7 @@ func TestDirectoryMutationRebasesAllMatchingBrowsersAndDropsStaleDescendants(t *
 			}
 		}
 	}
-	a.fileMutationCompleted("a", first.browser(), "/srv", "remove", "/srv/renamed", "", 0, true)
+	a.fileMutationCompleted(fileTarget{host: "a"}, first.browser(), "/srv", "remove", "/srv/renamed", "", 0, true)
 	if first.browser().dir != "/srv" || second.browser().dir != "/srv" || other.dir != "/srv/b" {
 		t.Fatal("removed-directory fallback affected wrong browser")
 	}
@@ -284,7 +292,7 @@ func TestDirectoryMoveInvalidatesDestinationOnlyCache(t *testing.T) {
 	b := second.browser()
 	clear(b.cache)
 	a.applyDirectory(b, false, "/destination", []sshconn.File{{Name: "existing", Directory: true}}, 0, true)
-	a.fileMutationCompleted("a", first.browser(), "/source", "rename", "/source/folder", "/destination/folder", 0, true)
+	a.fileMutationCompleted(fileTarget{host: "a"}, first.browser(), "/source", "rename", "/source/folder", "/destination/folder", 0, true)
 	if _, cached := b.cache["/destination"]; cached || b.dir != "/destination" {
 		t.Fatal("destination-only cache remained stale or changed location")
 	}

@@ -98,7 +98,7 @@ func (s *Server) admitRun(w *localipc.Wire, q Message, channel *callerChannel) *
 	}
 	if !s.ownsRequest(channel, q.ID) {
 		unlockOwner()
-		reject(s.recordAuthorityFailure(approval.Operation{Kind: "run"}, q.ID, "invalid_authority", approval.ErrDenied))
+		reject(s.recordAuthorityFailure(approval.Operation{Kind: "run"}, q.ID, "invalid_authority", approval.ErrDenied, channel.peer))
 		return nil
 	}
 	ctx, op, cancel, e := s.auth.approvals.Start(channel.ctx, q.ID, q.Ticket)
@@ -110,7 +110,7 @@ func (s *Server) admitRun(w *localipc.Wire, q Message, channel *callerChannel) *
 			attempt.Host = known.Operation.Host
 			parent = known.ParentID
 		}
-		reject(s.recordAuthorityFailure(attempt, parent, "invalid_authority", e))
+		reject(s.recordAuthorityFailure(attempt, parent, "invalid_authority", e, channel.peer))
 		return nil
 	}
 	// The operation exists from here: every refusal must also end it.
@@ -283,7 +283,8 @@ func (x *execution) startInput() {
 				x.cancel()
 				return
 			}
-			if !streamInput || !x.inputReady.Load() {
+			endTunnel := kind == "tunnel" && message.Action == "end"
+			if (!streamInput && !endTunnel) || !x.inputReady.Load() {
 				x.cancel()
 				return
 			}
@@ -388,7 +389,7 @@ func (x *execution) enforcePolicy() error {
 			if !ok {
 				var err error
 				if cached, err = c.ResolveProtectedRoots(ctx, roots); err != nil {
-					return s.recordRefusal(op, r.ParentID, "protected_path", p.Name, err)
+					return s.recordRefusal(op, r.ParentID, "protected_path", p.Name, err, r.Peer)
 				}
 				s.engine.roots.put(key, cached)
 			}
@@ -401,7 +402,7 @@ func (x *execution) enforcePolicy() error {
 				return err
 			}
 			if err := c.CheckProtectedPathsCanonical(ctx, paths, roots, canonical); err != nil {
-				return s.recordRefusal(op, r.ParentID, "protected_path", p.Name, err)
+				return s.recordRefusal(op, r.ParentID, "protected_path", p.Name, err, r.Peer)
 			}
 		}
 		if paths := accesspolicy.ReadPaths(op); len(paths) > 0 {
@@ -409,7 +410,7 @@ func (x *execution) enforcePolicy() error {
 				return err
 			}
 			if err := c.CheckProtectedReadPathsCanonical(ctx, paths, roots, canonical); err != nil {
-				return s.recordRefusal(op, r.ParentID, "protected_path", p.Name, err)
+				return s.recordRefusal(op, r.ParentID, "protected_path", p.Name, err, r.Peer)
 			}
 		}
 	}
@@ -429,7 +430,7 @@ func (x *execution) enforcePolicy() error {
 			err = c.CheckAllowedPaths(ctx, mutationPaths, writeRoot)
 		}
 		if err != nil {
-			return s.recordRefusal(op, r.ParentID, "scope_denied", p.Name, err)
+			return s.recordRefusal(op, r.ParentID, "scope_denied", p.Name, err, r.Peer)
 		}
 	}
 	return nil
@@ -521,9 +522,20 @@ func (x *execution) listenAddress() string {
 }
 
 func (x *execution) serveTunnel() {
-	if e := x.forward.Wait(); e != nil && x.ctx.Err() == nil {
-		x.fail(e)
-		return
+	select {
+	case <-x.forward.Done():
+		if e := x.forward.Wait(); e != nil && x.ctx.Err() == nil {
+			x.fail(e)
+			return
+		}
+	case _, ok := <-x.input:
+		// Only an explicit end on this tunnel's own ready stream gets
+		// an acknowledgement. EOF and revocation still cancel promptly.
+		if !ok || x.ctx.Err() != nil {
+			return
+		}
+		x.closeResources()
+		x.forward = nil
 	}
 	_ = x.finish(Message{Action: "done"})
 }

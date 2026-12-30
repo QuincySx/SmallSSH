@@ -152,3 +152,57 @@ func TestParameterHistoryOptOutDefinitionChangesAndStaleWriters(t *testing.T) {
 		t.Fatal("oversized or multiline history was retained")
 	}
 }
+
+func TestNamedParameterSetSurvivesReopenAndPartialTemplateUpdate(t *testing.T) {
+	pass := []byte("synthetic named set password")
+	file := filepath.Join(t.TempDir(), "vault.json")
+	v, err := vault.New(pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	if err := vault.Save(file, v, true); err != nil {
+		t.Fatal(err)
+	}
+	command := snippet.Command{ID: "echo", Name: "echo", Body: "echo $1 $2", Args: []snippet.Arg{{Name: "service"}, {Name: "node"}},
+		Variants: []snippet.Variant{{OS: "ubuntu", Version: "24.04", Body: "echo $2"}}}
+	if err := v.SaveSnippet(file, command, false); err != nil {
+		t.Fatal(err)
+	}
+	target := strings.Repeat("a", 64)
+	const name = "Synthetic production group"
+	if err := v.SaveNamedParameterSet(file, command, target, snippet.OSDefault, name, []string{"saved-service", "node-a"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SaveNamedParameterSet(file, command, target, "ubuntu@24.04", name, []string{"unused", "node-b"}, false); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || bytes.Contains(data, []byte(name)) || bytes.Contains(data, []byte("saved-service")) {
+		t.Fatal("named input leaked from encrypted vault", err)
+	}
+	reopened, err := vault.Read(file, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	other := strings.Repeat("b", 64)
+	sets := reopened.ParameterSets(command.ID, other, snippet.OSDefault)
+	if len(sets) != 1 || sets[0].Name != name || !reflect.DeepEqual(sets[0].Values, map[int]string{0: "saved-service", 1: "node-b"}) {
+		t.Fatal("updating one variant lost another variant's field", sets)
+	}
+	if reopened.Snippets()[0].History != nil {
+		t.Fatal("list exposed named parameter set contents")
+	}
+	changed := command.Clone()
+	changed.Args[0].NoHistory = true
+	if err := reopened.SaveSnippet(file, changed, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.SaveNamedParameterSet(file, command, target, snippet.OSDefault, name, []string{"stale", "node"}, false); err == nil {
+		t.Fatal("a stale edit restored opted-out inputs")
+	}
+	if groups := reopened.ParameterSets(command.ID, target, snippet.OSDefault); len(groups) != 0 {
+		t.Fatal("stale group survived the privacy change", groups)
+	}
+}

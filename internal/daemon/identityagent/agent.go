@@ -48,6 +48,7 @@ type command struct {
 	ProcessInstance string `json:"processInstance,omitempty"`
 	ExecutableID    string `json:"executableId,omitempty"`
 	AppID           string `json:"appId,omitempty"`
+	Executable      string `json:"executable,omitempty"`
 	LeaseID         string `json:"leaseId,omitempty"`
 	IdleSeconds     int    `json:"idleSeconds"`
 }
@@ -288,7 +289,7 @@ func (a *connectionAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags ag
 	}
 	digest := sha256.Sum256(data)
 	target := signingTarget(data, key)
-	event := SignEvent{ID: hex.EncodeToString(identifier[:]), Event: "ssh_requested", Fingerprint: ssh.FingerprintSHA256(key), Target: target.Label, Batch: target.Batch, DataHash: hex.EncodeToString(digest[:]), PeerPID: a.peer.PID, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID, Bundle: a.peer.AppID}
+	event := SignEvent{ID: hex.EncodeToString(identifier[:]), Event: "ssh_requested", Fingerprint: ssh.FingerprintSHA256(key), Target: target.Label, Batch: target.Batch, DataHash: hex.EncodeToString(digest[:]), PeerPID: a.peer.PID, Executable: a.peer.Path, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID, Bundle: a.peer.AppID}
 	if a.server.audit != nil {
 		if err := a.server.audit(&event); err != nil {
 			return nil, err
@@ -335,7 +336,7 @@ func (a *connectionAgent) SignWithFlags(key ssh.PublicKey, data []byte, flags ag
 	r, err = a.server.backend.call(ctx, command{
 		Action: "sign", Key: id, Data: append([]byte(nil), data...), PID: a.peer.PID,
 		Target: target.Label, TargetKind: target.Kind, TargetDetail: target.Detail, TargetHost: target.Host,
-		Batch: target.Batch, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID, AppID: a.peer.AppID,
+		Batch: target.Batch, Executable: a.peer.Path, ProcessInstance: a.peer.Instance, ExecutableID: a.peer.CodeID, AppID: a.peer.AppID,
 	})
 	if err != nil {
 		return nil, err

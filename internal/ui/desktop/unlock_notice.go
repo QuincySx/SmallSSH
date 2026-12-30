@@ -14,19 +14,30 @@ func (a *app) pollUnlockNotice(epoch uint64, reader *client.ServiceStatusReader)
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, time.Second)
 	defer cancel()
-	if reader == nil {
+	fresh := reader == nil
+	if fresh {
 		var err error
 		reader, err = a.unlockService.OpenStatusReader(ctx)
 		if err != nil {
 			return nil
 		}
 	}
+	previous := reader.LockedGrant()
 	status, err := reader.Status(ctx)
 	if err != nil {
 		reader.Close()
+		a.postUI(func() {
+			if !a.busy {
+				a.setLockedGrant(epoch, nil)
+			}
+		})
 		return nil
 	}
-	if status.State == protocol.ServiceStateLocked && status.UnlockNoticeUntil != nil {
+	if status.State == protocol.ServiceStateLocked && (fresh || reader.LockedGrant() != nil || previous != nil) {
+		grant := reader.LockedGrant()
+		a.postUI(func() { a.setLockedGrant(epoch, grant) })
+	}
+	if status.State == protocol.ServiceStateLocked && reader.LockedGrant() == nil && status.UnlockNoticeUntil != nil {
 		a.postUI(func() { a.showUnlockNotice(epoch, *status.UnlockNoticeUntil, time.Now()) })
 	}
 	return reader
@@ -38,7 +49,7 @@ func (a *app) showUnlockNotice(epoch uint64, until, now time.Time) {
 		return
 	}
 	a.lastUnlockNotice = until
-	if a.presence.effects.mainNeedsRestore() || !a.isActive() {
-		a.showFromPresence()
+	if a.lockedGrant != nil || a.presence.effects.mainNeedsRestore() || !a.isActive() {
+		a.presence.effects.showUnlockPanel()
 	}
 }

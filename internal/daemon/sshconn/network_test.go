@@ -3,9 +3,11 @@ package sshconn
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -81,12 +83,24 @@ func TestSSHTunnelsCarryTrafficAndCloseAcceptedSockets(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("forward ignored cancellation")
 			}
-			if c, e := net.DialTimeout("tcp", forward.Address(), 100*time.Millisecond); e == nil {
-				c.Close()
-				t.Fatal("cancelled listener stayed open")
+			socket.SetReadDeadline(time.Now().Add(time.Second))
+			n, readErr := socket.Read(b)
+			if n != 0 || readErr == nil || errors.Is(readErr, os.ErrDeadlineExceeded) {
+				t.Fatal("accepted tunnel connection survived cancellation", n, readErr)
 			}
-			if n, e := socket.Read(b); e == nil || n != 0 {
-				t.Fatal("accepted tunnel connection survived cancellation", n, e)
+			// The remote server removes its listener after it sees SSH disconnect.
+			// Local and SOCKS listeners must already be closed when Close returns.
+			deadline := time.Now().Add(time.Second)
+			for {
+				c, err := net.DialTimeout("tcp", forward.Address(), 100*time.Millisecond)
+				if err != nil {
+					break
+				}
+				c.Close()
+				if kind != "remote" || time.Now().After(deadline) {
+					t.Fatal("cancelled listener stayed open")
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
 		})
 	}
@@ -141,11 +155,14 @@ func TestSSHProxyFailureNeverFallsBackToDirect(t *testing.T) {
 	}
 }
 func TestSSHKeepaliveDetectsAnUnresponsivePeer(t *testing.T) {
+	prevUnit := keepaliveUnit
+	keepaliveUnit = 40 * time.Millisecond
+	defer func() { keepaliveUnit = prevUnit }()
 	fixture := testserver.NewWithStalledKeepalive(t)
 	profile := fixture.Profile()
 	profile.Network.KeepaliveSeconds = 5
 	profile.Network.KeepaliveFailures = 1
-	ctx, cancel := context.WithTimeout(context.Background(), 13*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c, e := Dial(ctx, profile)
 	if e != nil {

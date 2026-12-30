@@ -25,6 +25,10 @@ func (a *app) currentDialogHost() dialogHost {
 }
 
 func (a *app) promptForHost(c *ui.Context, host dialogHost) {
+	if a.departure != nil {
+		a.departureDialog(c, host)
+		return
+	}
 	a.showNextUploadConflict()
 	owner := a.prompt.host
 	if owner == dialogHostMain && a.prompt.detached && a.toolsDetached && !a.toolsHidden {

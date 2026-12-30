@@ -63,11 +63,17 @@ func DialRoute(ctx context.Context, route []vault.Profile) (*Client, error) {
 	}
 	return parent, nil
 }
+
+var (
+	defaultHandshakeTimeout = 15 * time.Second
+	keepaliveUnit           = time.Second
+)
+
 func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, error) {
 	if err := vault.Validate(p); err != nil {
 		return nil, err
 	}
-	handshakeTimeout := 15 * time.Second
+	handshakeTimeout := defaultHandshakeTimeout
 	if p.Auth == "managed" {
 		handshakeTimeout = 2 * time.Minute
 	}
@@ -133,7 +139,7 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 		closeAuth = sync.OnceFunc(func() { authResource.Close() })
 	}
 	addr := net.JoinHostPort(p.Host, fmt.Sprint(p.Port))
-	cfg := &ssh.ClientConfig{User: p.User, Auth: []ssh.AuthMethod{auth}, Timeout: 15 * time.Second, HostKeyAlgorithms: preferHostKeyAlgorithm(p.HostKeyAlgorithm),
+	cfg := &ssh.ClientConfig{User: p.User, Auth: []ssh.AuthMethod{auth}, Timeout: handshakeTimeout, HostKeyAlgorithms: preferHostKeyAlgorithm(p.HostKeyAlgorithm),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if ssh.FingerprintSHA256(key) != p.Fingerprint {
 				return sshdata.ErrHostKeyMismatch
@@ -244,7 +250,7 @@ func (c *Client) keepalive(settings connectcfg.Network) {
 	if settings.KeepaliveSeconds == 0 {
 		return
 	}
-	interval := time.Duration(settings.KeepaliveSeconds) * time.Second
+	interval := time.Duration(settings.KeepaliveSeconds) * keepaliveUnit
 	failures := settings.KeepaliveFailures
 	if failures == 0 {
 		failures = 3

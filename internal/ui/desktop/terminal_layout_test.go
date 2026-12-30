@@ -186,7 +186,8 @@ func TestNewTerminalSplitAuthenticatesThroughBrokerAndCreatesSeparatePTY(t *test
 		t.Fatal(err)
 	}
 	h.a.page, h.a.selected = 1, p.ID
-	h.a.connections = []vault.Summary{{ID: p.ID, Name: "Loopback", Host: p.Host, Port: p.Port, User: p.User}}
+	h.a.connections = h.server.OwnerVault().Summaries()
+	h.a.connections[0].Name = "Loopback"
 	h.ui = ui.NewTester(h.a.view, 1100, 760)
 	h.a.openShell()
 	h.wait(func() bool { return readyTerminalCount(h.a) == 1 })
@@ -418,7 +419,8 @@ func TestNewTerminalTabCompletionRespectsLaterTerminalEditorAndPageSelection(t *
 		t.Fatal(err)
 	}
 	h.a.page, h.a.selected = 1, p.ID
-	h.a.connections = []vault.Summary{{ID: p.ID, Name: "Loopback", Host: p.Host, Port: p.Port, User: p.User}}
+	h.a.connections = h.server.OwnerVault().Summaries()
+	h.a.connections[0].Name = "Loopback"
 	h.ui = ui.NewTester(h.a.view, 1100, 760)
 	h.a.openShell()
 	h.wait(func() bool { return readyTerminalCount(h.a) == 1 })

@@ -27,7 +27,7 @@ func TestLoadingAndDirectoryTransferSnapshotsWithoutWindows(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, variant := range []string{"server-loading", "server-error", "file-loading", "file-error", "directory-scanning", "directory-downloading"} {
+	for _, variant := range []string{"server-loading", "server-error", "file-loading", "file-error", "file-saving", "directory-scanning", "directory-downloading"} {
 		for _, width := range []int{560, 1100} {
 			t.Run(variant+"-"+fmt.Sprint(width), func(t *testing.T) {
 				a := &app{ctx: context.Background(), online: true, page: 1, appConnections: appConnections{sidebarHidden: true, connections: []vault.Summary{{ID: "demo", Name: "演示服务器", User: "demo", Host: "192.0.2.10"}}}, appLayout: appLayout{toolsHidden: true}}
@@ -41,10 +41,16 @@ func TestLoadingAndDirectoryTransferSnapshotsWithoutWindows(t *testing.T) {
 						s.connectionState, s.connectionError, s.closed = "error", "连接超时，请检查网络后重试", true
 						want = "重试连接"
 					}
+				case "file-saving":
+					a.installEditor("demo", "/srv/example/settings.conf", "port = 22", "")
+					a.edit.Insert("# demo\n")
+					a.saveTarget = a.editPath
+					view = a.editorWindowView
+					want = "正在保存…"
 				case "file-loading", "file-error":
 					a.installEditor("demo", "/srv/example/settings.conf", "", "")
 					view = a.editorWindowView
-					a.editorRead = &fileReadState{endpoint: "demo", name: a.editPath, loading: true, cancel: func() {}, editor: a.edit}
+					a.editorRead = &fileReadState{target: fileTarget{host: "demo"}, name: a.editPath, loading: true, cancel: func() {}, editor: a.edit}
 					want = "正在读取文件…"
 					if variant == "file-error" {
 						a.editorRead.loading, a.editorRead.error = false, "仅编辑不含 NUL 的 UTF-8 文本，请下载该文件"

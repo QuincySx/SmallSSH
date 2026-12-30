@@ -48,14 +48,29 @@ func (a *app) reserveTerminal(host string, group *terminalGroup, activate bool) 
 	return pending
 }
 
-func (a *app) failPendingTerminals(host, message string) {
-	for _, request := range a.pendingShellOpens[host] {
-		if request.pending != nil {
-			request.pending.closed = true
-			request.pending.connectionState, request.pending.connectionError = "error", message
+func (s *session) failShellOpen(message string) {
+	s.closed, s.connectionState, s.connectionError, s.connectionCancel = true, "error", message, nil
+}
+
+// Avoid retrying a failed login for identical queued opens. Other routes
+// (for example a temporary direct connection) have independent outcomes.
+func (a *app) failMatchingShellOpens(source *session, message string) {
+	queue := a.pendingShellOpens[source.host]
+	keep := queue[:0]
+	for _, request := range queue {
+		if s := request.pending; s != nil && s.target.Route == source.target.Route {
+			s.failShellOpen(message)
+			s.connectionMismatch = source.connectionMismatch
+		} else {
+			keep = append(keep, request)
 		}
 	}
-	delete(a.pendingShellOpens, host)
+	clear(queue[len(keep):])
+	if len(keep) == 0 {
+		delete(a.pendingShellOpens, source.host)
+	} else {
+		a.pendingShellOpens[source.host] = keep
+	}
 }
 
 func (a *app) retryPendingTerminal(s *session) {

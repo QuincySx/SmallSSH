@@ -19,8 +19,6 @@ import (
 
 	"sshclient/internal/model/snippet"
 	"sshclient/internal/platform/privatefs"
-
-	"golang.org/x/crypto/argon2"
 )
 
 const Version = 1
@@ -61,6 +59,10 @@ func (s *Session) resolveChangeLocked(change ProfileChange) (Profile, error) {
 	// SSH form edits do not replace independently saved VNC credentials.
 	if oldErr == nil {
 		p.VNC = old.VNC
+		// Earlier editors omit the algorithm even when the pinned identity is unchanged.
+		if p.HostKeyAlgorithm == "" && p.Fingerprint != "" && p.Fingerprint == old.Fingerprint && p.Host == old.Host && p.Port == old.Port {
+			p.HostKeyAlgorithm = old.HostKeyAlgorithm
+		}
 	}
 	if change.KeepCredential {
 		if oldErr != nil {
@@ -117,8 +119,6 @@ type Session struct {
 	auditHead string
 	closed    bool
 }
-
-var derive = func(pass []byte, salt []byte) []byte { return argon2.IDKey(pass, salt, 3, 64*1024, 1, 32) }
 
 func random(n int) []byte {
 	b := make([]byte, n)
@@ -441,11 +441,7 @@ func (s *Session) saveProfileLocked(file string, p Profile) error {
 		return err
 	}
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: profiles, snippets: s.snippets, notes: s.notes, auditHead: s.auditHead}
-	if e := Save(file, copy, false); e != nil {
-		return e
-	}
-	s.profiles = profiles
-	return nil
+	return s.commitLocked(file, copy)
 }
 
 // Profile is internal authority access, never a public RPC return value.
@@ -545,6 +541,24 @@ func Read(path string, pass []byte) (*Session, error) {
 	}
 	return Open(data, pass)
 }
+
+// WriteApplied reports whether a save made its new contents visible.
+func WriteApplied(err error) bool { return err == nil || errors.Is(err, privatefs.ErrDurability) }
+
+// commitLocked publishes precisely the snapshot installed by the rename, even
+// when a later directory sync cannot confirm its crash durability.
+func (s *Session) commitLocked(file string, next *Session) error {
+	err := Save(file, next, false)
+	if WriteApplied(err) {
+		s.profiles = next.profiles
+		s.routes = next.routes
+		s.notes = next.notes
+		s.snippets = next.snippets
+		s.auditHead = next.auditHead
+	}
+	return err
+}
+
 func Save(path string, s *Session, create bool) error {
 	data, err := s.Seal()
 	if err != nil {

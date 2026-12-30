@@ -3,14 +3,14 @@ package desktop
 import (
 	"context"
 	"fmt"
-	"path/filepath"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"sshclient/docs/design"
 	"sshclient/internal/core/approval"
+	"sshclient/internal/core/auditlog"
 	"sshclient/internal/platform/systemauth"
 	"sshclient/internal/ui/desktop/components"
 )
@@ -18,6 +18,8 @@ import (
 type approvalPromptState struct {
 	password, status      string
 	busy, submitting      bool
+	direct                bool
+	resumed               bool
 	passwordMode          bool
 	cancel                context.CancelFunc
 	sequence              uint64
@@ -40,9 +42,7 @@ type approvalPromptState struct {
 	// the idle disconnect.
 	noIdle           bool
 	skipMediumReview bool
-	editingDuration  bool
-	// showPassword reveals the vault password while the owner types it.
-	showPassword bool
+	focusPassword    bool
 }
 
 // grantLifetimeOptions are the durations the owner can hand out. The requester
@@ -107,7 +107,6 @@ func (s *approvalPromptState) initializeGrantWithDefault(r approval.Request, idl
 		return
 	}
 	s.grantKey = key
-	s.editingDuration = false
 	s.skipMediumReview = false
 	s.lifetime = defaultGrantLifetime(r)
 	s.noIdle = idle == 0
@@ -179,22 +178,40 @@ func (a *app) pruneApprovalTerms() {
 
 var approvalWindowHeight = int(design.Length("size-approval-prompt-height"))
 
+func (a *app) approvalPromptHeight(r approval.Request, state *approvalPromptState) int {
+	height := approvalWindowHeight
+	if state.resumed || !state.direct && (state.passwordMode || !a.approvalSystemReady()) {
+		height = int(design.Length("size-approval-password-height"))
+	}
+	// Scope rows and contextual evidence must fit above the fixed controls.
+	op := r.Operation
+	switch {
+	case operationReview(r) && r.ContextRisk != nil:
+		height += int(design.Length("size-approval-context-extra"))
+	case op.Kind == "grant" && op.Grant.Permission != approval.MaintenancePermission && (op.Grant.ReadRoot != "" || op.Grant.WriteRoot != ""):
+		height += int(design.Length("size-approval-scope-extra"))
+	case operationReview(r) && op.Command != "":
+		height += int(design.Length("size-approval-command-height")) - approvalWindowHeight
+	}
+	return height
+}
+
 // Authentication stays below the scroll area so long commands cannot hide the
 // decision. Rendering this view never starts system authentication.
 func (a *app) approvalPrompt(c *ui.Context, r approval.Request, state *approvalPromptState, decide func(bool, bool), close func()) {
 	components.ApplyTheme(c, false)
 	applicant := peerName(r)
-	if r.Peer.Path == "" && r.Peer.Bundle == "" && r.Operation.Client == "" && !r.OwnerIssued {
+	if applicant == "" {
 		applicant = tr(c, "本机客户端")
 	}
 	a.initializeApprovalGrant(r, state)
-	ui.Column(c).Fill().Padding(design.Length("spacing-space-lg"), design.Length("spacing-approval-prompt-inline")).Gap(design.Length("spacing-space-sm")).Children(func() {
+	ui.Column(c).Fill().Background(c.Theme().Background).Padding(design.Length("spacing-space-lg"), design.Length("spacing-approval-prompt-inline")).Gap(design.Length("spacing-space-sm")).Children(func() {
 		a.approvalHeader(c, r, applicant)
 		if state.status != "" {
 			ui.Text(c, reviewText(state.status)).FillWidth().Shrink(0).MaxLines(2).FontSize(11).TextColor(c.Theme().Danger)
 		}
-		ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
+		ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				review := r
 				if r.Status == "pending" && r.Operation.Kind == "grant" {
 					review.Operation.Grant.SkipMediumReview = state.skipMediumReview
@@ -206,22 +223,37 @@ func (a *app) approvalPrompt(c *ui.Context, r approval.Request, state *approvalP
 			})
 		})
 		if r.Operation.Kind == "grant" && r.Status == "pending" {
-			a.approvalDurationSummary(c, r, state)
-			if state.editingDuration {
-				a.approvalDurationChoices(c, r, state)
-			}
-			a.approvalRiskChoice(c, r, state)
+			a.approvalGrantChoices(c, r, state)
 		}
-		ui.Spacer(c).Grow(1)
-		if r.Operation.Kind == "grant" && r.Status == "pending" {
-			operationPairingCode(c, r, true)
-		}
+		ui.Box(c).FillWidth().Height(design.Length("size-review-divider")).Shrink(0).Background(c.Theme().Border)
 		a.approvalDecisionControls(c, r, state, decide, close)
 	})
 }
 
+func approvalRefusal(c *ui.Context) ui.Element {
+	return components.Button(c, tr(c, "拒绝")).Height(design.Length("size-approval-decision")).Border(1, c.Theme().Border)
+}
+
 // Both approval surfaces share one password field, decision row and native anchor.
 func (a *app) approvalDecisionControls(c *ui.Context, r approval.Request, state *approvalPromptState, decide func(bool, bool), close func()) {
+	if state.direct {
+		canAllow := state.canAllow(r)
+		if missingUnlockTarget(r) {
+			ui.Text(c, tr(c, "请先连接并核对主机指纹，再重新申请。")).FillWidth().FontSize(12).TextColor(c.Theme().Warning)
+		} else if !canAllow {
+			ui.Text(c, tr(c, "申请已失效，请重新发起。")).FillWidth().FontSize(12).TextColor(c.Theme().Danger)
+		}
+		ui.Row(c).FillWidth().Shrink(0).Gap(8).Children(func() {
+			if approvalRefusal(c).Disabled(state.busy).Clicked() || !state.busy && c.Shortcut(0, ui.KeyEscape) {
+				decide(false, false)
+			}
+			ui.Spacer(c).Grow(1)
+			if components.PrimaryButton(c, tr(c, "同意")).Height(design.Length("size-approval-decision")).Disabled(state.busy || !canAllow).Clicked() {
+				decide(true, false)
+			}
+		})
+		return
+	}
 	if delay := time.Until(state.autoRetryAt); delay > 0 {
 		c.After(delay)
 	}
@@ -229,31 +261,19 @@ func (a *app) approvalDecisionControls(c *ui.Context, r approval.Request, state 
 	showField := state.passwordMode || !systemReady
 	verifying := state.busy && !state.submitting
 	nativeIcon := state.presentation != nil && verifying && state.systemAttempt
-	a.authenticationHint(c, state.systemAttempt)
+	method := a.systemAuthenticationMethod(c)
 	var anchor ui.Element
 	hasAnchor := false
-	drawSystemAction := func(inPasswordField bool) {
-		if inPasswordField {
-			divider := design.Length("size-review-divider")
-			ui.Box(c).Width(divider).Height(design.Length("size-switch-height")).Shrink(0).Background(c.Theme().Border)
-		}
-		method := a.systemAuthenticationMethod(c)
-		anchor = components.SystemAuthenticationButton(c.Key("approval-system-action"), method,
-			state.submitting, state.systemAttempt && verifying, nativeIcon).
-			Tooltip(fmt.Sprintf(tr(c, "使用 %s 批准"), method.Label))
-		if !inPasswordField {
-			anchor.Background(ui.Hex(design.Color(c.Theme().Dark, "color-accentsoft")))
-		}
-		hasAnchor = true
-	}
 	if showField {
-		var trailing []func()
-		if systemReady {
-			trailing = append(trailing, func() { drawSystemAction(true) })
+		var input ui.Element
+		input, anchor = components.AuthenticationPasswordWithAnchor(c.Key("approval-password"), &state.password,
+			tr(c, "保险库主密码"), method, systemReady, state.submitting, nativeIcon)
+		hasAnchor = systemReady
+		input.Placeholder(tr(c, "保险库主密码")).AutoFocus()
+		if state.focusPassword {
+			input.Focus()
+			state.focusPassword = false
 		}
-		_, input := components.SecretInput(c, "approval-password", &state.password,
-			tr(c, "保险库主密码"), tr(c, "输入保险库主密码"), &state.showPassword, trailing...)
-		input.AutoFocus()
 		if input.Changed() {
 			state.status = ""
 			if nativeIcon {
@@ -270,7 +290,7 @@ func (a *app) approvalDecisionControls(c *ui.Context, r approval.Request, state 
 		showField = true
 	}
 	ui.Row(c).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Justify(ui.End).Wrap().Children(func() {
-		if components.Button(c, tr(c, "拒绝")).Height(34).Radius(8).Disabled(state.submitting).Clicked() {
+		if approvalRefusal(c).Disabled(state.submitting).Clicked() {
 			if state.busy {
 				state.stopAttempt()
 			}
@@ -288,13 +308,15 @@ func (a *app) approvalDecisionControls(c *ui.Context, r approval.Request, state 
 					label = tr(c, "正在提交…")
 				}
 				allow := components.Button(c, label, components.ButtonOptions{Variant: components.Primary, Busy: state.submitting,
-					Disabled: state.password == "" || verifying}).Height(34).Radius(8)
+					Disabled: state.password == "" || verifying}).Height(design.Length("size-approval-decision"))
 				if allow.Clicked() {
 					decide(true, false)
 				}
 			}
 			if systemReady && !showField {
-				drawSystemAction(false)
+				anchor = components.SystemAuthenticationButton(c.Key("approval-system-action"), method, state.submitting, verifying && state.systemAttempt, nativeIcon).
+					Background(ui.Hex(design.Color(c.Theme().Dark, "color-accentsoft")))
+				hasAnchor = true
 			}
 		})
 	})
@@ -313,7 +335,6 @@ func (a *app) approvalDecisionControls(c *ui.Context, r approval.Request, state 
 			state.stopAttempt()
 		}
 		state.password = ""
-		state.showPassword = false
 		decide(true, true)
 	}
 	if c.Shortcut(0, ui.KeyEscape) || c.Shortcut(ui.Cmd, ui.KeyPeriod) {
@@ -332,15 +353,12 @@ func (a *app) approvalDecisionControls(c *ui.Context, r approval.Request, state 
 // peerName is the process the broker saw, which is what can be checked. The
 // caller's own label is only a fallback when the platform cannot report one.
 func peerName(r approval.Request) string {
-	if r.Peer.Path != "" {
-		name := filepath.Base(r.Peer.Path)
-		name = strings.TrimSuffix(name, ".exe")
-		if name != "" && name != "." && name != "/" {
-			return name
-		}
+	p := r.Peer
+	if p.Path != "" || p.Bundle != "" || p.CodeID != "" {
+		return reviewText(auditlog.ApplicationName(auditlog.Event{Executable: p.Path, Bundle: p.Bundle, ExecutableID: p.CodeID}))
 	}
-	if r.Peer.Bundle != "" {
-		return r.Peer.Bundle
+	if p.PID > 0 {
+		return fmt.Sprintf("PID %d", p.PID)
 	}
 	applicant, _ := approvalApplicant(r)
 	return applicant
@@ -381,28 +399,29 @@ func approvalQuestion(c *ui.Context, r approval.Request, applicant string) strin
 }
 
 func (a *app) approvalHeader(c *ui.Context, r approval.Request, applicant string) {
-	ui.Column(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(design.Length("spacing-native-field")).Children(func() {
-		ui.Text(c, approvalQuestion(c, r, boundedExcerpt(applicant, 40))).FillWidth().TextAlign(ui.Center).FontSize(design.TypeSize("type-native-dialog")).Bold()
-		note := ""
-		if r.Renewal {
-			permission, _, _ := approvalPermission(r)
-			note = boundedExcerpt(applicant, 40) + " · " + permission
-		} else if r.Peer.Path == "" && r.Peer.Bundle == "" && !r.OwnerIssued {
-			_, note = approvalApplicant(r)
-		}
-		if note != "" {
-			ui.Text(c, note).FillWidth().TextAlign(ui.Center).FontSize(design.TypeSize("type-native-hint")).TextColor(c.Theme().TextMuted)
-		}
+	ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(10).DragWindow().Children(func() {
+		mark := design.Length("size-approval-mark")
+		ui.Image(c, vaultLogo).Size(mark, mark).Shrink(0)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			note := tr(c, "服务器操作授权")
+			if r.Renewal {
+				permission, _, _ := approvalPermission(r)
+				note = boundedExcerpt(applicant, 40) + " · " + permission
+			} else if r.Peer == (approval.Peer{}) && !r.OwnerIssued {
+				_, note = approvalApplicant(r)
+			}
+			ui.Text(c, note).FillWidth().FontSize(design.TypeSize("type-native-hint")).TextColor(c.Theme().TextMuted)
+			ui.Text(c, approvalQuestion(c, r, boundedExcerpt(applicant, 40))).FillWidth().FontSize(design.TypeSize("type-native-dialog")).Bold()
+		})
 	})
 }
 
 var approvalCardToggleSize = design.Length("size-approval-card-toggle")
 
-// approvalCard holds the request facts behind one chevron.
-func (a *app) approvalCard(c *ui.Context, r approval.Request) {
-	expanded := ui.Local(c.Root(), "approval-card", func() bool { return false })
+// approvalCard reports whether the user has expanded the technical details.
+func (a *app) approvalCard(c *ui.Context, r approval.Request) bool {
 	op := r.Operation
-	_, actions, caution := approvalPermission(r)
+	permission, actions, caution := approvalPermission(r)
 	target := op.Endpoint
 	if target == "" {
 		target = op.Host
@@ -411,10 +430,37 @@ func (a *app) approvalCard(c *ui.Context, r approval.Request) {
 	if name == "" {
 		name = target
 	}
+	if followsUnlock(r) && op.Endpoint != "" && name == target {
+		name = tr(c, "服务器")
+	}
+	if followsUnlock(r) && op.Endpoint == "" {
+		name = tr(c, "连接 ID") + " · " + op.Host
+		target = name
+		if op.Kind == "grant" {
+			actions = permission
+			// Policy details are known only after unlocking.
+			caution = ""
+		}
+	}
 
-	ui.Column(c).FillWidth().Gap(design.Length("spacing-space-sm")).Padding(design.Length("spacing-approval-panel")).Radius(design.Length("radius-native-navigation")).
-		Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
+	card := ui.Column(c).Key(r.ID).FillWidth().Gap(design.Length("spacing-native-field")).Padding(design.Length("spacing-approval-panel"), design.Length("spacing-space-md")).Radius(design.Length("radius-window-panel")).
+		Background(c.Theme().Surface).Border(1, c.Theme().Border)
+	expanded := ui.Local(card, "details", func() bool { return false })
+	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(2).AlignItems(ui.Center).Children(func() {
+			label := components.Button(c, "", components.ButtonOptions{Variant: components.Quiet}).Grow(1).MinWidth(0).Height(design.Length("size-approval-card-heading")).
+				Padding(0).Justify(ui.Start).Label(reviewText(name))
+			label.Children(func() {
+				text := ui.Text
+				if name == target {
+					text = reviewLiteral
+				}
+				text(c, reviewText(name)).FontSize(design.TypeSize("type-native-detail-title")).Bold().SingleLine()
+			})
+			if label.Clicked() {
+				*expanded = !*expanded
+				c.Invalidate()
+			}
 			chevron := components.SVGButton(c, components.ChevronRightIcon, tr(c, "详情")).Size(approvalCardToggleSize, approvalCardToggleSize)
 			if *expanded {
 				chevron.Rotate(90)
@@ -423,52 +469,41 @@ func (a *app) approvalCard(c *ui.Context, r approval.Request) {
 				*expanded = !*expanded
 				c.Invalidate()
 			}
-			label := components.Button(c, "", components.ButtonOptions{Variant: components.Quiet}).Grow(1).MinWidth(0).Height(design.Length("size-approval-card-heading")).
-				Padding(0).Justify(ui.Start).Label(reviewText(name))
-			label.Children(func() {
-				ui.Text(c, reviewText(name)).FontSize(design.TypeSize("type-native-detail-title")).Bold().SingleLine()
-			})
-			if label.Clicked() {
-				*expanded = !*expanded
-				c.Invalidate()
-			}
 		})
 		if target != name {
-			ui.Text(c, reviewText(target)).FillWidth().FontSize(design.TypeSize("type-native-hint")).TextColor(c.Theme().TextMuted)
-		}
-		if actions != "" {
-			ui.Text(c, actions).FillWidth().FontSize(design.TypeSize("type-native-hint")).TextColor(c.Theme().TextMuted)
-		}
-		if caution != "" {
-			color := c.Theme().Warning
-			if op.Kind == "grant" && op.Grant.Permission == "read" {
-				color = c.Theme().TextMuted
+			address := reviewLiteral(c, reviewText(target)).FillWidth().Selectable().FontSize(design.TypeSize("type-native-small")).TextColor(c.Theme().TextMuted)
+			if op.Kind == "grant" && !followsUnlock(r) && (actions != "" || caution != "") {
+				address.Margin(0, 0, design.Length("spacing-native-field"), 0)
 			}
-			ui.Text(c, caution).FillWidth().FontSize(design.TypeSize("type-native-hint")).TextColor(color)
+		}
+		if followsUnlock(r) && op.Endpoint != "" {
+			reviewTargetFingerprint(c, r)
+			if r.LockedCommand() {
+				ui.Text(c, tr(c, "本次操作 · 有效至 ")+a.reviewExpiry(r).Local().Format("01-02 15:04:05")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+			}
 		}
 		if op.Kind == "grant" && (op.Grant.ReadRoot != "" || op.Grant.WriteRoot != "") {
 			requestGrantRoots(c, op.Grant)
 		}
+		if actions != "" {
+			ui.Text(c, actions).FillWidth().FontSize(design.TypeSize("type-native-small"))
+		}
+		if caution != "" {
+			color := c.Theme().Warning
+			if (op.Kind == "grant" && op.Grant.Permission == "read") || (op.Kind == "exec" && operationReview(r)) {
+				color = c.Theme().TextMuted
+			}
+			ui.Text(c, caution).FillWidth().FontSize(design.TypeSize("type-native-small")).TextColor(color)
+		}
 		if *expanded {
+			ui.Box(c).FillWidth().Height(design.Length("size-review-divider")).Background(c.Theme().Border)
 			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				reviewRow(c, tr(c, "申请方"), peerName(r))
 				requestTechnicalReview(c, r)
 			})
 		}
 	})
-}
-
-func (a *app) approvalDurationSummary(c *ui.Context, r approval.Request, state *approvalPromptState) {
-	ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(design.Length("spacing-space-sm")).Children(func() {
-		ui.Text(c, grantTermsText(c, state.chosenLifetime(r), state.chosenIdle(r))).Grow(1).MinWidth(0).FontSize(design.TypeSize("type-native-small"))
-		label := tr(c, "更改")
-		if state.editingDuration {
-			label = tr(c, "收起")
-		}
-		if components.Button(c, label, components.ButtonOptions{Variant: components.Quiet, Disabled: state.submitting}).Clicked() {
-			state.editingDuration = !state.editingDuration
-		}
-	})
+	return *expanded
 }
 
 // approvalGrantChoices are the owner's limits for the approved session.
@@ -478,68 +513,68 @@ func (a *app) approvalGrantChoices(c *ui.Context, r approval.Request, state *app
 }
 
 func (a *app) approvalDurationChoices(c *ui.Context, r approval.Request, state *approvalPromptState) {
-	options := grantLifetimeOptions()
-	labels := make([]string, len(options))
-	for i, option := range options {
-		labels[i] = grantLifetimeChipLabel(option)
+	lifetime := state.chosenLifetime(r)
+	lifetimes := grantLifetimeOptions()
+	durationLabels := make([]string, len(lifetimes))
+	for i, seconds := range lifetimes {
+		durationLabels[i] = grantLifetimeChipLabel(seconds)
 	}
-	chosen := grantLifetimeChipLabel(state.chosenLifetime(r))
-	ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Disabled(state.submitting).Children(func() {
-		ui.Text(c, tr(c, "有效期")).FontSize(11).Grow(1)
-		choice := chosen
-		menu := ui.SelectBase(c, &choice)
-		menu.Trigger.Height(26).Radius(6).Padding(0, 9).Gap(5).Background(c.Theme().Surface).
-			Border(1, c.Theme().Border).Label(tr(c, "授权时长")).Children(func() {
-			ui.Text(c, choice).FontSize(11).SingleLine()
-			ui.Icon(c, components.ChevronDownIcon).Size(10, 10).TextColor(c.Theme().TextMuted)
-		})
-		menu.Popup(func(panel ui.Element) {
-			panel.MinWidth(96).Padding(3).Background(c.Theme().Background).Border(1, c.Theme().Border).Radius(8)
-			for i, label := range labels {
-				item := menu.Item(label).Height(26).Padding(0, 9)
-				if item.Highlighted() {
-					item.Background(c.Theme().Accent.Alpha(.12))
-				}
-				item.Children(func() { ui.Text(c, label).FontSize(11) })
-				_ = i
+	idles := []int{0, 5, 10, 15, 20, 30}
+	idleLabels := []string{tr(c, "闲置不断开")}
+	for _, minutes := range idles[1:] {
+		if minutes*60 > lifetime {
+			break
+		}
+		idleLabels = append(idleLabels, fmt.Sprintf(tr(c, "%d 分钟"), minutes))
+	}
+	idle := idleLabels[0]
+	if !state.noIdle {
+		idle = fmt.Sprintf(tr(c, "%d 分钟"), state.chosenIdle(r)/60)
+	}
+	ui.Row(c).FillWidth().Shrink(0).Gap(12).Disabled(state.submitting).Children(func() {
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, tr(c, "最长授权")).FontSize(12).TextColor(c.Theme().TextMuted)
+			if i := approvalTermSelect(c, tr(c, "授权时长"), grantLifetimeChipLabel(lifetime), durationLabels); i >= 0 {
+				a.changeApprovalTerms(r, state, func() { state.lifetime = lifetimes[i] })
 			}
 		})
-		if menu.Trigger.Changed() {
-			for i, label := range labels {
-				if label == choice && options[i] != state.lifetime {
-					a.changeApprovalTerms(r, state, func() { state.lifetime = options[i] })
-				}
+		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, tr(c, "闲置断开")).FontSize(12).TextColor(c.Theme().TextMuted)
+			if i := approvalTermSelect(c, tr(c, "会话闲置时长"), idle, idleLabels); i >= 0 {
+				a.changeApprovalTerms(r, state, func() {
+					state.noIdle = idles[i] == 0
+					if !state.noIdle {
+						state.idleSeconds = idles[i] * 60
+					}
+				})
 			}
-		}
-	})
-	ui.Row(c).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Disabled(state.submitting).Children(func() {
-		if state.noIdle {
-			ui.Text(c, tr(c, "闲置不断开")).FontSize(11).Grow(1)
-		} else {
-			ui.Text(c, tr(c, "闲置断开")).FontSize(11).Grow(1)
-		}
-		options := []int{5, 10, 15, 20, 30}
-		labels := make([]string, len(options))
-		selected := ""
-		for i, minute := range options {
-			labels[i] = fmt.Sprintf(tr(c, "%d 分钟"), minute)
-			if minute*60 == state.idleSeconds {
-				selected = labels[i]
-			}
-		}
-		if ui.Select(c, &selected, labels).Width(132).Shrink(0).Label(tr(c, "会话闲置时长")).Disabled(state.noIdle).Changed() {
-			for i, label := range labels {
-				if selected == label && options[i]*60 != state.idleSeconds {
-					a.changeApprovalTerms(r, state, func() { state.idleSeconds = options[i] * 60 })
-				}
-			}
-		}
-		idleOn := !state.noIdle
-		if ui.Switch(c, &idleOn).Label(tr(c, "会话闲置自动断开开关")).Shrink(0).Changed() && idleOn == state.noIdle {
-			a.changeApprovalTerms(r, state, func() { state.noIdle = !idleOn })
-		}
+		})
 	})
 }
+
+func approvalTermSelect(c *ui.Context, label, value string, choices []string) int {
+	menu := ui.SelectBase(c, &value)
+	menu.Trigger.FillWidth().Height(design.Length("size-approval-duration")).Radius(6).Padding(0, 8).Gap(5).
+		Background(c.Theme().Surface).Border(1, c.Theme().Border).Label(label).Children(func() {
+		ui.Text(c, value).FontSize(12).SingleLine().Grow(1).MinWidth(0)
+		ui.Icon(c, components.ChevronDownIcon).Size(10, 10).TextColor(c.Theme().TextMuted)
+	})
+	menu.Popup(func(panel ui.Element) {
+		panel.MinWidth(86).Padding(3).Background(c.Theme().Surface).Border(1, c.Theme().Border).Radius(8)
+		for _, choice := range choices {
+			item := menu.Item(choice).Height(26).Padding(0, 8)
+			if item.Highlighted() {
+				item.Background(c.Theme().Accent.Alpha(.12))
+			}
+			item.Children(func() { ui.Text(c, choice).FontSize(12) })
+		}
+	})
+	if menu.Trigger.Changed() {
+		return slices.Index(choices, value)
+	}
+	return -1
+}
+
 func (a *app) approvalRiskChoice(c *ui.Context, r approval.Request, state *approvalPromptState) {
 	if r.Operation.Grant.Permission == "guarded" {
 		mediumReviewControl(c, tr(c, "确认中风险文件操作"), !state.skipMediumReview, state.submitting, func(confirm bool) {
@@ -561,37 +596,6 @@ func mediumReviewControl(c *ui.Context, label string, confirmed, disabled bool, 
 		})
 		if !confirmed {
 			ui.Text(c, tr(c, mediumReviewOffNotice)).FillWidth().FontSize(11).TextColor(c.Theme().Warning)
-		}
-	})
-}
-
-// The operation pairing code must stay visible while technical details scroll.
-func operationPairingCode(c *ui.Context, r approval.Request, compact bool) {
-	t := c.Theme()
-	gap := design.Length("spacing-space-sm")
-	vertical, horizontal := gap, design.Length("spacing-space-md")
-	if compact {
-		vertical, horizontal = design.Length("spacing-space-xs"), gap
-	}
-	ui.Row(c).FillWidth().Shrink(0).Gap(gap).Padding(vertical, horizontal).AlignItems(ui.Center).
-		Radius(design.Length("radius-control")).
-		Background(ui.Hex(design.Color(t.Dark, "color-native-pairing"))).
-		Border(1, ui.Hex(design.Color(t.Dark, "color-native-pairing-border"))).Children(func() {
-		group := ui.Column
-		if compact {
-			group = ui.Row
-		}
-		value := group(c).Grow(1).MinWidth(0).Gap(design.Length("spacing-native-field"))
-		if compact {
-			value.AlignItems(ui.Center)
-		}
-		value.Children(func() {
-			ui.Text(c, tr(c, "配对码")).FontSize(11).TextColor(t.TextMuted).Shrink(0)
-			ui.Text(c, r.Operation.Grant.PairingCode()).FontSize(design.Length("text-approval-pairing-value")).
-				Bold().Selectable().TextColor(t.Text)
-		})
-		if !compact {
-			ui.Text(c, tr(c, "与申请端一致再允许")).FontSize(11).TextColor(t.TextMuted).TextAlign(ui.End)
 		}
 	})
 }
@@ -627,7 +631,6 @@ func (a *app) approvalActions(c *ui.Context, r approval.Request, state *approval
 	}
 	if r.Operation.Kind == "grant" && r.Status == "pending" {
 		a.initializeApprovalGrant(r, state)
-		operationPairingCode(c, r, false)
 		a.approvalGrantChoices(c, r, state)
 	}
 	a.approvalDecisionControls(c, r, state, decide, close)
@@ -635,23 +638,11 @@ func (a *app) approvalActions(c *ui.Context, r approval.Request, state *approval
 
 // The broker still verifies a fresh proof for the exact reviewed request.
 func (a *app) showApproval(r approval.Request) {
-	if !a.startup.mayPopup() || a.presence.backgrounded {
+	if !a.startup.mayPopup() || a.presence.quitting {
 		return
 	}
-	// An authorization request is one of the few moments the app must come
-	// forward: a prompt hidden behind another window is indistinguishable from
-	// no prompt at all. Development builds still stay hidden until revealed.
-	if a.win != nil {
-		if a.win.IsMinimized() {
-			a.win.Restore()
-		}
-		if !a.win.IsVisible() {
-			a.win.Show()
-		}
-	}
-	mygo.App.Focus()
 	a.clearInlineApproval()
-	state := &approvalPromptState{}
+	state := &approvalPromptState{direct: a.directReview(r), resumed: followsUnlock(r)}
 	var win *mygo.Window
 	ready := false
 	current := func() bool {
@@ -661,14 +652,25 @@ func (a *app) showApproval(r approval.Request) {
 		if win == nil {
 			return
 		}
-		readiness := authReadiness{windowReady: ready, visible: win.IsVisible(), focused: win.IsFocused(), active: a.isActive(), systemReady: a.approvalSystemReady()}
+		readiness := authReadiness{windowReady: ready, visible: win.IsVisible(), focused: win.IsFocused(), active: win.IsPanel() || a.isActive(), systemReady: a.approvalSystemReady()}
 		state.queueAutomatic(r, readiness, time.Now, win.Update, func() bool {
-			return current() && win.IsVisible() && win.IsFocused() && a.isActive() && a.approvalSystemReady()
+			return current() && win.IsVisible() && win.IsFocused() && (win.IsPanel() || a.isActive()) && a.approvalSystemReady()
 		})
 	}
-	win = mygo.NewWindow(mygo.WindowOptions{Title: a.approvalWindowTitle(r), Width: int(design.Length("size-authorization-prompt")), Height: approvalWindowHeight, UseContentSize: true, MinWidth: 380, MinHeight: approvalWindowHeight,
-		Parent: a.win, DisableMinimize: true, DisableMaximize: true, DisableFullScreen: true, Content: ui.View(func(c *ui.Context) {
+	promptHeight := a.approvalPromptHeight(r, state)
+	win = newReviewPanel(mygo.WindowOptions{Title: a.approvalWindowTitle(r), Width: int(design.Length("size-authorization-prompt")), Height: promptHeight, MinWidth: 380, MinHeight: approvalWindowHeight,
+		Content: ui.View(func(c *ui.Context) {
 			a.approvalPrompt(c, r, state, func(allow, system bool) { state.start(r, allow, system, false) }, func() { win.Close() })
+			if needed := a.approvalPromptHeight(r, state); ready && needed > promptHeight {
+				promptHeight = needed
+				win.Update(func() {
+					if current() {
+						if width, height := win.ContentSize(); height < needed {
+							win.SetContentSize(width, needed)
+						}
+					}
+				})
+			}
 			queue()
 		})})
 	state.host = win
@@ -677,11 +679,10 @@ func (a *app) showApproval(r approval.Request) {
 	a.bindApprovalFlow(r, state, win.Update, current, win.Close)
 	win.OnReadyToShow(func() {
 		ready = true
-		if !a.showPresenceWindow(win) {
+		if !current() || a.presence.quitting || !a.startup.mayPopup() {
 			return
 		}
-		win.Focus()
-		mygo.App.Focus()
+		showReviewPanel(win)
 		queue()
 	})
 	win.OnFocus(queue)

@@ -3,7 +3,6 @@ package desktop
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"sshclient/docs/design"
 	"sshclient/internal/ui/desktop/components"
 )
 
@@ -13,12 +12,14 @@ func (a *app) mainWindowOptions(background bool, goos string) mygo.WindowOptions
 	return opts
 }
 
-// Keep the native controls centered in the 48-point custom title bar rather
-// than inheriting AppKit's compact, edge-aligned hidden-title-bar placement.
+const workspaceTitleBarHeight float32 = 42
+
+// Keep the native controls centered in the 42-point custom title bar and
+// aligned with the floating sidebar's inner edge.
 func applyHiddenWindowChrome(opts *mygo.WindowOptions, goos string) {
 	if goos == "darwin" {
 		opts.TitleBarStyle = mygo.TitleBarHidden
-		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 17}
+		opts.TrafficLightPosition = &mygo.Point{X: 12, Y: 15}
 	}
 }
 
@@ -33,7 +34,7 @@ func windowChromeMetrics(c *ui.Context) (ui.TitleBar, float32) {
 
 func workspaceHeaderMetrics(c *ui.Context) (ui.TitleBar, float32) {
 	bar, height := windowChromeMetrics(c)
-	return bar, max(height, design.Length("size-titlebar"))
+	return bar, max(height, workspaceTitleBarHeight)
 }
 
 // headerControl leaves only the blank bands above and below a control draggable.

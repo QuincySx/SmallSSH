@@ -122,17 +122,19 @@ func (a *app) migrateLegacyDeviceUnlock() {
 // and arms it at once through the current owner session; turning it off only
 // drops authority and needs nothing.
 func (a *app) setQuickUnlock(enable bool) {
-	if a.auth == nil || a.busy {
+	if a.auth == nil || a.quickUnlockBusy {
 		return
 	}
-	next := a.behavior
-	value := enable
-	next.QuickUnlock = &value
+	apply := func() error {
+		next := a.behavior
+		next.QuickUnlock = &enable
+		return a.applyBehaviorPreferences(next)
+	}
 	auth, dir, store, server := a.auth, a.dir, a.quickStore(), a.server
 	pass := []byte(a.ownerPass)
 	a.ownerPass = ""
 	ctx, finish := a.authContext()
-	a.work(func() (func(), error) {
+	a.work(&a.quickUnlockBusy, func() (func(), error) {
 		defer wipe(pass)
 		defer finish()
 		if !enable {
@@ -144,7 +146,7 @@ func (a *app) setQuickUnlock(enable bool) {
 				return nil, err
 			}
 			return func() {
-				if err := a.applyBehaviorPreferences(next); err != nil {
+				if err := apply(); err != nil {
 					a.status = err.Error()
 					return
 				}
@@ -170,7 +172,7 @@ func (a *app) setQuickUnlock(enable bool) {
 			return nil, err
 		}
 		return func() {
-			if err := a.applyBehaviorPreferences(next); err != nil {
+			if err := apply(); err != nil {
 				a.status = err.Error()
 				return
 			}

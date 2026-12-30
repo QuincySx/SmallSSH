@@ -42,6 +42,7 @@ const help = `SmallSSH · 开发预览版
  transfer list                  查看持久化传输队列
  transfer resume 任务ID          校验并断点继续（可复用客户端会话）
  pending                       所有者验证后查看待授权和运行中的操作
+ mcp                           Agent 工具（stdio），等待桌面同意后连接
  session serve [选项] 连接ID [read|guarded|maintenance|full] [2h] [15m]
                                常驻 JSON 行客户端；进程退出即撤销会话
  session maintenance [--read-root /绝对路径] 连接ID
@@ -60,10 +61,11 @@ const help = `SmallSSH · 开发预览版
  replace 连接ID 本地文件 /远程路径 原文件SHA256
                                核对原内容、保留旧副本并原子覆盖
 
-AI 通过常驻 session serve 或同进程 SDK 申请会话；范围和期限内逐次签发子授权。
+AI 工具入口为 smallssh mcp。首次 connect 等待桌面审批，同意后即可执行操作。
+已连接会话内的审核在当前 exec 等待。JSON 行和 SDK 也可使用受控会话。
 会话仅绑定当前进程实例和活连接；断线、重启后生成新密钥并重新批准。
 维护准备到期即结束；其他会话自然过期可申请原范围续期。
-单次请求留在授权中心，不逐条弹窗。
+待确认操作由桌面显示授权窗口。
 允许 exec/shell 即允许该 SSH 账户权限范围内的操作。主密码不要写进参数。
 `
 
@@ -125,6 +127,11 @@ func run() (int, error) {
 		return tunnelCommand(ctx, c, *label, args[1:])
 	case "docker":
 		return dockerCommand(ctx, c, *label, args[1:])
+	case "mcp":
+		if len(args) != 1 {
+			return 2, errors.New("用法: smallssh mcp")
+		}
+		return 0, serveAgentTools(ctx, c, *label, os.Stdin, os.Stdout)
 	case "session":
 		return sessionCommand(ctx, c, *label, args[1:])
 	case "exec":

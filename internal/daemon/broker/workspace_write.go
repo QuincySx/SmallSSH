@@ -70,7 +70,7 @@ func (s *Server) workspaceWrite(q Message, channel *callerChannel) (Message, err
 
 	writeErr := action.apply()
 	outcome := "success"
-	if writeErr != nil {
+	if !vault.WriteApplied(writeErr) {
 		outcome = "failed"
 	}
 	if err = s.auditCompletion(&request, outcome, nil); err != nil {
@@ -117,14 +117,15 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		return preparedWorkspaceWrite{kind: change.Kind, host: trust.ID, fingerprint: trust.Fingerprint, apply: func() error {
 			s.store.mu.Lock()
 			defer s.store.mu.Unlock()
-			if err := s.store.vault.SaveHostTrust(file, trust); err != nil {
+			err := s.store.vault.SaveHostTrust(file, trust)
+			if !vault.WriteApplied(err) {
 				return err
 			}
 			s.auth.approvals.InvalidateHost(trust.ID)
 			s.invalidateRelayDependents(trust.ID)
 			s.engine.conns.clear()
 			s.engine.roots.clear()
-			return nil
+			return err
 		}}, nil
 	case "grant-policy-change":
 		if change.GrantPolicy == nil {
@@ -166,7 +167,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 			if len(actors) > 0 {
 				p := actors[0]
 				v.ActorPID = p.PID
-				v.ActorExecutable = auditText(p.Path, 1024)
+				v.ActorExecutable = auditText(p.Path, auditlog.MaxExecutablePathBytes)
 				v.ActorInstance = auditText(p.Instance, 128)
 				v.ActorCodeID = auditText(p.CodeID, 128)
 			}
@@ -235,7 +236,8 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 					}
 				}
 			}
-			if err := s.store.vault.SaveRoute(file, route, keep, remove); err != nil {
+			err := s.store.vault.SaveRoute(file, route, keep, remove)
+			if !vault.WriteApplied(err) {
 				return err
 			}
 			// Existing streams retain their snapshot. Future dials and short
@@ -245,7 +247,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 			if !sameTransport {
 				s.invalidateRouteDependents(route.ID)
 			}
-			return nil
+			return err
 		}}, nil
 	case workspaceKindSnippetSave:
 		if change.Command == nil {
@@ -258,6 +260,13 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 		}
 		if err := snippet.Validate(command); err != nil {
 			return preparedWorkspaceWrite{}, err
+		}
+		size, err := workspaceResponseSize([]snippet.Command{command}, "")
+		if err != nil {
+			return preparedWorkspaceWrite{}, err
+		}
+		if size > workspacePageBudget {
+			return preparedWorkspaceWrite{}, fmt.Errorf("单个常用命令超过 %d KiB 分页预算", workspacePageBudget>>10)
 		}
 		return preparedWorkspaceWrite{
 			kind: workspaceKindSnippetSave,
@@ -291,7 +300,7 @@ func (s *Server) prepareWorkspaceWrite(caller context.Context, change *protocol.
 				return s.store.vault.SaveServerNote(file, hostID, note)
 			},
 		}, nil
-	case workspaceKindParameterHistorySave:
+	case workspaceKindParameterHistorySave, "parameter-set-save", "parameter-set-delete":
 		return s.prepareParameterHistoryWrite(file, change, false)
 	case workspaceKindParameterHistoryClear:
 		return s.prepareParameterHistoryWrite(file, change, true)
@@ -316,6 +325,16 @@ func (s *Server) prepareParameterHistoryWrite(file string, change *protocol.Work
 		return preparedWorkspaceWrite{}, errors.New("系统类型无效")
 	}
 	target, system := change.Target, change.System
+	if change.Kind == "parameter-set-save" || change.Kind == "parameter-set-delete" {
+		name, remove := change.SetName, change.Kind == "parameter-set-delete"
+		if !snippet.ValidSetName(name) || len(change.Inputs) > snippet.MaxArgs {
+			return preparedWorkspaceWrite{}, errors.New("参数组无效")
+		}
+		inputs := append([]string(nil), change.Inputs...)
+		return preparedWorkspaceWrite{kind: change.Kind, apply: func() error {
+			return s.store.vault.SaveNamedParameterSet(file, command, target, system, name, inputs, remove)
+		}}, nil
+	}
 	if clear {
 		if change.Parameter < 0 || change.Parameter >= snippet.MaxArgs {
 			return preparedWorkspaceWrite{}, fmt.Errorf("参数序号必须为 0 至 %d", snippet.MaxArgs-1)

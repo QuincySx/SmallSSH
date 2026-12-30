@@ -92,7 +92,7 @@
       </sp-use>
     </div>
     <p data-name="目标" class="type-path text-muted">deploy@192.0.2.10:22</p>
-    <p data-name="状态" class="type-native-copy text-danger">服务器返回了不同的指纹，登录已停止。</p>
+    <p data-name="状态" class="type-native-copy text-danger">服务器返回的指纹与已保存的不同，已阻止登录。</p>
     <div data-name="已保存的指纹" class="flex flex-col w-full gap-native-field p-space-sm border border-border bg-subtle rounded-control">
       <p data-name="标签" class="type-native-hint text-muted">已保存的指纹</p>
       <p data-name="完整指纹" class="type-path text-text w-full">SHA256:w1H85gE9C7qRE4zP0O4Wp5vM7Tg5J2Gr8RcbX6cVxfk</p>
@@ -101,13 +101,13 @@
       <p data-name="标签" class="type-native-hint text-muted">服务器返回的新指纹</p>
       <p data-name="完整指纹" class="type-path text-text w-full">SHA256:L9tKp8QaMsYx2ZdBvC7NeJq0XfR5UhW3GoE6FiS1NmQ</p>
     </div>
-    <p data-name="核对说明" class="type-native-hint text-muted">确认服务器换过主机密钥后再保存。保存会替换已记录的指纹。</p>
+    <p data-name="核对说明" class="type-native-copy text-text w-full">保存新指纹会替换这条服务器的旧记录；只有确认服务器确实换过密钥时才保存。</p>
     <div data-name="操作分隔" class="w-full h-review-divider bg-border shrink-0"></div>
     <div data-name="底部操作" class="flex flex-row items-center gap-space-sm w-full justify-end">
       <sp-use data-name="取消" class="shrink-0" component="按钮" props="样式: 普通" data-click="11 连接与授权评审/连接未完成 · 指纹变化">
         <p data-name="文字">取消</p>
       </sp-use>
-      <sp-use data-name="保存新指纹并连接" class="shrink-0" component="按钮" props="样式: 主操作" data-click="11 连接与授权评审/正在连接">
+      <sp-use data-name="保存新指纹并连接" class="shrink-0" component="按钮" props="样式: 危险" data-click="11 连接与授权评审/正在连接">
         <p data-name="文字">保存新指纹并连接</p>
       </sp-use>
     </div>

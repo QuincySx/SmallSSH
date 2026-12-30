@@ -37,6 +37,7 @@ import (
 	"runtime"
 	"strings"
 
+	"sshclient/internal/platform/localipc"
 	"sshclient/tools/internal/project"
 )
 
@@ -85,6 +86,9 @@ func (t target) resources() string {
 }
 
 func build(platforms string, check, generateOnly bool) error {
+	if e := forbidFastTestKDFBuild(); e != nil {
+		return e
+	}
 	if _, e := project.Chdir(); e != nil {
 		return e
 	}
@@ -103,6 +107,11 @@ func build(platforms string, check, generateOnly bool) error {
 		return e
 	}
 	if !check && !generateOnly {
+		release, err := lockBuildResources()
+		if err != nil {
+			return err
+		}
+		defer release()
 		for _, t := range targets {
 			if e = os.RemoveAll(t.resources()); e != nil {
 				return e
@@ -138,7 +147,7 @@ func build(platforms string, check, generateOnly bool) error {
 	if e = packageApp(platforms, identity); e != nil {
 		return e
 	}
-	fmt.Printf("已暂存 %d 个目标（%s）；打包输出与日志在 build/\n", len(targets), platforms)
+	fmt.Printf("已打包 %s，产物在 %s/\n", platforms, project.BundleDir)
 	return nil
 }
 
@@ -468,8 +477,25 @@ func stageCLIAlias(t target, source, alias string) error {
 	return os.Symlink(relative, alias)
 }
 
+// All builds use MyGo's fixed resources/<platform> staging path. Hold a
+// process lock through packaging so one desktop cannot ship the other's daemon.
+func lockBuildResources() (func(), error) {
+	release, err := localipc.Acquire(filepath.Join("build", "resource-lock"))
+	if err != nil {
+		return nil, fmt.Errorf("获取打包资源锁失败: %w", err)
+	}
+	return release, nil
+}
+
 // stageDaemon stages the daemon signed ad hoc, as development runs use it.
-func stageDaemon(t target) error { return stageSignedDaemon(t, "-") }
+func stageDaemon(t target) error {
+	release, err := lockBuildResources()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return stageSignedDaemon(t, "-")
+}
 
 // stageSignedDaemon builds the fixed helper the app launches beside the
 // desktop process. It ships in the resource root, not the CLI subdirectory.
@@ -511,7 +537,7 @@ func packageApp(platforms, identity string) error {
 	if e != nil {
 		return e
 	}
-	cmd := exec.Command("go", "run", "github.com/egoist/mygo/cmd/mygo@"+version, "build", "-platform", platforms, "-skip-dmg")
+	cmd := exec.Command("go", "run", "github.com/egoist/mygo/cmd/mygo@"+version, "build", "-platform", platforms, "-skip-dmg", "-o", project.BundleDir)
 	cmd.Env = project.RuntimeEnv(os.Environ())
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := cmd.Run(); err != nil {
@@ -543,7 +569,7 @@ func compactDarwinCLI(platforms, identity string) error {
 		if target.goos != "darwin" {
 			continue
 		}
-		bundle := filepath.Join("build", "darwin-"+target.goarch, "SmallSSH.app")
+		bundle := filepath.Join(project.BundleDir, "darwin-"+target.goarch, "SmallSSH.app")
 		resources := filepath.Join(bundle, "Contents", "Resources")
 		source, alias := filepath.Join(resources, "cli", "smallssh"), filepath.Join(resources, "ssh-client")
 		a, err := os.ReadFile(source)

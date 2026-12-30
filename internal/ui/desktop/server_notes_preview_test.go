@@ -27,7 +27,7 @@ func TestServerNotesSnapshotsWithoutWindows(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, variant := range []string{"default", "empty", "expanded", "narrow", "small", "dark", "discard"} {
+	for _, variant := range []string{"default", "empty", "expanded", "narrow", "small", "dark", "discard", "saving"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -44,7 +44,7 @@ func TestServerNotesSnapshotsWithoutWindows(t *testing.T) {
 				{Name: "example.test", Status: "未匹配已知地址（可能经 CDN / 代理）", IPs: []string{"198.51.100.7"}, Source: "/etc/nginx/conf.d/web.conf"},
 			}}
 			note := vault.ServerNote{Manual: "个人网站、订阅和内网穿透。\n变更网站前核对域名。", Discovered: report.Text(), Details: report.Details(), CheckedAt: time.Date(2026, 10, 22, 4, 0, 0, 0, time.UTC), Target: vault.NoteTarget(target)}
-			a.serverNotes = &serverNotesState{ctx: ctx, cancel: cancel, target: target, original: note, draft: note, expanded: variant == "expanded", discard: variant == "discard"}
+			a.serverNotes = &serverNotesState{ctx: ctx, cancel: cancel, target: target, original: note, draft: note, expanded: variant == "expanded", discard: variant == "discard", saving: variant == "saving"}
 			if variant == "empty" {
 				a.serverNotes.original = vault.ServerNote{}
 				a.serverNotes.draft = vault.ServerNote{}

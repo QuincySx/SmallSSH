@@ -19,3 +19,6 @@ func CoreForTesting(h *Host) *broker.Server {
 	defer h.mu.Unlock()
 	return h.core
 }
+
+// OpenWithDesktopCodeForTesting pins the synthetic test executable before Accept starts.
+func OpenWithDesktopCodeForTesting(dir, code string) (*Host, error) { return open(dir, code) }

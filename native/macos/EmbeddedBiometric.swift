@@ -238,11 +238,18 @@ final class EmbeddedAuthenticationSession {
         }
     }
 
+    // A nonactivating review panel can hold keyboard focus while the user's
+    // full-screen app remains active. Only the visible, key host can evaluate.
+    static func acceptsPanelFocus(_ host: NSWindow) -> Bool {
+        host is NSPanel && host.styleMask.contains(.nonactivatingPanel) && !host.canHide &&
+            host.occlusionState.contains(.visible)
+    }
+
     var presentationIsReady: Bool {
         precondition(Thread.isMainThread)
         guard isPending, let host = window, let content = host.contentView, let view = icon,
               host.isVisible, !host.isMiniaturized, host.isKeyWindow,
-              NSApp?.isActive == true, NSApp?.isHidden == false,
+              (NSApp?.isActive == true && NSApp?.isHidden == false) || Self.acceptsPanelFocus(host),
               view.window === host, view.superview === content, !view.isHiddenOrHasHiddenAncestor else { return false }
         content.layoutSubtreeIfNeeded()
         view.layoutSubtreeIfNeeded()
@@ -289,9 +296,13 @@ final class EmbeddedAuthenticationSession {
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: host, queue: .main) { [weak self, weak host] _ in
             if host?.isVisible != true { self?.cancel() } else { self?.startGate?.requestCheck() }
         })
-        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self] _ in
+        observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil, queue: .main) { [weak self, weak host] _ in
+            if let host, Self.acceptsPanelFocus(host) && host.isKeyWindow { return }
             self?.cancel()
         })
+        if host.styleMask.contains(.nonactivatingPanel) {
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: host, queue: .main) { [weak self] _ in self?.cancel() })
+        }
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didExposeNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: host, queue: .main) { [weak self] _ in
                 self?.startGate?.requestCheck()

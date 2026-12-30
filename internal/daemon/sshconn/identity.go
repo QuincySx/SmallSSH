@@ -26,6 +26,10 @@ func ProbeHost(parent context.Context, host string, port int) (HostIdentity, err
 	return ProbeRoute(parent, host, port, connectcfg.Network{}, nil)
 }
 func ProbeRoute(parent context.Context, host string, port int, network connectcfg.Network, relays []vault.Profile) (HostIdentity, error) {
+	return probeRoute(parent, host, port, network, relays, "")
+}
+
+func probeRoute(parent context.Context, host string, port int, network connectcfg.Network, relays []vault.Profile, algorithm string) (HostIdentity, error) {
 	if err := ValidateTarget(host, port); err != nil {
 		return HostIdentity{}, err
 	}
@@ -54,7 +58,7 @@ func ProbeRoute(parent context.Context, host string, port int, network connectcf
 	raw.SetDeadline(deadline)
 	identity := HostIdentity{Host: host, Port: port}
 	observed := errors.New("host identity observed")
-	_, _, _, err = ssh.NewClientConn(raw, addr, &ssh.ClientConfig{User: "host-identity-check", HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+	_, _, _, err = ssh.NewClientConn(raw, addr, &ssh.ClientConfig{User: "host-identity-check", HostKeyAlgorithms: preferHostKeyAlgorithm(algorithm), HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 		identity.Algorithm = key.Type()
 		identity.Fingerprint = ssh.FingerprintSHA256(key)
 		return observed

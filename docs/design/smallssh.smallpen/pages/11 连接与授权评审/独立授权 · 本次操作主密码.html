@@ -5,27 +5,31 @@
   <title>独立授权 · 本次操作主密码</title>
   <link rel="stylesheet" href="../../tokens.css">
 </head>
-<body data-canvas="连接与授权 · 优化评审" class="flex flex-col gap-space-sm w-authorization-prompt h-approval-prompt-height px-approval-prompt-inline py-space-lg bg-canvas">
-  <div data-name="请求标题" class="flex flex-col w-full gap-native-field">
-    <p data-name="标题" class="type-native-dialog text-text text-center w-full">允许「我的 AI 助手」覆盖这个文件？</p>
-    <p data-name="申请方" class="type-native-hint text-muted text-center w-full">名称由申请端提供，未经身份验证</p>
-  </div>
-  <div data-name="授权范围" class="flex flex-col w-full gap-space-sm p-approval-panel bg-surface border border-border rounded-native-navigation">
-    <div data-name="目标行" class="flex flex-row w-full items-center gap-native-field h-approval-card-heading">
-      <p data-name="详情" class="w-approval-card-toggle type-native-action-icon text-muted text-center"></p>
-      <p data-name="目标服务器" class="type-native-detail-title text-text flex-1">个人服务器</p>
+<body data-canvas="连接与授权 · 优化评审" class="flex flex-col gap-space-sm w-authorization-prompt h-approval-password-height px-approval-prompt-inline py-space-lg bg-approval-background rounded-panel">
+  <div data-name="请求标题" class="flex flex-row w-full items-center gap-space-sm">
+    <img data-name="SmallSSH 标志" src="../../assets/smallssh.svg" class="w-approval-mark h-approval-mark shrink-0">
+    <div data-name="请求" class="flex flex-col flex-1 min-w-0 gap-native-field">
+      <p data-name="申请方" class="type-native-hint text-muted w-full">名称由申请端提供，未经身份验证</p>
+      <p data-name="标题" class="type-native-dialog text-text w-full">允许「我的 AI 助手」覆盖这个文件？</p>
     </div>
-    <p data-name="连接地址" class="type-native-hint text-muted">deploy@192.0.2.10:22</p>
+  </div>
+  <div data-name="授权范围" class="flex flex-col w-full gap-native-field py-approval-panel px-space-md bg-surface border border-approval-border rounded-window-panel">
+    <div data-name="目标行" class="flex flex-row w-full items-center gap-native-field h-approval-card-heading">
+      <p data-name="目标服务器" class="type-native-detail-title text-text flex-1">个人服务器</p>
+      <p data-name="详情" class="w-approval-card-toggle type-native-action-icon text-muted text-center"></p>
+    </div>
+    <p data-name="连接地址" class="type-path text-muted">deploy@192.0.2.10:22</p>
   </div>
   <div data-name="本次操作" class="flex flex-col w-full gap-space-sm">
-    <p data-name="风险" class="type-native-caption-emphasis text-warning">本次操作确认 · 操作会改变远端状态</p>
+    <p data-name="风险" class="type-native-label text-warning">操作会改变远端状态</p>
     <p data-name="限制" class="type-native-hint text-muted">仅本次，不扩大或续期会话权限</p>
     <div data-name="目标文件" class="flex flex-row w-full gap-space-md">
       <p data-name="标签" class="w-[76px] type-native-small text-muted">路径</p>
-      <p data-name="路径" class="flex-1 type-native-copy text-text">/srv/project/config.yaml</p>
+      <p data-name="路径" class="flex-1 type-review-value text-text">/srv/project/config.yaml</p>
     </div>
   </div>
   <div data-name="弹性空间" class="flex-1 min-h-0"></div>
+  <div data-name="操作分隔线" class="w-full h-review-divider bg-border shrink-0"></div>
   <sp-use data-name="验证与决定" component="授权验证底栏" props="状态: 输入主密码; 切换验证: 有" class="w-full">
     <div data-name="主密码字段">
       <div data-name="输入主密码">

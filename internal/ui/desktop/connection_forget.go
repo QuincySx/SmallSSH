@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/egoist/mygo/ui/editor"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/model/connectcfg"
 )
@@ -26,14 +25,25 @@ func (a *app) forgetConnection(d vault.Summary) {
 	a.closeHostSessions(d.ID)
 	a.closeHostTunnels(d.ID)
 	a.closeHostVNC(d.ID)
+	for loc, m := range a.mutating {
+		if loc.endpoint == d.ID {
+			a.finishFileMutation(m)
+		}
+	}
+	for dir, batch := range a.removing {
+		if dir.endpoint == d.ID {
+			batch.cancel()
+			delete(a.removing, dir)
+		}
+	}
+	for doc, saved := range a.backgroundEditors {
+		if saved.editHost == d.ID {
+			delete(a.backgroundEditors, doc)
+		}
+	}
 	if a.editHost == d.ID {
-		a.editPath = ""
-		a.editHash = ""
-		a.editHost = ""
-		a.editShown = false
-		a.cancelEditorRead()
 		a.closeEditorWindow()
-		a.edit = &editor.State{Buffer: editor.NewBuffer("")}
+		a.clearEditorDocument()
 	}
 	if a.selected == d.ID {
 		a.selected = ""
@@ -47,6 +57,10 @@ func (a *app) forgetConnection(d vault.Summary) {
 	}
 	if a.serverNotes != nil && a.serverNotes.target.ID == d.ID {
 		a.closeServerNotes()
+	}
+	if s := a.backgroundNotes[d.ID]; s != nil {
+		s.cancel()
+		delete(a.backgroundNotes, d.ID)
 	}
 	delete(a.notesScannedAt, vault.NoteTarget(d))
 	for _, pane := range a.allFilePanes() {

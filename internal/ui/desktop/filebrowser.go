@@ -34,24 +34,27 @@ const (
 )
 
 type directoryBrowser struct {
-	route        connectcfg.RouteSelection
-	dir, address string
-	cache        map[string][]sshdata.File
-	open         map[string]*bool
-	chosen       ui.Selection[string]
-	table        ui.ListState
-	tableWidth   float32
-	fileSort     ui.SortOrder
-	indexedSort  ui.SortOrder
-	fileRows     []sshdata.File
-	selected     int
-	anchor       int
-	seq          uint64
-	tree         *directoryTreeIndex
-	filesByName  map[string]int
-	loading      map[string]*directoryLoad
-	loadError    map[string]string
-	moveFeedback string
+	route                    connectcfg.RouteSelection
+	target                   fileTarget
+	dir, address             string
+	cache                    map[string][]sshdata.File
+	open                     map[string]*bool
+	chosen                   ui.Selection[string]
+	table                    ui.ListState
+	tableWidth               float32
+	fileSort                 ui.SortOrder
+	indexedSort              ui.SortOrder
+	fileRows                 []sshdata.File
+	selected                 int
+	rangeAnchor              string
+	keyRange                 bool
+	seq                      uint64
+	tree                     *directoryTreeIndex
+	filesByName              map[string]int
+	loading                  map[string]*directoryLoad
+	loadError                map[string]string
+	moveFeedback             string
+	removeDir, removeMessage string
 }
 type directoryLoad struct {
 	ctx      context.Context
@@ -88,7 +91,7 @@ func (p *filePane) browser() *directoryBrowser {
 				dir = string(filepath.Separator)
 			}
 		}
-		b = &directoryBrowser{dir: dir, address: dir, cache: map[string][]sshdata.File{}, open: map[string]*bool{}, selected: -1, anchor: -1}
+		b = &directoryBrowser{dir: dir, address: dir, cache: map[string][]sshdata.File{}, open: map[string]*bool{}, selected: -1}
 		b.route = p.route
 		p.states[key] = b
 		b.reveal(p.endpoint == localEndpoint, dir)
@@ -261,7 +264,7 @@ func canonicalDirectory(local bool, p string) (string, error) {
 func (a *app) applyDirectory(b *directoryBrowser, local bool, dir string, fs []sshdata.File, seq uint64, navigate bool) {
 	b.cache[dir] = fs
 	b.indexDirectory(local, dir)
-	if navigate && seq == b.seq {
+	if navigate && seq == b.seq && b.dir != dir {
 		b.showDirectory(local, dir)
 	}
 }
@@ -273,8 +276,8 @@ func (b *directoryBrowser) showDirectory(local bool, dir string) {
 	b.dir = dir
 	b.address = dir
 	b.chosen.Clear()
+	b.rangeAnchor, b.keyRange = "", false
 	b.selected = -1
-	b.anchor = -1
 	b.reveal(local, dir)
 }
 
@@ -342,7 +345,7 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 	b.loading[dir] = request
 	delete(b.loadError, dir)
 	gen, slots := a.epoch.Load(), a.directorySlots
-	finish := func(fs []sshdata.File, e error) {
+	finish := func(fs []sshdata.File, target fileTarget, e error) {
 		if b.loading[dir] != request {
 			return
 		}
@@ -364,8 +367,23 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 			a.status = b.loadError[dir]
 			return
 		}
+		if target.host != "" && b.target != target {
+			if b.target.host != "" {
+				for name, load := range b.loading {
+					load.cancel()
+					delete(b.loading, name)
+				}
+				clear(b.cache)
+				clear(b.loadError)
+				clear(b.open)
+				b.tree = nil
+				b.moveFeedback, b.removeDir, b.removeMessage = "", "", ""
+				b.showDirectory(false, b.dir)
+				b.indexFiles()
+			}
+			b.target = target
+		}
 		a.applyDirectory(b, local, dir, fs, request.seq, request.navigate)
-
 	}
 	if local {
 		go func() {
@@ -376,7 +394,7 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 				return
 			}
 			fs, e := localDirectoryContext(ctx, dir)
-			a.postUI(func() { finish(fs, e) })
+			a.postUI(func() { finish(fs, fileTarget{}, e) })
 		}()
 		return
 	}
@@ -386,8 +404,9 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 		if e == nil {
 			fs = sortedFiles(fs)
 		}
-		return func() { finish(fs, nil) }, e
-	}, func(e error) { finish(nil, e) })
+		target := fileTargetFromOperation(s.Operation)
+		return func() { finish(fs, target, nil) }, e
+	}, func(e error) { finish(nil, fileTarget{}, e) })
 }
 
 func (a *app) navigateDirectory(p *filePane, dir string) {
@@ -439,6 +458,7 @@ func (a *app) openPaneFile(p *filePane) {
 }
 func (a *app) installEditor(endpoint, name, text, hash string) {
 	a.cancelEditorRead()
+	a.resetDocument()
 	buffer := editor.NewBuffer(text)
 	buffer.SetLanguage(editor.LanguageFor(name))
 	buffer.MarkSaved()
@@ -447,10 +467,10 @@ func (a *app) installEditor(endpoint, name, text, hash string) {
 	a.editHash = hash
 	a.editHost = endpoint
 	a.editRoute = connectcfg.RouteSelection{}
+	a.editTarget = a.fileTarget(endpoint, a.editRoute, nil)
 	a.editLocal = endpoint == localEndpoint
 	a.editShown = false
 	a.openEditorWindow()
-	a.saveAs = name + ".edited"
 	a.status = ""
 }
 func validText(data []byte) error {
@@ -461,31 +481,23 @@ func validText(data []byte) error {
 }
 func textHash(data []byte) string { h := sha256.Sum256(data); return hex.EncodeToString(h[:]) }
 func (a *app) saveEditor() {
-	if a.editorRead != nil || a.edit == nil || a.editPath == "" || !a.edit.Buffer.Modified() || a.editorSaving == a.edit || a.busy {
+	if a.editorRead != nil || a.edit == nil || a.editPath == "" || !a.editorModified() || a.saveTarget != "" || a.busy {
 		return
 	}
-	if a.editLocal {
-		a.saveLocalEditor(a.editPath, false)
-		return
-	}
-	a.replaceText()
+	a.saveEditorFile(a.editPath, false)
 }
 func (a *app) saveEditorAs() {
-	if a.editorRead != nil {
+	if a.edit == nil || a.editorRead != nil || a.busy || a.saveTarget != "" {
 		return
 	}
+	document := a.edit
 	endpoint, original := a.editHost, a.editPath
 	a.ask(tr(nil, "另存为"), a.endpointName(endpoint), tr(nil, "保存到新路径；已有文件不会被覆盖。"), tr(nil, "完整目标路径"), original+".edited", tr(nil, "保存"), func(value string) {
-		if endpoint != a.editHost || original != a.editPath {
+		if document != a.edit || endpoint != a.editHost || original != a.editPath {
 			a.status = tr(nil, "编辑目标已变化，请重新另存为")
 			return
 		}
-		if a.editLocal {
-			a.saveLocalEditor(value, true)
-		} else {
-			a.saveAs = value
-			a.upload(true)
-		}
+		a.saveEditorFile(value, true)
 	})
 }
 func saveLocalText(name string, content []byte, original string, create bool) error {
@@ -541,50 +553,13 @@ func saveLocalText(name string, content []byte, original string, create bool) er
 	}
 	return os.Rename(tmp, name)
 }
-func (a *app) saveLocalEditor(name string, create bool) {
-	if a.busy || a.edit == nil || a.editorSaving == a.edit {
-		return
-	}
-	document := a.edit
-	content := []byte(editorBufferText(document.Buffer))
-	doc, old, gen, buffer := a.editPath, a.editHash, a.epoch.Load(), document.Buffer
-	a.busy = true
-	a.editorSaving = document
-	go func() {
-		err := saveLocalText(name, content, old, create)
-		a.postUI(func() {
-			if a.editorSaving == document {
-				a.editorSaving = nil
-			}
-			if a.epoch.Load() != gen {
-				return
-			}
-			a.busy = false
-			if err != nil {
-				a.status = err.Error()
-				return
-			}
-			if a.edit != document || a.editPath != doc || a.edit.Buffer != buffer {
-				return
-			}
-			a.editPath = name
-			a.refreshEditorWindowTitle()
-			a.editHash = textHash(content)
-			if editorBufferText(buffer) == string(content) {
-				buffer.MarkSaved()
-			}
-			a.status = tr(nil, "已保存本机文件 · ") + name
-		})
-	}()
-}
-
 func (a *app) nativeTerminal(c *ui.Context, s *session) {
 	view := terminal.View(c, s.term).FillWidth().Grow(1).MinHeight(0)
 	active := a.terminalLayout == nil || s == a.currentTerminal()
 	if a.renderingTerminalGroup != nil {
 		active = !a.editShown && s == a.currentTerminal() && a.renderingTerminalGroup == a.activeTerminalGroup
 	}
-	if active {
+	if active && (a.snippetRun == nil || a.snippetRun.detached) {
 		view.AutoFocus()
 	}
 	// A layout toggle can change the parent layout during this frame. Keep
@@ -608,6 +583,7 @@ func (a *app) fileOperationAt(p *filePane, dir string, fs []sshdata.File, kind s
 		a.confirmRemoveFiles(endpoint, b, dir, fs)
 		return
 	}
+	operationTarget := a.fileTarget(endpoint, b.route, b)
 	target := dir
 	if len(fs) == 1 && kind != "new" && kind != "mkdir" {
 		target = joinPath(local, dir, fs[0].Name)
@@ -670,34 +646,54 @@ func (a *app) fileOperationAt(p *filePane, dir string, fs []sshdata.File, kind s
 			}
 			mode = uint32(v)
 		}
-		complete := func() {
-			isDir := len(fs) == 1 && fs[0].Directory
-			a.fileMutationCompleted(endpoint, b, dir, kind, name, dest, mode, isDir)
-			b.chosen.Clear()
-			b.selected = -1
-			a.status = ""
+		paths := []fileLocation{{endpoint, name, b.route}}
+		if dest != "" {
+			paths = append(paths, fileLocation{endpoint, dest, b.route})
 		}
-		if local {
-			gen := a.epoch.Load()
-			a.work(func() (func(), error) {
-				e := mutateLocal(kind, name, dest, mode)
-				return func() {
-					if gen == a.epoch.Load() {
-						complete()
-						if p.endpoint == endpoint && b.dir == dir {
-							a.loadDirectory(p, dir, true)
-						}
-					}
-				}, e
-			})
+		if kind == "rename" && fs[0].Directory && a.changingBelow(paths[0]) {
+			a.status = tr(nil, "目标文件已有待处理的操作")
 			return
 		}
-		op := approval.Operation{Host: endpoint, Kind: kind, Path: name, Destination: dest, Mode: mode}
+		m := a.startFileMutation(paths)
+		if m == nil {
+			return
+		}
+		finish := func(err error) {
+			if !a.finishFileMutation(m) {
+				return
+			}
+			if err != nil {
+				a.status = reviewText(name) + " · " + reviewText(err.Error())
+				if b.dir == dir {
+					b.moveFeedback = a.status
+				}
+				return
+			}
+			isDir := len(fs) == 1 && fs[0].Directory
+			a.fileMutationCompleted(operationTarget, b, dir, kind, name, dest, mode, isDir)
+			if b.dir == dir {
+				b.moveFeedback = ""
+			}
+			if local && p.endpoint == endpoint && p.browser() == b && b.dir == dir {
+				a.loadDirectory(p, dir, false)
+			}
+		}
+		if local {
+			go func() {
+				err := m.ctx.Err()
+				if err == nil {
+					err = mutateLocal(kind, name, dest, mode)
+				}
+				a.postUI(func() { finish(err) })
+			}()
+			return
+		}
+		op := operationTarget.bind(approval.Operation{Kind: kind, Path: name, Destination: dest, Mode: mode})
 		if kind == "new" {
 			op.Kind = "put"
 			op.ContentHash = textHash(nil)
 		}
-		a.beginContext(client.WithRoute(a.operationContext(), endpoint, b.route), op, func(s *client.Stream) (func(), error) {
+		a.beginContext(m.ctx, op, func(s *client.Stream) (func(), error) {
 			defer s.Close()
 			if kind == "new" {
 				if e := s.End(); e != nil {
@@ -705,8 +701,8 @@ func (a *app) fileOperationAt(p *filePane, dir string, fs []sshdata.File, kind s
 				}
 			}
 			_, _, e := s.Copy(io.Discard, io.Discard)
-			return complete, e
-		}, nil)
+			return func() { finish(nil) }, e
+		}, finish)
 	})
 	a.prompt.danger = kind == "remove"
 	a.prompt.validate = func(value string) error { return validateFileInput(local, kind, value) }
@@ -715,7 +711,10 @@ func updateMutationCache(b *directoryBrowser, local bool, dir, kind, name, dest 
 	fs := append([]sshdata.File(nil), b.cache[dir]...)
 	base := baseName(local, name)
 	if kind == "new" || kind == "mkdir" {
-		fs = append(fs, sshdata.File{Name: base, Directory: kind == "mkdir", Modified: time.Now()})
+		// A concurrent refresh may already have observed the new entry on disk.
+		if !slices.ContainsFunc(fs, func(f sshdata.File) bool { return f.Name == base }) {
+			fs = append(fs, sshdata.File{Name: base, Directory: kind == "mkdir", Modified: time.Now()})
+		}
 	}
 	for i := 0; i < len(fs); i++ {
 		if fs[i].Name != base {
@@ -825,9 +824,18 @@ func (a *app) transferBetween(from, to *filePane) {
 		return
 	}
 	source, destination := from.browser(), to.browser()
-	a.transferEntries(from.endpoint, source.dir, chosenFiles(source), to.endpoint, destination.dir, transferRoute(from.endpoint, from.route, to.route))
+	a.transferPaneEntries(from, source.dir, chosenFiles(source), to, destination.dir)
 }
-func (a *app) transferEntries(fromEndpoint, sourceDir string, entries []sshdata.File, toEndpoint, destinationDir string, selectedRoute ...connectcfg.RouteSelection) {
+
+func (a *app) transferPaneEntries(from *filePane, dir string, entries []sshdata.File, to *filePane, destination string) {
+	source := from.browser()
+	target := a.fileTarget(from.endpoint, from.route, source)
+	if from.endpoint == localEndpoint {
+		target = a.fileTarget(to.endpoint, to.route, to.browser())
+	}
+	a.transferEntries(from.endpoint, dir, entries, to.endpoint, destination, target)
+}
+func (a *app) transferEntries(fromEndpoint, sourceDir string, entries []sshdata.File, toEndpoint, destinationDir string, target fileTarget) {
 	if fromEndpoint == "" || toEndpoint == "" || (fromEndpoint == localEndpoint) == (toEndpoint == localEndpoint) || len(entries) == 0 {
 		return
 	}
@@ -846,32 +854,29 @@ func (a *app) transferEntries(fromEndpoint, sourceDir string, entries []sshdata.
 		names = append(names, reviewText(f.Name))
 	}
 	entries = append([]sshdata.File(nil), entries...)
-	host := fromEndpoint
-	if host == localEndpoint {
-		host = toEndpoint
-	}
-	route := a.fileRoute(host, selectedRoute...)
 	message := strings.Join(names, "\n") + tr(nil, "\n\n已有目标不会覆盖；下载文件夹会保留层级，符号链接和特殊文件会报错。")
 	if fromEndpoint == localEndpoint {
 		message = strings.Join(names, "\n")
 	}
 	a.ask(tr(nil, "传输文件"), a.endpointName(fromEndpoint)+" · "+sourceDir+"\n→ "+a.endpointName(toEndpoint)+" · "+destinationDir, message, "", "", tr(nil, "加入队列"), func(string) {
-		a.queueFileEntries(fromEndpoint, sourceDir, entries, toEndpoint, destinationDir, route)
+		a.queueFileEntries(fromEndpoint, sourceDir, entries, destinationDir, target)
 	})
 }
 
 func (a *app) transferArrived(job transfer.Job) {
 	endpoint, local, name := job.Host, false, job.Remote
+	target := fileTarget{host: job.Host, endpoint: job.Endpoint, fingerprint: job.HostFingerprint, route: job.Route}
 	if job.Direction == "download" {
 		endpoint, local, name = localEndpoint, true, job.Local
+		target = fileTarget{host: localEndpoint}
 	}
 	dir, base := parentDir(local, name), baseName(local, name)
 	for _, pane := range a.allFilePanes() {
 		if pane == nil {
 			continue
 		}
-		b := pane.states[fileRouteKey(endpoint, job.Route)]
-		if b == nil {
+		b := pane.states[fileRouteKey(endpoint, target.route)]
+		if b == nil || !target.matches(b.target) {
 			continue
 		}
 		files, loaded := b.cache[dir]

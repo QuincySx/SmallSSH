@@ -30,16 +30,16 @@ func TestRemoteSaveAsProtectsNativeCloseAndPreservesLaterEdits(t *testing.T) {
 	h.a.installEditor(profile.ID, testserver.RemotePath(filepath.Join(directory, "original.conf")), "one\r\n", "")
 	h.wait(func() bool { return window != nil })
 	document := h.a.edit
-	h.a.saveAs = testserver.RemotePath(filepath.Join(directory, "saved.conf"))
-	h.a.upload(true)
+	target := testserver.RemotePath(filepath.Join(directory, "saved.conf"))
+	h.a.saveEditorFile(target, true)
+	h.a.edit.Insert("later ")
 	requestClose()
-	if h.a.edit != document || h.a.editorSaving != document || h.a.editPath == "" || window.hidden != 0 {
+	if h.a.edit != document || h.a.saveTarget == "" || h.a.editPath == "" || window.hidden != 1 {
 		t.Fatal("native close discarded an in-flight Save As")
 	}
-	h.a.edit.Insert("later ")
-	h.wait(func() bool { return h.a.editorSaving == nil })
+	h.wait(func() bool { return h.a.saveTarget == "" })
 	saved, err := os.ReadFile(filepath.Join(directory, "saved.conf"))
-	if err != nil || string(saved) != "one\r\n" || !h.a.edit.Buffer.Modified() || window.title != "saved.conf" {
+	if err != nil || string(saved) != "one\r\n" || !h.a.edit.Buffer.Modified() || h.a.editPath != target || h.a.editorWin.handle != nil {
 		t.Fatal("Save As lost captured bytes, later edits or title", string(saved), err, window.title)
 	}
 }

@@ -26,7 +26,7 @@ func SidebarSplit(c *ui.Context, savedWidth *float32, compact bool, sidebar, con
 	return ui.Row(c).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
 		left := ui.Column(c).Key("navigation-pane").Width(width).Shrink(0).FillHeight().MinHeight(0)
 		left.Children(sidebar)
-		ui.Box(c).Key("navigation-divider").Width(WorkspaceInset).Shrink(0).FillHeight()
+		ui.Box(c).Key("navigation-divider").Width(WorkspaceGap).Shrink(0).FillHeight()
 		ui.Column(c).Key("workspace-pane").FillHeight().Grow(1).MinWidth(0).MinHeight(0).Children(content)
 		// Submit the hit target after both panes so its overlap remains usable
 		// from either side of the divider rather than being covered by content.

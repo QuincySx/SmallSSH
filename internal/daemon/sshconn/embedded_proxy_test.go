@@ -1,4 +1,4 @@
-//go:build with_utls && with_quic
+//go:build with_proxy_core
 
 package sshconn
 

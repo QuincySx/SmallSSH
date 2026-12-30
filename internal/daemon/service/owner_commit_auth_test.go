@@ -2,6 +2,11 @@ package service_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -181,6 +186,53 @@ func TestOwnerCommitReadsLatestVaultAndPublishesManagedCore(t *testing.T) {
 	})
 	if heartbeat.Action != "heartbeat" || heartbeat.ErrorCode != "" || heartbeat.Epoch != prepared.hello.epoch || heartbeat.Generation != prepared.hello.generation {
 		t.Fatalf("heartbeat: action=%q errorCode=%q epochMatches=%t generationMatches=%t", heartbeat.Action, heartbeat.ErrorCode, heartbeat.Epoch == prepared.hello.epoch, heartbeat.Generation == prepared.hello.generation)
+	}
+}
+
+func TestOwnerCommitDoesNotWaitForSystem1Warmup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("slow local loader fixture uses /bin/sh")
+	}
+	dir := t.TempDir()
+	modelPath := filepath.Join(dir, "model.gguf")
+	model := []byte("synthetic model")
+	if err := os.WriteFile(modelPath, model, 0600); err != nil {
+		t.Fatal(err)
+	}
+	serverPath := filepath.Join(dir, "slow-loader")
+	started := filepath.Join(dir, "started")
+	if err := os.WriteFile(serverPath, []byte("#!/bin/sh\n: > \"$SMALLSSH_TEST_MODEL_STARTED\"\nexec /bin/sleep 8\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SMALLSSH_TEST_MODEL_STARTED", started)
+	t.Setenv("SMALLSSH_SYSTEM1_LLAMA_SERVER", serverPath)
+	t.Setenv("SMALLSSH_SYSTEM1_ENABLED", "1")
+	t.Setenv("SMALLSSH_SYSTEM1_MODEL", modelPath)
+	t.Setenv("SMALLSSH_SYSTEM1_SHA256", fmt.Sprintf("%x", sha256.Sum256(model)))
+	fixture := newB04c2b1Fixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	prepared := prepareB04c3c(t, ctx, fixture, "optional warmup")
+	committed := commitB04c3c(t, fixture, prepared)
+	if _, err := committed.data.CallWithOwner(ctx, protocol.Message{Action: "hosts"}, prepared.signer); err != nil {
+		t.Fatal("managed core was unavailable during startup", err)
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			t.Fatal("optional warmup was never started", ctx.Err())
+		}
+	}
+	if err := fixture.host.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 

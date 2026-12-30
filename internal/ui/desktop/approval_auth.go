@@ -28,6 +28,7 @@ type approvalAuthFlow struct {
 	done      func()
 	handled   func()
 	claimAuto func() bool
+	canAllow  func(approval.Request) bool
 }
 
 func approvalRequestKey(r approval.Request) string { return r.ID + "\x00" + r.Nonce }
@@ -79,13 +80,16 @@ func (s *approvalPromptState) expandPassword() {
 		return
 	}
 	s.cancelVerification()
-	s.passwordMode = true
+	s.passwordMode, s.focusPassword = true, true
 	s.status = ""
 }
 
 func (s *approvalPromptState) start(r approval.Request, allow, system, automatic bool) {
 	f := s.flow
-	if f == nil || s.closed || s.busy || s.requestKey != approvalRequestKey(r) || f.context.Err() != nil || !f.current() || !allow && f.denyOwner == nil || allow && !system && s.password == "" {
+	if f == nil || s.closed || s.busy || s.requestKey != approvalRequestKey(r) || f.context.Err() != nil || !f.current() || !allow && f.denyOwner == nil || allow && !system && s.password == "" && !s.direct {
+		return
+	}
+	if allow && (automatic && followsUnlock(r) || !s.canAllow(r)) {
 		return
 	}
 	s.sequence++
@@ -106,6 +110,7 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 			cancel()
 			return
 		}
+		wasAuthenticating := allow && !s.submitting
 		s.busy, s.submitting, s.systemAttempt, s.cancel = false, false, false, nil
 		cancel()
 		if err == nil {
@@ -123,19 +128,19 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 			s.autoRetryUsed, s.autoAttempted, s.autoRetryAt, s.status = true, false, at, ""
 			return
 		}
-		if system && needsMasterPassword(err) {
-			s.passwordMode, s.autoAttempted = true, true
-		}
-		if systemauth.IsAuthenticationNotReady(err) {
-			// The embedded Touch ID view could not appear, even on the retry.
-			// Ask for the vault password in this window instead of opening a
-			// second system dialog.
-			s.status = tr(nil, "系统验证暂时不可用，请在这里输入保险库主密码")
-			return
+		if system && wasAuthenticating {
+			s.passwordMode, s.focusPassword, s.autoAttempted = true, true, true
+			switch systemauth.AuthenticationErrorCode(err) {
+			case "authenticationFailed", "notReady", "biometryLocked", "biometryUnavailable":
+				return
+			}
+			if errors.Is(err, systemauth.ErrFingerprintNotRecognized) {
+				return
+			}
 		}
 		s.status = tr(nil, err.Error())
 	}
-	if !allow {
+	if !allow || s.direct {
 		wipe(pass)
 		owner, err := f.denyOwner()
 		if err != nil {
@@ -143,7 +148,7 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 			return
 		}
 		s.submitting = true
-		send := f.submission(r, false)
+		send := f.submission(r, allow)
 		go func() {
 			err := send(ctx, owner)
 			f.post(func() { finish(err) })
@@ -184,12 +189,30 @@ func (s *approvalPromptState) start(r approval.Request, allow, system, automatic
 	}()
 }
 
+func (s *approvalPromptState) canAllow(r approval.Request) bool {
+	if missingUnlockTarget(r) {
+		return false
+	}
+	return s.flow == nil || s.flow.canAllow == nil || s.flow.canAllow(r)
+}
+
+func (a *app) directReview(r approval.Request) bool {
+	if !a.online || a.server == nil {
+		return false
+	}
+	// A missing fingerprint leaves only the explicit denial available.
+	return missingUnlockTarget(r) || a.resumedRequest(r) || r.InitialGrant() && len(a.server.InitialReviewCertificate()) > 0
+}
+
 func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, post func(func()), current func() bool, done func()) {
 	state.requestKey = approvalRequestKey(r)
+	state.direct = a.directReview(r)
+	state.resumed = followsUnlock(r)
+	resumed := a.resumedRequest(r)
 	a.initializeApprovalGrant(r, state)
 	auth, dir, cli, store := a.approvalAuth(state.host), a.dir, a.client, a.quickStore()
 	epoch := a.epoch.Load()
-	if state.host != nil && auth != nil && auth.SupportsEmbedded() {
+	if !state.direct && state.host != nil && auth != nil && auth.SupportsEmbedded() {
 		state.presentation = systemauth.NewEmbeddedPresentation(mygo.RunOnMain)
 	}
 	presentation := state.presentation
@@ -197,8 +220,24 @@ func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, p
 		context: a.operationContext(), post: post, current: current, done: done,
 		handled: func() {
 			if a.epoch.Load() == epoch {
+				if resumed {
+					a.reviewAfterUnlock = nil
+				}
 				a.markApprovalHandled(r)
 			}
+		},
+		canAllow: func(reviewed approval.Request) bool {
+			if !resumed {
+				return true
+			}
+			g := a.reviewAfterUnlock
+			if a.epoch.Load() != epoch || !a.online || a.server == nil || !g.boundTo(reviewed, time.Now()) || !a.pendingApproval(reviewed) {
+				return false
+			}
+			if reviewed.LockedCommand() {
+				return len(g.commandCertificate) != 0
+			}
+			return len(a.server.InitialReviewCertificate()) != 0
 		},
 		claimAuto: func() bool {
 			key := approvalRequestKey(r)
@@ -222,6 +261,19 @@ func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, p
 		},
 		denyOwner: a.unlockedOwner,
 		bind: func(reviewed approval.Request, allow bool) func(context.Context, client.OwnerProof) error {
+			// Only the second, explicit decision can use the scoped command
+			// certificate. Never fall back to a generic approval on mismatch.
+			if allow && resumed {
+				if !state.canAllow(reviewed) {
+					return func(context.Context, client.OwnerProof) error { return approval.ErrDenied }
+				}
+				if reviewed.LockedCommand() {
+					certificate := a.reviewAfterUnlock.commandCertificate
+					return func(ctx context.Context, owner client.OwnerProof) error {
+						return cli.DecideUnlockedCommand(ctx, reviewed, owner, certificate)
+					}
+				}
+			}
 			lifetime, idle := 0, 0
 			skipMediumReview := false
 			if allow && reviewed.Operation.Kind == "grant" {
@@ -242,7 +294,7 @@ func (a *app) bindApprovalFlow(r approval.Request, state *approvalPromptState, p
 // with the same single retry the landing page uses. A native view that cannot
 // appear yet must not consume the attempt.
 func (s *approvalPromptState) queueAutomatic(r approval.Request, ready authReadiness, now func() time.Time, post func(func()), current func() bool) {
-	if !s.queueable(ready, now) || s.autoQueued || !current() {
+	if followsUnlock(r) || !s.queueable(ready, now) || s.autoQueued || !current() {
 		return
 	}
 	s.autoQueued = true
@@ -260,12 +312,16 @@ func (s *approvalPromptState) queueAutomatic(r approval.Request, ready authReadi
 }
 
 func (s *approvalPromptState) queueable(ready authReadiness, now func() time.Time) bool {
-	return !s.closed && !s.passwordMode && !s.busy && ready.ready(now(), s.autoAttempted, s.autoRetryAt, s.presentation)
+	return !s.direct && !s.closed && !s.passwordMode && !s.busy && ready.ready(now(), s.autoAttempted, s.autoRetryAt, s.presentation)
 }
 
 func (a *app) pendingApproval(r approval.Request) bool {
 	for _, current := range a.requests {
 		if current.ID == r.ID && current.Nonce == r.Nonce && current.Status == "pending" {
+			if r.Operation.UnlockIntent != "" || current.Operation.UnlockIntent != "" {
+				return current.Operation == r.Operation && current.Peer == r.Peer && current.Expires.Equal(r.Expires) &&
+					current.InitialGrant() == r.InitialGrant() && current.LockedCommand() == r.LockedCommand()
+			}
 			return true
 		}
 	}
@@ -305,12 +361,5 @@ func (a *app) closeApprovalAuthentication() {
 	if a.popupApproval != nil {
 		a.popupApproval.dispose()
 		a.popupApproval = nil
-	}
-}
-
-func (a *app) hideApprovalAuthentication() {
-	a.clearInlineApproval()
-	if a.popupApproval != nil {
-		a.popupApproval.stopAttempt()
 	}
 }

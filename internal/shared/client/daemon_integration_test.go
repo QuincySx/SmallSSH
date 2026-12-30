@@ -1,4 +1,4 @@
-//go:build service_integration && with_utls && with_quic
+//go:build service_integration && with_proxy_core
 
 package client
 

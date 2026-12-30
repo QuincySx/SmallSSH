@@ -98,10 +98,21 @@ func TestRuntimeSettingsSnapshotsWithoutWindows(t *testing.T) {
 	a.behavior.SessionIdleEnabled = &no
 	state := &approvalPromptState{}
 	tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {}) }, 420, 620)
-	if err := tt.Click("更改"); err != nil {
-		t.Fatal(err)
+	for _, choice := range []string{"5 分钟", "闲置不断开"} {
+		if err := tt.Click("会话闲置时长"); err != nil {
+			t.Fatal(err)
+		}
+		if err := tt.Click(choice); err != nil {
+			t.Fatal(err)
+		}
+		if choice == "5 分钟" && (state.noIdle || state.chosenIdle(r) != 5*60) {
+			t.Fatal("five minute idle limit was not applied")
+		}
 	}
-	for _, label := range []string{"会话闲置自动断开开关", "闲置不断开"} {
+	if !state.noIdle || state.chosenIdle(r) != state.chosenLifetime(r) {
+		t.Fatal("disabling idle timeout must keep the grant lifetime")
+	}
+	for _, label := range []string{"会话闲置时长", "闲置不断开"} {
 		bounds, ok := tt.Find(label)
 		if !ok || bounds.X < 0 || bounds.X+bounds.W > 420 {
 			t.Fatal("missing or horizontally clipped approval control", label, bounds)

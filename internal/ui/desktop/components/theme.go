@@ -29,7 +29,7 @@ const (
 const PanelHeaderHeight, PanelInset = 32, 12
 const ToolHeaderHeight, ToolInset = 36, 8
 const CanvasToolHeaderHeight, CanvasToolBarHeight = 32, 28
-const WorkspaceInset float32 = 8
+const WorkspaceInset float32 = 6
 
 // ApplyTheme supplies the shared native palette, including system appearance.
 func ApplyTheme(c *ui.Context, spacious bool) {
@@ -55,5 +55,5 @@ func ApplyTheme(c *ui.Context, spacious bool) {
 	c.SetTheme(&t)
 }
 
-const WorkspaceGap float32 = 8
-const PanelRadius float32 = 16
+const WorkspaceGap float32 = 6
+const PanelRadius float32 = 12

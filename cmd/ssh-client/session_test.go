@@ -60,6 +60,15 @@ func sessionFixtureWithPolicy(t *testing.T, policy accesspolicy.Policy) (client.
 
 func approveCLISession(t *testing.T, ctx context.Context, c client.Client, done <-chan error) approval.Request {
 	t.Helper()
+	r := pendingCLISession(t, ctx, c, done)
+	if err := c.DecideReviewedWithOwner(ctx, r, true, false, c.Owner); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func pendingCLISession(t *testing.T, ctx context.Context, c client.Client, done <-chan error) approval.Request {
+	t.Helper()
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -82,9 +91,6 @@ func approveCLISession(t *testing.T, ctx context.Context, c client.Client, done 
 				}
 				if runtime.GOOS == "darwin" && r.Peer.Bundle == "" {
 					t.Fatal("missing signing identifier", r.Peer)
-				}
-				if err := c.DecideReviewedWithOwner(ctx, r, true, false, c.Owner); err != nil {
-					t.Fatal(err)
 				}
 				return r
 			}

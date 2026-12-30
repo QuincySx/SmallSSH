@@ -23,6 +23,8 @@ type Client struct {
 	Owner             OwnerProof
 	Delegation        *Delegation
 	OnSessionRenewal  func(approval.Request)
+	OnLockedGrant     func(approval.GrantScope)
+	OnLockedCommand   func()
 	ServiceExecutable string // optional trusted companion path for unlock notices
 }
 

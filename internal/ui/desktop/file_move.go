@@ -4,10 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"sshclient/internal/core/approval"
-	"sshclient/internal/model/sshdata"
 	"sshclient/internal/shared/client"
 )
 
@@ -20,9 +20,16 @@ func (a *app) canMoveDroppedFiles(d fileDrag, p *filePane, dir string) bool {
 	if !local && d.browser.route != p.route {
 		return false
 	}
-	for _, file := range d.entries() {
+	for _, file := range d.files {
+		if a.fileChanging(fileLocation{d.endpoint, joinPath(local, d.dir, file.Name), d.browser.route}) ||
+			a.fileChanging(fileLocation{p.endpoint, joinPath(local, dir, file.Name), p.route}) {
+			return false
+		}
 		if file.Name == "" || file.Name == "." || file.Name == ".." ||
 			strings.ContainsAny(file.Name, "/\x00") || baseName(local, file.Name) != file.Name {
+			return false
+		}
+		if file.Directory && a.changingBelow(fileLocation{d.endpoint, joinPath(local, d.dir, file.Name), d.browser.route}) {
 			return false
 		}
 		if file.Directory && directoryContains(local, joinPath(local, d.dir, file.Name), dir) {
@@ -32,9 +39,16 @@ func (a *app) canMoveDroppedFiles(d fileDrag, p *filePane, dir string) bool {
 	return true
 }
 
-func (a *app) moveDroppedFiles(d fileDrag, dir string) {
-	entries := append([]sshdata.File(nil), d.entries()...)
-	ctx := client.WithRoute(a.operationContext(), d.endpoint, d.browser.route)
+func (a *app) moveDroppedFiles(d fileDrag, p *filePane, dir string) {
+	b := p.browser()
+	if !d.target.matches(a.fileTarget(p.endpoint, p.route, b)) {
+		a.status = tr(nil, "连接目标已变化，请重新连接后操作")
+		b.moveFeedback = a.status
+		return
+	}
+	entries := slices.Clone(d.files)
+	origin := fileLocation{d.endpoint, d.dir, d.browser.route}
+	target := fileLocation{d.endpoint, dir, d.browser.route}
 	cli := a.client
 	local := d.endpoint == localEndpoint
 	var owner client.OwnerProof
@@ -46,15 +60,27 @@ func (a *app) moveDroppedFiles(d fileDrag, dir string) {
 			return
 		}
 	}
+	var paths []fileLocation
+	for _, f := range entries {
+		paths = append(paths, origin.child(f.Name), target.child(f.Name))
+	}
+	m := a.startFileMutation(paths)
+	if m == nil {
+		return
+	}
 	d.browser.moveFeedback = tr(nil, "正在移动…")
-	a.work(func() (func(), error) {
+	a.work(nil, func() (func(), error) {
 		results := make([]error, len(entries))
 		for i, file := range entries {
 			source := joinPath(local, d.dir, file.Name)
 			destination := joinPath(local, dir, file.Name)
-			results[i] = renameDroppedFile(ctx, cli, owner, d.endpoint, source, destination)
+			results[i] = renameDroppedFile(m.ctx, cli, owner, d.target, source, destination)
 		}
 		return func() {
+			if !a.finishFileMutation(m) {
+				return
+			}
+			current := d.browser.dir == d.dir && d.target.matches(d.browser.target)
 			var failures []string
 			for i, file := range entries {
 				if results[i] != nil {
@@ -63,8 +89,8 @@ func (a *app) moveDroppedFiles(d fileDrag, dir string) {
 				}
 				source := joinPath(local, d.dir, file.Name)
 				destination := joinPath(local, dir, file.Name)
-				a.fileMutationCompleted(d.endpoint, d.browser, d.dir, "rename", source, destination, 0, file.Directory)
-				if d.browser.dir == d.dir {
+				a.fileMutationCompleted(d.target, d.browser, d.dir, "rename", source, destination, 0, file.Directory)
+				if current {
 					d.browser.chosen.Remove(file.Name)
 				}
 			}
@@ -73,9 +99,8 @@ func (a *app) moveDroppedFiles(d fileDrag, dir string) {
 				message += " · " + tr(nil, "移动失败") + ": " + strings.Join(failures, " · ")
 			}
 			a.status = message
-			if d.browser.dir == d.dir {
-				d.browser.selected, d.browser.anchor = -1, -1
-				if remaining := chosenFiles(d.browser); len(remaining) > 0 {
+			if current {
+				if remaining := chosenFiles(d.browser); d.browser.selected < 0 && len(remaining) > 0 {
 					d.browser.selected = d.browser.filesByName[remaining[0].Name]
 				}
 				d.browser.moveFeedback = message
@@ -84,14 +109,14 @@ func (a *app) moveDroppedFiles(d fileDrag, dir string) {
 	})
 }
 
-func renameDroppedFile(ctx context.Context, cli client.Client, owner client.OwnerProof, endpoint, source, destination string) error {
+func renameDroppedFile(ctx context.Context, cli client.Client, owner client.OwnerProof, target fileTarget, source, destination string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if endpoint == localEndpoint {
+	if target.host == localEndpoint {
 		return mutateLocal("rename", source, destination, 0)
 	}
-	stream, err := cli.StartWithOwner(ctx, approval.Operation{Host: endpoint, Kind: "rename", Path: source, Destination: destination}, owner)
+	stream, err := cli.StartWithOwner(ctx, target.bind(approval.Operation{Kind: "rename", Path: source, Destination: destination}), owner)
 	if err != nil {
 		return err
 	}

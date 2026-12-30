@@ -35,6 +35,8 @@ go run ./tools build -platform darwin/arm64   # 或 linux/amd64、windows/amd64
 open build/darwin-arm64/SmallSSH.app           # 首次打开创建保险库（主密码 ≥ 12 字节）
 ```
 
+默认支持 SOCKS5、HTTP(S) CONNECT 和 SSH 跳板机。需要导入代理节点时，运行 `go run -tags with_proxy_core ./tools build -platform darwin/arm64`，应用位于 `build/with_proxy_core/darwin-arm64/`。
+
 1. 从左侧「＋」新建连接，填写地址、用户名和密码或私钥。点「保存」写入连接配置。
 2. 双击已保存的连接打开终端。出现身份确认时，核对服务器指纹，再选择「信任并连接」。
 3. 「文件」跟随当前终端；「服务器状态」随连接自动采集
@@ -59,7 +61,7 @@ smallssh get server-id /srv/config.txt ./config.txt
 smallssh pending && smallssh approve REQUEST_ID
 ```
 
-需要只执行一次时使用 `smallssh exec server-id 'uname -a'`。连续模式保持同一 CLI 进程；退出、断线或重启后重新批准。每行是独立远端命令，不保留 `cd` / 环境变量；机器调用可用 JSON 行模式 `session serve`。
+需要只执行一次时使用 `smallssh exec server-id 'uname -a'`。连续模式保持同一 CLI 进程；退出、断线或重启后重新批准。每行是独立远端命令，不保留 `cd` / 环境变量；Agent 通过 `smallssh mcp` 调用一次 `connect`，等你在桌面同意后即可执行命令。点服务器卡片的「详情」可核对配对码。JSON 行模式 `session serve --pair` 使用相同流程。
 
 无桌面时可 `smallssh agent` 在本机起代理、在另一终端审批。命令全集、委托会话与授权模型见 [CLI 与 AI 使用](docs/CLI.md)。
 

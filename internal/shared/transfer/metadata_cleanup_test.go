@@ -88,6 +88,30 @@ func TestStaleTransferCallsCannotRecreateRemovedJobDirectories(t *testing.T) {
 	}
 }
 
+func TestTransferLookupIsIndependentOfBlockedScan(t *testing.T) {
+	m := New(t.TempDir())
+	done := historyJob(t, m, "done")
+	waiting := historyJob(t, m, "waiting")
+	release, err := m.lockMetadata(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	direct, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	if job, err := m.Lookup(direct, done.ID); err != nil || job.ID != done.ID || job.State != "done" {
+		t.Fatal("looking up a completed job waited on unrelated metadata", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	if jobs, err := m.ListContext(ctx); !errors.Is(err, context.DeadlineExceeded) || jobs != nil {
+		t.Fatal("cancelled scan returned a partial queue", jobs, err)
+	}
+	if _, err := m.Lookup(ctx, waiting.ID); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("lookup ignored cancellation", err)
+	}
+}
+
 func TestJobAcquisitionWaitsForMetadataRemoval(t *testing.T) {
 	m := New(t.TempDir())
 	j := historyJob(t, m, "done")

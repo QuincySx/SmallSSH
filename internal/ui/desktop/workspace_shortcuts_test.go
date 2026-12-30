@@ -112,8 +112,8 @@ func TestWorkspaceTabWidthSharesNarrowStrips(t *testing.T) {
 		count     int
 		want      float32
 	}{
-		{500, 1, 210}, {100, 1, 100}, {5, 1, 20}, // one tab keeps the previous rule
-		{1200, 4, 210},                       // wide strips are unchanged
+		{500, 1, workspaceTabMaxWidth}, {100, 1, 100}, {5, 1, 20}, // one tab keeps the previous rule
+		{1200, 4, workspaceTabMaxWidth},      // wide strips are unchanged
 		{600, 4, 600/4 - workspaceTabChrome}, // shared fairly
 		{300, 4, workspaceTabMinWidth},       // never below a readable width
 		{50, 3, 50},                          // nor wider than the strip

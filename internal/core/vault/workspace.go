@@ -48,7 +48,11 @@ func (s *Session) SaveSnippet(file string, value snippet.Command, remove bool) e
 				// records only while this parameter still means the same thing.
 				value.History = nil
 				for _, history := range v.History {
-					if definition := snippet.InputDefinition(value, history.System, history.Parameter); definition != "" && definition == history.Definition {
+					definition := snippet.InputDefinition(value, history.System, history.Parameter)
+					if history.Set != nil {
+						definition = snippet.SetDefinition(value, history.System, history.Set.Name != "")
+					}
+					if definition != "" && definition == history.Definition {
 						value.History = append(value.History, history)
 					}
 				}
@@ -66,11 +70,7 @@ func (s *Session) SaveSnippet(file string, value snippet.Command, remove bool) e
 		values = append(values, value)
 	}
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: s.profiles, snippets: values, notes: s.notes, auditHead: s.auditHead}
-	if e := Save(file, copy, false); e != nil {
-		return e
-	}
-	s.snippets = values
-	return nil
+	return s.commitLocked(file, copy)
 }
 
 func (s *Session) DeleteProfile(file, id string) error {
@@ -104,10 +104,5 @@ func (s *Session) DeleteProfile(file, id string) error {
 	notes := cloneNotes(s.notes)
 	delete(notes, id)
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: profiles, snippets: s.snippets, notes: notes, auditHead: s.auditHead}
-	if e := Save(file, copy, false); e != nil {
-		return e
-	}
-	s.profiles = profiles
-	s.notes = notes
-	return nil
+	return s.commitLocked(file, copy)
 }

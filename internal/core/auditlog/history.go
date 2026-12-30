@@ -10,6 +10,9 @@ import (
 	"unicode/utf8"
 )
 
+// A Windows executable path can contain up to 32K UTF-16 code units.
+const MaxExecutablePathBytes = 3 * 32768
+
 type Event struct {
 	ActorPID             int       `json:"actorPid,omitempty"`
 	ActorExecutable      string    `json:"actorExecutable,omitempty"`
@@ -61,6 +64,10 @@ type Event struct {
 	Path        string `json:"path,omitempty"`
 	Destination string `json:"destination,omitempty"`
 	Object      string `json:"object,omitempty"`
+	// RiskPatterns / RiskCorrectness mirror optional ContextRisk tags for
+	// guarded multi-step reviews. They never include stdout or credentials.
+	RiskPatterns    []string `json:"riskPatterns,omitempty"`
+	RiskCorrectness []string `json:"riskCorrectness,omitempty"`
 	// Prev is the SHA256 of the record written before this one, so removing or
 	// editing a record in the middle breaks the chain and Verify reports it.
 	Prev string `json:"prev,omitempty"`
@@ -104,7 +111,9 @@ type Summary struct {
 }
 
 func Application(v Event) string {
-	if v.Executable != "" {
+	// Older native key approvals could put several ancestor paths into one field.
+	// None of those names can be reliably associated with the recorded signature.
+	if v.Executable != "" && !strings.ContainsRune(v.Executable, 0) {
 		return v.Executable
 	}
 	if v.Bundle != "" {
@@ -120,6 +129,16 @@ func Application(v Event) string {
 }
 
 func ApplicationName(v Event) string { return filepath.Base(Application(v)) }
+
+// Application filters are included in a bounded summary along with up to 32
+// other applications. Keep the full path on the event itself.
+func applicationFilter(v Event) string {
+	name := Application(v)
+	if len(name) > 1024 && v.ExecutableID != "" {
+		return text(v.ExecutableID, 128)
+	}
+	return text(name, 1024)
+}
 
 func Category(v Event) string {
 	if strings.HasPrefix(v.Event, "system_") {
@@ -138,21 +157,21 @@ func Category(v Event) string {
 }
 
 func (q Query) matches(v Event) bool {
-	if q.Category != "" && q.Category != Category(v) || q.Application != "" && q.Application != Application(v) || q.Result != "" && q.Result != v.Event && q.Result != v.Outcome && "ssh_"+q.Result != v.Event && !(q.Result == "approved" && v.Event == "ssh_authorized") || q.Related != "" && q.Related != v.RequestID && q.Related != v.ParentID || !q.From.IsZero() && v.Time.Before(q.From) || !q.To.IsZero() && !v.Time.Before(q.To) {
+	if q.Category != "" && q.Category != Category(v) || q.Application != "" && q.Application != applicationFilter(v) || q.Result != "" && q.Result != v.Event && q.Result != v.Outcome && "ssh_"+q.Result != v.Event && !(q.Result == "approved" && v.Event == "ssh_authorized") || q.Related != "" && q.Related != v.RequestID && q.Related != v.ParentID || !q.From.IsZero() && v.Time.Before(q.From) || !q.To.IsZero() && !v.Time.Before(q.To) {
 		return false
 	}
-	return q.Search == "" || strings.Contains(strings.ToLower(strings.Join([]string{v.RequestID, v.ParentID, v.Executable, v.Bundle, v.Client, v.Host, v.HostName, v.Endpoint, v.Command, v.Path, v.Destination, v.Object, v.KeyFingerprint, v.KeyName}, "\n")), strings.ToLower(q.Search))
+	return q.Search == "" || strings.Contains(strings.ToLower(strings.Join([]string{v.RequestID, v.ParentID, v.Executable, v.Bundle, v.ExecutableID, v.Client, v.Host, v.HostName, v.Endpoint, v.Command, v.Path, v.Destination, v.Object, v.KeyFingerprint, v.KeyName}, "\n")), strings.ToLower(q.Search))
 }
 
 // Historical files can contain damaged or externally written metadata. Bound
 // each displayed field so a valid 100-row page also fits the local RPC frame,
 // even when JSON escapes every character. Missing legacy identity stays empty.
 func bounded(v Event) Event {
-	v.ActorExecutable = text(v.ActorExecutable, 1024)
+	v.ActorExecutable = text(v.ActorExecutable, MaxExecutablePathBytes)
 	v.ActorInstance = text(v.ActorInstance, 128)
 	v.ActorCodeID = text(v.ActorCodeID, 128)
 	v.KeyName = text(v.KeyName, 128)
-	v.Executable = text(v.Executable, 1024)
+	v.Executable = text(v.Executable, MaxExecutablePathBytes)
 	v.Bundle = text(v.Bundle, 256)
 	v.Endpoint = text(v.Endpoint, 512)
 	v.HostFingerprint = text(v.HostFingerprint, 128)

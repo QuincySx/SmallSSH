@@ -52,7 +52,7 @@ func TestSharedMonitorWakesForANewVisibleSubscriber(t *testing.T) {
 	}
 	sharedMonitorUpdate(t, first)
 	server.activateMonitor(collector, first, false)
-	time.Sleep(monitorCounterInterval + 600*time.Millisecond)
+	time.Sleep(monitorCounterInterval + 120*time.Millisecond)
 	settled := counters.Load()
 
 	secondCtx, secondClient := dial()

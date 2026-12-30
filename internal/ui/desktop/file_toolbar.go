@@ -68,12 +68,12 @@ func (a *app) fileToolbar(c *ui.Context, p *filePane, width float32) {
 			if components.SVGButton(c, components.FolderPlusIcon, tr(c, "新建文件夹")).Size(28, 28).Shrink(0).Disabled(a.busy || p.endpoint == "").Clicked() {
 				a.fileOperationAt(p, b.dir, nil, "mkdir")
 			}
-			if components.SVGButton(c, components.UploadIcon, tr(c, "上传文件")).Size(28, 28).Shrink(0).Disabled(a.busy || p.endpoint == "" || p.endpoint == localEndpoint).Clicked() {
+			if components.SVGButton(c, components.UploadIcon, tr(c, "上传文件")).Size(28, 28).Shrink(0).Disabled(a.uploadPickerOpen || p.endpoint == "" || p.endpoint == localEndpoint).Clicked() {
 				a.promptPaneUpload(p)
 			}
 			entries := chosenFiles(b)
 			if components.SVGButton(c, components.DownloadIcon, tr(c, "下载到本机…")).Size(28, 28).Shrink(0).Disabled(a.busy || p.endpoint == "" || p.endpoint == localEndpoint || len(entries) == 0).Clicked() {
-				a.promptDownload(p.endpoint, b.dir, entries, p.route)
+				a.promptDownload(a.fileTarget(p.endpoint, p.route, b), b.dir, entries)
 			}
 		}
 		components.SVGButton(c, components.MoreIcon, a.paneSide(p)+tr(c, "文件窗口菜单")).Key("file-window-menu").Size(28, 28).Shrink(0).Menu(func(m *ui.Menu) {
@@ -81,7 +81,7 @@ func (a *app) fileToolbar(c *ui.Context, p *filePane, width float32) {
 			a.fileContextMenu(m, p, b.dir, chosenFiles(b))
 			if p.endpoint != "" && p.endpoint != localEndpoint {
 				m.Separator()
-				if m.Item(tr(c, "上传文件")).Disabled(a.busy).Chosen() {
+				if m.Item(tr(c, "上传文件")).Disabled(a.uploadPickerOpen).Chosen() {
 					a.promptPaneUpload(p)
 				}
 			}

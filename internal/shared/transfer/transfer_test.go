@@ -246,3 +246,27 @@ func TestOwnerTransfersReuseSessionAndLeaveUnrelatedRequestPending(t *testing.T)
 		}
 	}
 }
+
+func TestCancelledPreparationDoesNotPublishJobs(t *testing.T) {
+	manager := New(t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	local := filepath.Join(t.TempDir(), "target")
+	if _, err := manager.AddContext(ctx, "host", "upload", local, "/remote"); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if _, err := manager.AddDownloadContext(ctx, "host", local, "/remote", "peer", "pin", true); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if len(manager.List()) != 0 {
+		t.Fatal("a cancelled preparation published a job")
+	}
+	job, err := manager.AddDownload("host", local, "/remote", "peer", "pin", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := manager.List()
+	if len(stored) != 1 || stored[0].ID != job.ID || !stored[0].Directory || stored[0].Endpoint != "peer" || stored[0].HostFingerprint != "pin" {
+		t.Fatal("published download lost its directory or pinned identity", stored)
+	}
+}

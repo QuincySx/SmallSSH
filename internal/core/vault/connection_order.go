@@ -57,9 +57,5 @@ func (s *Session) SaveConnectionOrder(file string, change ConnectionOrder) error
 		next = append(next, p)
 	}
 	copy := &Session{header: s.header, key: s.key, routes: s.routes, profiles: next, snippets: s.snippets, notes: s.notes, auditHead: s.auditHead}
-	if err := Save(file, copy, false); err != nil {
-		return err
-	}
-	s.profiles = next
-	return nil
+	return s.commitLocked(file, copy)
 }

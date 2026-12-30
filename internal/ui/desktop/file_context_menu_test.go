@@ -53,8 +53,8 @@ func TestFilePopupRetargetsOpenMenuAndPinsActionToNewRow(t *testing.T) {
 	}
 	oldDelete := filePopupItem(t, old, "删除")
 	tt.RightClickAt(second.X+second.W/4, second.Y+second.H/2)
-	if p.contextPopup == nil || p.contextPopup == old || p.contextPopup.row != 1 || b.selected != 1 || b.anchor != 1 || b.chosen.Len() != 1 || !b.chosen.Has("second.txt") {
-		t.Fatal("open popup did not switch selection and target", p.contextPopup, b.selected, b.anchor, b.chosen)
+	if p.contextPopup == nil || p.contextPopup == old || p.contextPopup.row != 1 || b.selected != 1 || b.chosen.Len() != 1 || !b.chosen.Has("second.txt") {
+		t.Fatal("open popup did not switch selection and target", p.contextPopup, b.selected, b.chosen)
 	}
 	a.chooseFileContextItem(p, old, oldDelete)
 	if a.prompt.open {

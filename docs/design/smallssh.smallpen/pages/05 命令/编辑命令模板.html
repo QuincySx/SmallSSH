@@ -5,58 +5,152 @@
   <title>编辑命令模板</title>
   <link rel="stylesheet" href="../../tokens.css">
 </head>
-<body class="flex flex-col w-[960px] h-[760px] bg-canvas">
-  <div data-name="模态承载" class="flex flex-col items-center justify-center gap-space-sm p-dialog-backdrop w-full h-full bg-canvas">
-    <div data-name="对话框" class="flex flex-col gap-space-lg p-space-lg w-[640px] h-fit bg-surface rounded-panel">
-      <div data-name="标题" class="flex flex-row items-center gap-space-sm w-full">
-        <p data-name="标题文字" class="w-full text-text type-section">编辑命令</p>
-        <sp-use component="图标按钮" data-name="关闭弹窗">
-          <p data-name="图标"></p>
+<body class="flex flex-col w-[720px] h-fit border border-border bg-surface">
+  <div data-name="编辑内容" class="flex flex-col gap-space-lg w-full p-space-lg">
+    <div data-name="编辑器标题" class="flex flex-row items-center gap-space-md w-full">
+      <p data-name="标题" class="type-native-review-title text-text">编辑命令</p>
+      <div data-name="余量" class="flex-1 h-review-divider"></div>
+    </div>
+    <div data-name="基本设置" class="flex flex-row items-center gap-space-md w-full">
+      <div data-name="命令名" class="flex flex-col gap-space-sm flex-1">
+        <p data-name="标签" class="type-native-small text-muted">命令名称</p>
+        <sp-use component="输入框" data-name="值" class="w-full h-field">
+          <p data-name="值">启动服务</p>
         </sp-use>
       </div>
-      <div data-name="命令表单" class="flex flex-col gap-space-sm w-full">
-        <div data-name="字段组" class="flex flex-col gap-space-md w-full">
-          <div data-name="字段 名称" class="flex flex-row items-center gap-space-sm w-full">
-            <p data-name="标签" class="w-[116px] text-text type-body">名称</p>
-            <sp-use component="输入框" data-name="值" class="w-full">
-              <p data-name="值">查看容器</p>
+      <div data-name="分类" class="flex flex-col gap-space-sm w-[160px]">
+        <p data-name="标签" class="type-native-small text-muted">分组</p>
+        <sp-use component="输入框" data-name="值" class="w-full h-field">
+          <p data-name="值">运维</p>
+        </sp-use>
+      </div>
+    </div>
+    <div data-name="基本信息下划线" class="w-full h-review-divider bg-border"></div>
+    <div data-name="模板标题" class="flex flex-row items-center gap-space-md w-full">
+      <p data-name="标题" class="type-section text-text">系统模板</p>
+      <div data-name="余量" class="flex-1 h-review-divider"></div>
+      <sp-use component="按钮" props="样式: 轻量" data-name="添加" class="w-fit h-control">
+        <p data-name="文字">＋ 添加模板</p>
+      </sp-use>
+    </div>
+    <div data-name="系统模板编辑区" class="flex flex-row gap-space-lg w-full items-start">
+      <div data-name="模板列表" class="flex flex-col gap-space-sm w-[160px]">
+        <div data-name="Ubuntu 24.04" class="flex flex-row items-center px-space-sm h-control w-full rounded-control bg-subtle border border-border">
+          <p data-name="标题" class="type-native-label text-text">Ubuntu 24.04</p>
+        </div>
+        <div data-name="Ubuntu 22.04" class="flex flex-row items-center px-space-sm h-control w-full rounded-control">
+          <p data-name="标题" class="type-body text-text">Ubuntu 22.04</p>
+        </div>
+        <div data-name="Alpine 3.20" class="flex flex-row items-center px-space-sm h-control w-full rounded-control">
+          <p data-name="标题" class="type-body text-text">Alpine 3.20</p>
+        </div>
+        <div data-name="默认模板" class="flex flex-row items-center px-space-sm h-control w-full rounded-control">
+          <p data-name="标题" class="type-body text-text">默认模板</p>
+        </div>
+      </div>
+      <div data-name="模板详情" class="flex flex-col gap-space-sm flex-1">
+        <div data-name="系统与版本" class="flex flex-row items-center gap-space-md w-full">
+          <div data-name="系统" class="flex flex-col gap-space-sm flex-1">
+            <p data-name="标题" class="type-native-small text-muted">系统</p>
+            <sp-use component="输入框" data-name="值" class="w-full h-field">
+              <p data-name="值">Ubuntu  ⌄</p>
             </sp-use>
           </div>
-          <div data-name="字段 分组" class="flex flex-row items-center gap-space-sm w-full">
-            <p data-name="标签" class="w-[116px] text-text type-body">分组</p>
-            <sp-use component="输入框" data-name="值" class="w-full">
-              <p data-name="值">运维</p>
-            </sp-use>
-          </div>
-          <div data-name="字段 命令" class="flex flex-row items-center gap-space-sm w-full">
-            <p data-name="标签" class="w-[116px] text-text type-body">命令</p>
-            <sp-use component="输入框" data-name="值" class="w-full">
-              <p data-name="值">pct config $1</p>
-            </sp-use>
-          </div>
-          <div data-name="字段 参数 1" class="flex flex-row items-center gap-space-sm w-full">
-            <p data-name="标签" class="w-[116px] text-text type-body">参数 1</p>
-            <sp-use component="输入框" data-name="值" class="w-full">
-              <p data-name="值">ContainerID · 整数 · 默认 100</p>
-            </sp-use>
-          </div>
-          <div data-name="字段 系统变体" class="flex flex-row items-center gap-space-sm w-full">
-            <p data-name="标签" class="w-[116px] text-text type-body">系统变体</p>
-            <sp-use component="输入框" data-name="值" class="w-full">
-              <p data-name="值">默认 / Debian / Red Hat</p>
+          <div data-name="版本" class="flex flex-col gap-space-sm w-[90px]">
+            <p data-name="标题" class="type-native-small text-muted">版本</p>
+            <sp-use component="输入框" data-name="值" class="w-full h-field">
+              <p data-name="值">24.04</p>
             </sp-use>
           </div>
         </div>
-        <p data-name="选项" class="w-full text-accent type-body">发送时询问：开     记录参数历史：开</p>
+        <div data-name="模板正文" class="flex flex-col gap-space-sm w-full">
+          <p data-name="标题" class="type-native-small text-muted">命令内容</p>
+          <div data-name="编辑框" class="flex flex-col w-full h-[68px] px-space-md py-space-md border border-border rounded-control bg-surface">
+            <p data-name="代码" class="type-review-value text-text">sudo systemctl $1 $2@$3.service</p>
+          </div>
+        </div>
       </div>
-      <div data-name="底部操作" class="flex flex-row items-center gap-space-sm w-full justify-end">
-        <sp-use component="按钮" props="样式: 普通" data-name="取消" data-click="05 命令/命令列表">
-          <p data-name="文字">取消</p>
+    </div>
+    <div data-name="模板下划线" class="w-full h-review-divider bg-border"></div>
+    <div data-name="共享参数" class="flex flex-col gap-space-sm w-full">
+      <div data-name="标题栏" class="flex flex-row items-center gap-space-md w-full">
+        <p data-name="标题" class="type-section text-text">共享参数</p>
+        <p data-name="范围" class="type-native-small text-muted">所有模板共用</p>
+        <div data-name="余量" class="flex-1 h-review-divider"></div>
+      </div>
+      <div data-name="表头" class="flex flex-row items-center gap-space-xs w-full h-field bg-subtle">
+        <p data-name="占位符" class="type-native-small text-text w-[32px]">占位符</p>
+        <p data-name="名称" class="type-native-small text-text flex-1">名称</p>
+        <p data-name="类型" class="type-native-small text-text w-[72px]">类型</p>
+        <p data-name="默认值" class="type-native-small text-text flex-1">默认值</p>
+        <p data-name="发送时" class="type-native-small text-text w-[118px]">发送时</p>
+        <p data-name="记录历史" class="type-native-small text-text w-[66px]">记录历史</p>
+      </div>
+      <div data-name="动作" class="flex flex-row items-center gap-space-xs w-full h-field">
+        <p data-name="占位符" class="type-native-small text-text w-[32px]">$1</p>
+        <sp-use component="输入框" data-name="名称" class="flex-1 h-field">
+          <p data-name="值">动作</p>
         </sp-use>
-        <sp-use component="按钮" data-name="保存">
-          <p data-name="文字">保存</p>
+        <sp-use component="输入框" data-name="类型" class="w-[72px] h-field">
+          <p data-name="值">文本 ⌄</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="默认值" class="flex-1 h-field">
+          <p data-name="值">start</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="发送时" class="w-[118px] h-field">
+          <p data-name="值">使用固定值 ⌄</p>
+        </sp-use>
+        <sp-use component="复选框" data-name="记录历史" props="状态: 未选; 可用: 禁用" class="w-checkbox h-checkbox">
+          <p data-name="标签" class="hidden"></p>
         </sp-use>
       </div>
+      <div data-name="服务" class="flex flex-row items-center gap-space-xs w-full h-field">
+        <p data-name="占位符" class="type-native-small text-text w-[32px]">$2</p>
+        <sp-use component="输入框" data-name="名称" class="flex-1 h-field">
+          <p data-name="值">服务名</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="类型" class="w-[72px] h-field">
+          <p data-name="值">文本 ⌄</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="默认值" class="flex-1 h-field">
+          <p data-name="值">orders</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="发送时" class="w-[118px] h-field">
+          <p data-name="值">发送时填写 ⌄</p>
+        </sp-use>
+        <sp-use component="复选框" data-name="记录历史" props="状态: 选中" class="w-checkbox h-checkbox">
+          <p data-name="标签" class="hidden"></p>
+        </sp-use>
+      </div>
+      <div data-name="实例" class="flex flex-row items-center gap-space-xs w-full h-field">
+        <p data-name="占位符" class="type-native-small text-text w-[32px]">$3</p>
+        <sp-use component="输入框" data-name="名称" class="flex-1 h-field">
+          <p data-name="值">实例</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="类型" class="w-[72px] h-field">
+          <p data-name="值">文本 ⌄</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="默认值" class="flex-1 h-field">
+          <p data-name="值">blue</p>
+        </sp-use>
+        <sp-use component="输入框" data-name="发送时" class="w-[118px] h-field">
+          <p data-name="值">发送时填写 ⌄</p>
+        </sp-use>
+        <sp-use component="复选框" data-name="记录历史" props="状态: 选中" class="w-checkbox h-checkbox">
+          <p data-name="标签" class="hidden"></p>
+        </sp-use>
+      </div>
+    </div>
+    <div data-name="参数下划线" class="w-full h-review-divider bg-border"></div>
+    <div data-name="底部操作" class="flex flex-row items-center gap-space-md w-full">
+      <p data-name="确认设置" class="type-native-small text-muted">发送时询问</p>
+      <div data-name="余量" class="flex-1 h-review-divider"></div>
+      <sp-use component="按钮" props="样式: 普通" data-name="取消" class="w-fit h-control" data-click="05 命令/参数与发送确认">
+        <p data-name="文字">取消</p>
+      </sp-use>
+      <sp-use component="按钮" props="样式: 主操作" data-name="保存" class="w-fit h-control" data-click="05 命令/参数与发送确认">
+        <p data-name="文字">保存命令</p>
+      </sp-use>
     </div>
   </div>
 </body>

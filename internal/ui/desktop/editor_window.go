@@ -2,6 +2,8 @@ package desktop
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"path"
@@ -35,6 +37,22 @@ func editorBufferSize(buffer *editor.Buffer) int {
 	return int(n)
 }
 
+// If the user edited during I/O, MyGo's saved version predates the
+// bytes just written. Compare against those bytes until the buffer catches up.
+func (a *app) editorModified() bool {
+	if !a.editorSaveDiverged {
+		return a.edit.Buffer.Modified()
+	}
+	hash := sha256.New()
+	_, _ = a.edit.Buffer.WriteTo(hash)
+	if hex.EncodeToString(hash.Sum(nil)) != a.editHash {
+		return true
+	}
+	a.edit.Buffer.MarkSaved()
+	a.editorSaveDiverged = false
+	return false
+}
+
 func (a *app) editorPathParts() (string, string) {
 	if a.editLocal {
 		return filepath.Base(a.editPath), filepath.Dir(a.editPath)
@@ -54,6 +72,7 @@ func (a *app) editorWindowFocused() bool {
 }
 
 func (a *app) openEditorWindow() {
+	a.editorSaveHidden = false
 	factory := a.newEditorWindow
 	if factory == nil {
 		if a.win == nil {
@@ -61,7 +80,14 @@ func (a *app) openEditorWindow() {
 		}
 		factory = func(options mygo.WindowOptions, requestClose, closed func()) toolsWindow {
 			w := mygo.NewWindow(options)
-			w.OnClose(func(e *mygo.CloseEvent) { e.PreventDefault(); requestClose() })
+			w.OnClose(func(e *mygo.CloseEvent) {
+				if !a.presence.quitting {
+					e.PreventDefault()
+					if a.departure == nil {
+						requestClose()
+					}
+				}
+			})
 			w.OnClosed(closed)
 			return nativeEditorWindow{w}
 		}
@@ -115,24 +141,32 @@ func (a *app) editorWindowView(c *ui.Context) {
 	}
 	name, dir := a.editorPathParts()
 	components.WindowFrame(c, components.WindowFrameOptions{
-		Title:         reviewText(name),
-		Target:        a.endpointName(a.editHost) + " · " + reviewText(dir),
-		Close:         a.closeEditor,
-		CloseDisabled: a.editorSaving == a.edit,
+		Title:  reviewText(name),
+		Target: a.endpointName(a.editHost) + " · " + reviewText(dir),
+		Close:  a.closeEditor,
+
 		Actions: func() {
-			disabled := a.editorRead != nil || a.busy || a.editorSaving == a.edit || !a.edit.Buffer.Modified()
-			if components.SVGButton(c, components.SaveIcon, tr(c, "保存")).Disabled(disabled).Clicked() {
+			saving := a.saveTarget != ""
+			disabled := a.editorRead != nil || a.busy || !a.editorModified()
+			if saving {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Spinner(c).Size(14, 14).Label(tr(c, "正在保存"))
+					ui.Text(c, tr(c, "正在保存…")).SingleLine().FontSize(12)
+				})
+			} else if components.SVGButton(c, components.SaveIcon, tr(c, "保存")).Disabled(disabled).Clicked() {
 				a.saveEditor()
 			}
 			components.SVGButton(c, components.MoreIcon, tr(c, "编辑操作")).Menu(func(m *ui.Menu) {
-				if m.Item(tr(c, "另存为")).Disabled(a.editorRead != nil || a.busy).Chosen() {
+				if m.Item(tr(c, "另存为")).Disabled(a.editorRead != nil || a.busy || saving).Chosen() {
 					a.saveEditorAs()
 				}
 			})
 		},
 		Footer: func() {
-			if a.status != "" {
-				ui.Text(c, reviewText(a.status)).FillWidth().Padding(3, 10).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted)
+			if a.editorSaveError != "" {
+				ui.Text(c, reviewText(a.editorSaveError)).FillWidth().Padding(3, 10).MaxLines(2).FontSize(12).TextColor(c.Theme().Danger).Tooltip(reviewText(a.editorSaveError))
+			} else if a.editorSaveMessage != "" && a.saveTarget == "" {
+				ui.Text(c, reviewText(a.editorSaveMessage)).FillWidth().Padding(3, 10).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted)
 			}
 			if a.editorRead != nil {
 				return

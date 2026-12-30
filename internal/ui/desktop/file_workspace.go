@@ -6,7 +6,11 @@ import (
 )
 
 func (a *app) roundedWorkspacePanel(c *ui.Context, body func()) {
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Radius(components.PanelRadius).Clip().Background(c.Theme().Surface).Children(body)
+	border := c.Theme().Border
+	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Radius(components.PanelRadius).Clip().
+		Background(c.Theme().Surface).DrawOver(func(p *ui.Painter, r ui.Rect) {
+		p.Stroke(r, border, components.PanelRadius, 1)
+	}).Children(body)
 }
 
 func (a *app) openFileTab() {

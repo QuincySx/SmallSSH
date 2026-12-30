@@ -13,7 +13,7 @@ func (a *app) presenceSettings(c *ui.Context) {
 	if a.behavior.BackgroundMode == "application" {
 		selected = labels[1]
 	}
-	ui.Column(c).FillWidth().Padding(16).Radius(8).Gap(8).Background(c.Theme().Surface).Children(func() {
+	settingsGroup(c).Padding(8, 16, 16, 16).Children(func() {
 		settingsParameter(c, tr(c, "主窗口关闭行为"), func() {
 			if ui.Select(c, &selected, labels).Width(180).MinWidth(0).Label(tr(c, "后台运行方式选择")).Changed() {
 				next := a.behavior
@@ -26,8 +26,8 @@ func (a *app) presenceSettings(c *ui.Context) {
 		})
 		ui.Text(c, tr(c, "驻留隐藏相关窗口；退出会锁定连接。")).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
 	})
-	if e := a.presence.effects; e != nil {
-		ui.Column(c).FillWidth().Padding(16).Radius(8).Gap(0).Background(c.Theme().Surface).Children(func() {
+	if e := a.presence.effects; e != nil && (e.dockSupported || e.traySupported) {
+		settingsGroup(c).Children(func() {
 			if e.dockSupported {
 				settingsParameter(c, tr(c, "驻留时显示 Dock"), func() {
 					show := behaviorEnabled(a.behavior.ShowDockIcon)

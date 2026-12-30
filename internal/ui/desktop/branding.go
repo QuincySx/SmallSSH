@@ -8,14 +8,10 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	workbench "sshclient"
 	"sshclient/design/logo"
 )
 
 const applicationName = "SmallSSH"
-
-// Decode once, rather than loading an image on each approval frame.
-var appIcon, _ = ui.DecodeBitmap(workbench.AppIconPNG)
 
 func trayOptions(menu *mygo.Menu) (mygo.TrayOptions, error) {
 	shield, err := ui.ParseSVG(logo.MarkInk)

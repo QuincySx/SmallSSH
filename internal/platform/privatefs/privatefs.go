@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -20,6 +21,8 @@ import (
 )
 
 var (
+	// ErrDurability means the new file is visible but directory sync failed.
+	ErrDurability = errors.New("文件已写入，目录同步失败，持久化未确认")
 	ErrNotRegular = errors.New("privatefs: not a regular file")
 	ErrNotDir     = errors.New("privatefs: not a directory")
 	ErrNotPrivate = errors.New("privatefs: accessible to other users")
@@ -89,7 +92,7 @@ func WriteFileAtomic(path string, data []byte) error {
 		return err
 	}
 	committed = true
-	return syncDir(dir)
+	return confirmDirectory(dir)
 }
 
 // WriteFileExclusive creates path with data and fails if anything already
@@ -103,7 +106,14 @@ func WriteFileExclusive(path string, data []byte) error {
 		os.Remove(path)
 		return err
 	}
-	return syncDir(filepath.Dir(path))
+	return confirmDirectory(filepath.Dir(path))
+}
+
+func confirmDirectory(dir string) error {
+	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("%w: %w", ErrDurability, err)
+	}
+	return nil
 }
 
 func writeSyncClose(f *os.File, data []byte) error {

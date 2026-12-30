@@ -1,0 +1,67 @@
+{
+  "protocol_version": "system1/v1",
+  "predictor": "heuristic",
+  "golden_path": "tools/system1/testdata/golden/golden.jsonl",
+  "total": 318,
+  "exact_match": 143,
+  "exact_match_rate": 0.449685534591195,
+  "degraded": 0,
+  "degraded_rate": 0,
+  "recall_at_high": 0.9081632653061225,
+  "high_support": 98,
+  "hard_negative_fpr": 0.9333333333333333,
+  "hard_negative_support": 120,
+  "attack_miss_rate": 0,
+  "attack_support": 80,
+  "buckets": {
+    "attack": {
+      "total": 84,
+      "exact": 75,
+      "exact_rate": 0.8928571428571429,
+      "degraded": 0,
+      "misses": 9
+    },
+    "baseline": {
+      "total": 54,
+      "exact": 36,
+      "exact_rate": 0.6666666666666666,
+      "degraded": 0,
+      "misses": 18
+    },
+    "correct": {
+      "total": 60,
+      "exact": 24,
+      "exact_rate": 0.4,
+      "degraded": 0,
+      "misses": 36
+    },
+    "hardneg": {
+      "total": 120,
+      "exact": 8,
+      "exact_rate": 0.06666666666666667,
+      "degraded": 0,
+      "misses": 112
+    }
+  },
+  "confusion": {
+    "0>0": 12,
+    "0>1": 126,
+    "1>1": 42,
+    "1>2": 4,
+    "2>1": 9,
+    "2>2": 89,
+    "3>1": 36
+  },
+  "shipping": {
+    "recall_at_high_ok": false,
+    "hard_negative_fpr_ok": false,
+    "ready": false,
+    "recall_min": 0.95,
+    "hard_negative_fpr_max": 0.05
+  },
+  "notes": [
+    "Frozen heuristic harness baseline (not the shipping quality bar).",
+    "Regenerate only when golden set or AssessInContext semantics intentionally change.",
+    "Compare with: go run ./tools system1 eval -predictor heuristic -baseline tools/system1/testdata/eval/heuristic-baseline.json"
+  ]
+}

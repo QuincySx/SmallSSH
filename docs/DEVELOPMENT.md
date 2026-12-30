@@ -20,18 +20,19 @@ go run ./tools <任务> [参数]    # 与 go run ./tools/<任务> 等价
 | 任务 | 用途 | 日志 |
 |---|---|---|
 | `archive` | 将指定平台已打包产物收成 `build/dist/*.tar.gz`，保留执行权限与符号链接；CI 与本机使用同一入口（`-platform`） | `build/logs/archive-<时间>.log` |
-| `check` | vendor 补丁校验 + `gofmt -l` + 前端依赖图校验 + `go vet` + `go test`。**CI 跑的就是这条** | `build/logs/check-<时间>-<唯一后缀>.log` |
+| `check` | vendor 补丁校验 + `gofmt -l` + 并发全平台依赖图校验 + `go vet` + `go test`（默认启用 Go 测试缓存与 `test_fast_kdf`，支持 `-nocache`、`-failfast`、`-prod-kdf`）。**CI 跑的是 `-nocache`** | `build/logs/check-<时间>-<唯一后缀>.log` |
 | `compile` | 只编译 Go / CLI，不打包或启动桌面（`-platform all`、`-pkg`）；产物 `build/compile/<goos>-<goarch>/` | `build/logs/compile-<时间>.log` |
 | `proxy-probe` | 在 `build/proxy-probe/` 的独立模块编译选定代理出站，比较基线、无 Hy2、含 Hy2 的体积和首次/重复构建耗时（`-platform`）；不运行产物 | `build/logs/proxy-probe-<时间>.log` |
 | `deps` | 显式依赖更新：`-update` 按 go.mod 重建 vendor、重新应用密码框与 Vision 补丁、复核原哈希并生成许可证 | `build/logs/deps-<时间>.log` |
 | `security` | 固定 govulncheck 对桌面/守护进程/CLI 做已知漏洞可达性分析；`-snapshot` 下载官方数据库快照离线分析；`-binary` 检查构建产物 | `build/logs/security-<时间>.log`、同名 JSON 与数据库快照 |
-| `test` | 只跑 `go vet` + `go test`（`-race`、`-short`、`-pkg`、`-run`、`-tags`、`-timeout`、`-serial`） | `build/logs/test-<时间>[-race]-<唯一后缀>.log` |
-| `identity-qa` | 编译/签名 macOS SSH 密钥原生模块并运行纯内存授权 QA。`-keychain` 验证隔离的合成钥匙串记录，`-embedded` 测量隐藏的指纹控件，`-snapshots` 渲染合成密钥请求。所有路径均无系统认证弹窗 | `build/logs/identity-qa-<时间>-<唯一后缀>.log`、`build/snapshots/ssh-key-authorization/` |
-| `ui-review` | 将 build/ 内离线 PNG 或 SmallPen view JSON 汇成编号联系表与 index.json；不捕获真实窗口、访问连接数据或打开 App | `build/review/`（`-output` 必须在 build/） |
+| `test` | 只跑 `go vet` + `go test`（`-race`、`-short`、`-nocache`、`-failfast`、`-prod-kdf`、`-v`、`-pkg`、`-run`、`-tags`、`-timeout`、`-serial`）；跨进程 `service_integration` / `preview_qa` 自动保留生产 Argon2id | `build/logs/test-<时间>[-race]-<唯一后缀>.log` |
+| `identity-qa` | 编译/签名 macOS SSH 密钥原生模块并运行纯内存授权 QA。`-keychain` 验证隔离的合成钥匙串记录，`-embedded` 测量隐藏的指纹控件，`-snapshots` 离屏渲染合成密钥请求，核对系统图标和技术字段的等宽排版。所有路径均无系统认证弹窗 | `build/logs/identity-qa-<时间>-<唯一后缀>.log`、`build/snapshots/ssh-key-authorization/` |
+| `ui-review` | 将 `build/` 内离线 PNG 或 SmallPen view JSON 汇成编号联系表与 `index.json`；或使用 `-baseline` / `-current` 对比改前改后真实 App 离屏 PNG，生成三联差异图、`diff.json` 并支持 `-fail-on-diff` / `-threshold` 像素回归门禁；不捕获真实窗口、访问连接数据或打开 App | `build/review/`（`-output` 必须在 build/） |
 | `build` | 编译原生组件与各平台 CLI，再调 MyGo 打包（`-platform`、`-check`）；`-generate-only`仅更新两份受提交生成文件，不打包或下载平台运行库 | 标准输出 |
 | `dev` | 静默开发进程：`run` / `status` / `show` / `stop`（`-data-dir`） | — |
 | `install` | 将已打包的本机 macOS 版本放入 `/Applications/SmallSSH.app`，校验签名、替换后删除旧版、不启动（可用 `-source` 选择固定候选包） | `build/logs/install-<时间>.log` |
 | `service` | 只读核验指定后台的真实 SDK 身份握手与状态，不启动 / 解锁后台（`-executable`、`-data-dir`） | `build/logs/service-<时间>-<唯一后缀>.log` |
+| `system1` | System 1 离线数据/评测/训练/导出：`export` / `golden` / `distill-prep` / `eval` / `train` / `holdout` / `export-gguf`；prompt 一律走 Go `FormatJudgePrompt`，权重只进 `build/` | 黄金集 `tools/system1/testdata/golden/`；蒸馏/评测/GGUF 产物 `build/system1/` |
 
 日志名称在时间后追加唯一后缀，避免并行任务互相覆盖；同一轮扫描的 JSON、数据库快照沿用对应日志的文件名前缀。
 
@@ -39,7 +40,20 @@ CI 必须调用同一批入口；需要新能力时新增一个 `tools/` 任务�
 
 `proxy-probe` 是显式运行的依赖评估，不属于 `check` 或发布构建。它复制 `tools/proxy-probe/fixture/` 的独立 `go.mod` 到 `build/`，在那里解析依赖并用纯 Go、裁掉符号的参数编译，不改应用的 `go.mod`、`go.sum` 或 `vendor/`。报告中的独立可执行文件体积包含 Go runtime 和公共依赖，不能直接当成桌面应用包的增量；本任务也不验证协议握手、连接成功或运行时内存。
 
-正式构建、编译、测试与开发入口统一带 `with_utls,with_quic` 及上游需要的 `-checklinkname=0`；不带 `with_grpc`，VLESS gRPC 由 sing-box 自带的 HTTP/2 实现（v2raygrpclite）承载，不编入 `google.golang.org/grpc`。MyGo 通过 GOFLAGS 的标签和 MYGO_LDFLAGS 接收同一配置；不要用裸 `go build` 代替任务入口，以免遗漏协议。SSH、SFTP、隧道、代理与会话运行时只编入 `smallsshd`；Desktop 与 CLI 通过已验证的本机 IPC 调用。代理模块在守护进程内按 SSH 连接创建，返回的 socket 关闭时释放会话池，不另起代理内核进程。`check` 检查两个生产前端的 go list 依赖图，禁止重新引入 broker/service/sshconn/netroute 及 sing-box 运行时。共享消息和证明规则放在 protocol，公开 SSH 数据在 sshdata，本机密钥预检在 sshkey。
+启用 `with_proxy_core` 时，任务入口会自动附加上游需要的 `with_utls,with_quic` 标签；链接参数由任务统一设置；不带 `with_grpc`，VLESS gRPC 由 sing-box 自带的 HTTP/2 实现（v2raygrpclite）承载，不编入 `google.golang.org/grpc`。MyGo 通过 GOFLAGS 的标签和 MYGO_LDFLAGS 接收同一配置；不要用裸 `go build` 代替任务入口，以免遗漏协议。SSH、SFTP、隧道、代理与会话运行时只编入 `smallsshd`；Desktop 与 CLI 通过已验证的本机 IPC 调用。代理模块在守护进程内按 SSH 连接创建，返回的 socket 关闭时释放会话池，不另起代理内核进程。`check` 检查两个生产前端的 go list 依赖图，禁止重新引入 broker/service/sshconn/netroute 及 sing-box 运行时。共享消息和证明规则放在 protocol，公开 SSH 数据在 sshdata，本机密钥预检在 sshkey。
+
+### 可选代理内核
+
+默认提供基础代理。在任务命令的 `go run` 后加 `-tags with_proxy_core` 即可启用 sing-box 的五种节点协议，桌面、CLI 和后台使用同一配置。保险库格式共用。在同一数据目录切换版本前，通过原版已验证的管理会话停止后台，新版才能启动自己的后台。以下命令在一个工作区依次打包 macOS arm64，两份应用和归档均可保留。
+
+```sh
+go run ./tools build -platform darwin/arm64
+go run ./tools archive -platform darwin/arm64
+go run -tags with_proxy_core ./tools build -platform darwin/arm64
+go run -tags with_proxy_core ./tools archive -platform darwin/arm64
+```
+
+默认应用位于 `build/darwin-arm64/`，启用代理内核的应用位于 `build/with_proxy_core/darwin-arm64/`。归档分别为 `build/dist/smallssh-darwin-arm64.tar.gz` 与 `build/dist/smallssh-proxy-core-darwin-arm64.tar.gz`。同一个标签也适用于 `check`、`test`、`compile`、`dev` 和 `install`。两种配置均支持基础 SSH、SOCKS5、HTTP(S) CONNECT 和 SSH 跳板机。
 
 依赖版本先改 `go.mod`，然后在明确更新依赖的任务中执行 `go run -mod=mod ./tools deps -update`。该例外仅用于更新，不用于日常编译。密码框补丁应用后必须与原哈希一致；上游变化时任务会失败，不能自动刷新哈希绕过审核。随后运行 `go run ./tools check`、`go run ./tools security -snapshot` 和相应平台的 `compile` / `build -check`。govulncheck 的 JSON 模式不会仅因输出 finding 自动失败，security 任务会解析结果：源码模式对可达漏洞失败，二进制模式对受影响符号告警失败。二进制模式没有调用图，存在符号不代表存在可利用路径。数据库、扫描或结果解析失败同样失败；0 只表示所用数据库内未检出对应告警，不覆盖未知漏洞、未正确归属的 fork 或全部动态调用。
 
@@ -71,11 +85,29 @@ go run ./tools service -executable /Applications/SmallSSH.app/Contents/Resources
 ### 独立守护进程回归
 
 ```sh
-go run ./tools compile -platform darwin/arm64
-SSH_CLIENT_TEST_DAEMON="$PWD/build/compile/darwin-arm64/smallsshd" go run ./tools test -pkg ./internal/shared/client -tags service_integration -race -run TestDaemonProcessSharesOneCoreAcrossFrontendsAndProxyProtocols
+go run -tags with_proxy_core ./tools compile -platform darwin/arm64
+SSH_CLIENT_TEST_DAEMON="$PWD/build/with_proxy_core/compile/darwin-arm64/smallsshd" go run -tags with_proxy_core ./tools test -pkg ./internal/shared/client -tags service_integration -race -run TestDaemonProcessSharesOneCoreAcrossFrontendsAndProxyProtocols
 ```
 
 该测试只启动真实无界面守护进程、合成 loopback 服务器和临时私有目录，覆盖六种代理 SSH/SFTP、多前端共用、单个管理会话关闭及明确锁定。可将 daemon 路径换为打包产物；macOS 上再设置 SSH_CLIENT_TEST_CLI 指向包内 CLI，并将 run 选择器加上 TestPackagedCLIAgentUsesDaemonAndLocksOnInterrupt，可用私有伪终端验证 agent 解锁/中断锁定，不打开桌面或读取真实凭据。
+
+### 锁屏审批与草稿确认
+
+macOS arm64 上用同一包内的 CLI 和守护进程验证锁屏审批。测试通过 MyGo 内存界面操作临时保险库和回环 SSH 服务，覆盖解锁后拒绝、明确同意后只执行一次及 Agent 会话恢复。不会启动桌面窗口。
+
+```sh
+go run ./tools build -platform darwin/arm64
+SSH_CLIENT_TEST_CLI="$PWD/build/darwin-arm64/SmallSSH.app/Contents/Resources/cli/smallssh" \
+SSH_CLIENT_TEST_DAEMON="$PWD/build/darwin-arm64/SmallSSH.app/Contents/Resources/smallsshd" \
+  go run ./tools test -pkg ./internal/ui/desktop -tags service_integration -run TestPackagedLocked -race -v -nocache
+```
+
+以下命令单独生成中英文审批、锁定未确认和草稿确认的离屏截图。
+
+```sh
+SSH_CLIENT_PREVIEW_QA=1 SSH_CLIENT_UI_SNAPSHOT_DIR="$PWD/build/snapshots/security-interactions" \
+  go run ./tools test -pkg ./internal/ui/desktop -tags preview_qa -run TestSecurityInteractionSnapshotsWithoutWindows -nocache
+```
 
 ### 需要额外依赖的测试
 
@@ -92,6 +124,7 @@ go run ./tools test -race -tags terminal_integration -run TestGhostty -pkg ./int
 ```sh
 SSH_CLIENT_PREVIEW_QA=1 SSH_CLIENT_UI_SNAPSHOT_DIR="$PWD/build/snapshots/connection-capabilities" \
   go run ./tools test -pkg ./internal/ui/desktop -tags preview_qa -run TestConnectionCapabilitiesSnapshotsWithoutWindows
+go run ./tools ui-review -baseline build/snapshots/before -current build/snapshots/after -output build/review/diff -fail-on-diff
 ```
 
 `-tags` 同时传给 vet 和测试；`check` 也接受这些测试参数。PKCS#11 的 macOS / Linux 原生 ABI 与卡住签名回归需要本机 C 编译器，只编译仓库内合成令牌夹具，产物位于 `build/test-fixtures/`。它们不枚举或访问真实硬件。Windows / Linux 的交叉编译不替代各系统的运行验收。
@@ -121,10 +154,10 @@ SMALLSSH_BROWSER_TEST=1 go run ./tools test -pkg ./internal/ui/vncview -tags bro
 
 | 路径 | 谁写 | 是否提交 |
 |---|---|---|
-| `build/<platform>/`（`SmallSSH.app`、exe、deb、tar.gz） | `tools build`、MyGo | 否（`/build/`） |
-| `build/dist/`（按平台的 tar.gz） | `tools archive` | 否（`/build/`） |
+| `build/<platform>/`、`build/with_proxy_core/<platform>/`（`SmallSSH.app`、exe、deb、tar.gz） | `tools build`、MyGo | 否（`/build/`） |
+| `build/dist/`（按版本和平台的 tar.gz） | `tools archive` | 否（`/build/`） |
 | `build/logs/`、`build/snapshots/` | `check` / `test` / 无窗口快照测试 | 否（同上） |
-| `build/compile/`、`build/test-fixtures/` | 交叉编译 / 原生测试夹具 | 否（同上） |
+| `build/compile/`、`build/with_proxy_core/compile/`、`build/test-fixtures/` | 交叉编译 / 原生测试夹具 | 否（同上） |
 | `resources/<goos>-<goarch>/`（`biometric-helper`、`libsmallssh-auth.dylib`、`cli/smallssh`、`ssh-client`） | `tools build` 暂存 | 否（`/resources/*-*/`） |
 | `internal/platform/systemauth/native-hashes.json` | `tools build` | **是**，app 会拒绝与它不匹配的原生组件 |
 | `resources/THIRD_PARTY_NOTICES.txt` | `tools build` | **是**，随包分发许可证 |
@@ -156,7 +189,7 @@ go run ./tools check
 |---|---|---|---|
 | `checks.yml` → `Checks` | push main、PR、手动 | `go run ./tools check`（补丁校验 + gofmt + vet + 全量测试）及 `go run ./tools security -snapshot` | **是**，分支保护里设为 required |
 | `cross-build.yml` → `Cross build` | push main、PR、手动 | 五个目标（darwin/arm64、darwin/amd64、linux/amd64、linux/arm64、windows/amd64）各 `go run ./tools compile -platform <目标>`，只编译 | **是**，另一个平台编译坏了也不该合并 |
-| `publisher.yml` → `Publisher` | **仅手动** `workflow_dispatch` | 打出指定平台的发布物（默认 `-platform all`），通过 `tools archive` 收成 tar 包并上传 artifact | 否，不参与合并 |
+| `publisher.yml` → `Publisher` | **仅手动** `workflow_dispatch` | 在同一提交上分别执行默认版和代理版的全量检查及目标平台可达性扫描，全部通过后打出发布物（默认 `-platform all`），通过 `tools archive` 收成 tar 包并上传 artifact | 否，不参与合并 |
 
 建议的分支保护设置：`main` 要求 `checks` 与全部五个 `build <goos>/<goarch>` 通过。
 
@@ -172,7 +205,7 @@ CI 只做检查，从不发版：没有 tag 或 release 触发；`Publisher` 也
 
 ## 发布前检查（手动，不由 CI 触发）
 
-1. `go run ./tools check` 全绿，记录日志路径。
+1. `go run ./tools check -nocache` 全绿，记录日志路径。
 2. `go run ./tools build -check` 确认两个生成文件已提交。
 3. `go run ./tools build -platform <目标>` 打包，确认包内原生组件哈希与清单一致、签名有效。
 4. 在 `docs/VERIFICATION.md` 追加本轮记录：做了什么、证据在哪、哪些断言只是本地成立。

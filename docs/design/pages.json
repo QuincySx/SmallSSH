@@ -8,7 +8,7 @@
       "actions": "输入并确认主密码；创建保险库",
       "states": "密码不一致、创建中、错误",
       "source": "internal/ui/desktop/locked.go",
-      "limits": "非服务器密码；不是公钥安装向导",
+      "limits": "标题上方显示40×40的SmallSSH盾牌；非服务器密码；不是公钥安装向导",
       "design_pages": [
         "01 访问 / 创建保险库"
       ]
@@ -19,9 +19,9 @@
       "host": "主窗锁定页",
       "entry": "启动已存在的保险库或手动锁定后",
       "actions": "点系统验证图标启动或重试；点使用主密码展开输入框；验证中可取消并留在锁定页",
-      "states": "系统验证就绪、验证中、取消、未识别可重试；不可用、锁定或保险库需要主密码时直接显示密码输入；服务会话失效返回锁定，锁定等待后台确认，失败如实显示未确认",
+      "states": "系统验证就绪、验证中、取消、未识别可重试；不可用、锁定或保险库需要主密码时直接显示密码输入；服务会话失效返回锁定，重复锁定保留同一笔后台确认，失败提示保留至重新解锁",
       "source": "internal/ui/desktop/locked.go; internal/ui/desktop/unlock_auth.go; internal/ui/desktop/backend.go; internal/shared/client/service_prepare.go; internal/shared/client/service_owner_session.go",
-      "limits": "根会话只用于 prepare/commit，提交后关闭；持有当前进程绑定的服务管理能力；最长8小时后重新解锁，不改变受托请求审批规则",
+      "limits": "标题上方的40×40盾牌仅作标识，系统验证图标保留单独的操作入口；根会话只用于 prepare/commit，提交后关闭；持有当前进程绑定的服务管理能力；最长8小时后重新解锁，不改变受托请求审批规则",
       "design_pages": [
         "01 访问 / 解锁",
         "01 访问 / 系统验证解锁",
@@ -37,7 +37,7 @@
       "actions": "默认卡片画布；右侧独立开关文件、命令、状态；任务统一从顶栏全局入口打开；平铺或标签聚合；视图可共享分栏，保持源会话与队列；两种模式均保留顶部工作区选项卡，切换定位对应视图；画布中不合并或重排分栏；画布/标签呈现与分组操作收在标签右键菜单，顶栏不另放分栏图标；右上角端口转发图标及运行数量，左键进入列表，右键可直接停止单个或全部转发",
       "states": "空服务器、未选择、已选择无会话、窄窗回退、锁定；顶部标签默认、悬停、按下、选中、跨分栏定位、溢出横向滚动；侧栏展开和收窄；端口转发图标常驻，包括无运行服务时",
       "source": "internal/ui/desktop/app.go; internal/ui/desktop/window_chrome.go; internal/ui/desktop/workspace_menu.go; internal/ui/desktop/layout.go; internal/ui/desktop/workspace_canvas.go; internal/ui/desktop/terminal_group_view.go; internal/ui/desktop/workspace_tab_width.go; internal/ui/desktop/terminal_colors.go; internal/ui/desktop/components/theme.go; internal/ui/desktop/tunnel_activity.go",
-      "limits": "不等于独立设置或工具窗口；顶栏高48，常规图标按钮32×32；终端与功能卡片标题高32，单标题左留16、右留12，卡片标题显示当前视图；画布和普通模式共用终端网格内边距，纵向6、横向16；画布模式不得隐藏顶部选项卡，视图切换仅在窗口顶部；卡片内部不显示选项卡；顶部标签的状态底色覆盖名称和关闭按钮，关闭按钮单独处理点击；选中底色为6%强调色，活动画布标题底色为3.5%，文字/状态点保留；顶栏首个标签相对主内容左边界内缩8，不向侧栏探出；随侧栏宽度调整，紧凑macOS原生控件区优先；运行代理入口与相邻动作同为32×32，图形14、数量9，紧凑显示",
+      "limits": "不等于独立设置或工具窗口；顶栏高48，常规图标按钮32×32；终端与功能卡片标题高32，单标题左留16、右留12，卡片标题显示当前视图；画布和普通模式共用终端网格内边距，纵向6、横向16；画布模式不得隐藏顶部选项卡，视图切换仅在窗口顶部；卡片内部不显示选项卡；顶部标签的状态底色覆盖名称和关闭按钮，关闭按钮单独处理点击；选中标签在浅色和深色主题中分别叠加10%和13%青蓝色，活动画布标题分别叠加12%和16%，文字和状态点保留；顶栏首个标签相对主内容左边界内缩8，不向侧栏探出；随侧栏宽度调整，紧凑macOS原生控件区优先；运行代理入口与相邻动作同为32×32，图形14、数量9，紧凑显示",
       "design_pages": [
         "02 工作台 / 终端与底部文件",
         "02 工作台 / 连接侧栏收窄",
@@ -176,7 +176,7 @@
       "host": "连接弹窗分类",
       "entry": "连接→加速与代理",
       "actions": "选择默认线路；就地新建并自动选用；编辑所选线路；连接专用 HTTP/HTTPS CONNECT、SOCKS5 或已保存 SSH 跳板机；握手耗时比较",
-      "states": "连接专用/直连、统一引用线路、线路不可用、代理凭据、测量中/失败/结果",
+      "states": "连接专用/直连、统一引用线路、线路不可用、代理凭据、测量中/失败/结果、未启用代理内核时的已有节点提示",
       "source": "internal/ui/desktop/connection_options.go; internal/ui/desktop/saved_routes.go; internal/core/vault/saved_routes.go; internal/core/vault/route.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
       "limits": "连接只保存线路ID；线路修改下次连接生效，活动会话不变；不存在的线路不回退直连；UDP双端加速和SSH压缩未实现；测量不代表吞吐；分类区复用DialogSidebar整块面板，操作统一靠右",
       "design_pages": [
@@ -217,12 +217,13 @@
       "name": "服务器身份确认",
       "host": "小号模态Dialog；首次连接提示或复核确认",
       "entry": "首次连接、指纹变化时重新核对",
-      "actions": "首次连接只读展示登录地址和完整主机指纹；取消或信任指纹并连接；操作成组靠右",
+      "actions": "首次连接展示登录地址与可复制的等宽主机指纹，变化时分行显示旧指纹与服务器返回值，确认操作靠右",
       "states": "小号确认、首次连接、取消、指纹不匹配、重新核对；实际主窗一次只显示一层身份确认",
-      "source": "internal/ui/desktop/connections.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go; internal/ui/desktop/layout.go; internal/ui/desktop/app.go",
+      "source": "internal/ui/desktop/connections.go; internal/ui/desktop/connection_trust.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go; internal/ui/desktop/layout.go; internal/ui/desktop/app.go",
       "limits": "小号Dialog宽480，高度随内容，不固定撑满；大号表单宽820；不自动信任、不写known_hosts；指纹不作为可编辑输入",
       "design_pages": [
-        "03 连接 / 核对服务器身份"
+        "03 连接 / 核对服务器身份",
+        "11 连接与授权评审 / 服务器指纹已变化"
       ]
     },
     {
@@ -244,7 +245,7 @@
       "host": "设置窗口分类",
       "entry": "设置→工作区",
       "actions": "语言、侧栏和工具显隐、停靠位置、画布 / 标签聚合、恢复默认布局",
-      "states": "明暗/语言切换、布局恢复确认相关状态；分段选择的当前项用强调色浅底与强调色文字标出",
+      "states": "语言与布局分组显示，设置行最小高度48，分段选择以青蓝底色和文字标出当前项，保留明暗主题、语言切换与恢复确认",
       "source": "internal/ui/desktop/settings.go; internal/ui/desktop/settings_language.go",
       "limits": "自定义主题/字体/快捷键设置尚未实现",
       "design_pages": [
@@ -257,8 +258,8 @@
       "host": "设置窗口分类",
       "entry": "设置→安全与解锁",
       "actions": "保险库闲置锁定与新CLI会话默认闲置断开分别配置开关和等待时间；快速解锁（默认开）：关闭无需密码并立即清除，开启或立即启用需确认主密码；重新检测、本机代理身份与CLI配对",
-      "states": "不可用、已就绪、下次用主密码解锁后生效、已关闭、验证中、取消、密码错误、系统验证反馈",
-      "source": "internal/ui/desktop/workspace.go; internal/ui/desktop/quick_unlock.go; internal/ui/desktop/idle.go; internal/ui/desktop/settings.go; internal/daemon/service/quick_unlock.go",
+      "states": "闲置锁定、会话断开、快速解锁和本机代理身份分别成组。快速解锁可显示不可用、已就绪、下次用主密码解锁后生效、已关闭、验证中、取消、密码错误及系统验证反馈",
+      "source": "internal/ui/desktop/workspace.go; internal/ui/desktop/quick_unlock.go; internal/ui/desktop/idle.go; internal/ui/desktop/settings.go; internal/ui/desktop/settings_idle.go; internal/daemon/service/quick_unlock.go",
       "limits": "设备/平台可用性不同；快速解锁记录只在本机后台内存、绑定桌面程序身份，开机/更新/48小时需主密码；CLI 不使用系统验证；不等同服务器登录公钥",
       "design_pages": [
         "08 设置 / 安全与解锁"
@@ -269,9 +270,9 @@
       "name": "运行与后台",
       "host": "设置窗口分类",
       "entry": "设置→运行与后台",
-      "actions": "主窗口关闭行为off/application；有工作窗口时显示Dock，驻留时按Dock/菜单栏设置保留入口；相关窗口统一隐藏、恢复仍有效的窗口，迟到创建不弹到桌面",
-      "states": "关窗退出并锁定、统一隐藏相关窗口驻留、前台Dock显示/后台Dock偏好、恢复入口校验、托盘失败回退、关闭或断开的VNC不复活、开发隐藏启动不泄漏窗口",
-      "source": "internal/ui/desktop/settings_presence.go; internal/ui/desktop/presence.go; internal/ui/desktop/presence_visibility.go",
+      "actions": "主窗口关闭行为off/application；有工作窗口时显示Dock，驻留时按Dock/菜单栏设置保留入口；工作窗口隐藏后按原状态恢复；服务器审批仍可在当前屏幕独立显示",
+      "states": "关闭行为与可用的驻留入口分组显示。主动锁定或退出前确认未保存修改、关窗退出并锁定、统一隐藏相关窗口驻留、前台Dock显示/后台Dock偏好、恢复入口校验、托盘失败回退、关闭或断开的VNC不复活、开发隐藏启动不泄漏窗口",
+      "source": "internal/ui/desktop/settings_presence.go; internal/ui/desktop/presence.go; internal/ui/desktop/presence_visibility.go; internal/ui/desktop/departure.go",
       "limits": "smallsshd独立进程已存在；当前此设置仅控制GUI驻留，退出GUI仍主动锁定后台；退出GUI后保留授权/明确后台任务的模式尚未接通。开发-background与用户设置不同，详见DESIGN窗口与后台矩阵",
       "design_pages": [
         "08 设置 / 运行与后台"
@@ -283,7 +284,7 @@
       "host": "设置页确认弹窗",
       "entry": "安全与解锁→信任本机代理",
       "actions": "核对/复制公钥指纹；确认替换本机代理配对",
-      "states": "首次配对、不同身份、错误",
+      "states": "首次配对、不同身份、错误，等宽指纹可选择复制",
       "source": "internal/ui/desktop/workspace.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
       "limits": "仅信任本机代理，不授予服务器访问",
       "design_pages": [
@@ -311,11 +312,11 @@
     {
       "id": "approval-pending",
       "name": "待处理服务器操作授权",
-      "host": "授权中心子页/请求弹窗",
+      "host": "授权中心子页，独立审批以无标题栏的圆角卡片显示在指针所在屏幕。锁定时卡片宽 456，随内容调整高度",
       "entry": "授权中心→待确认，或新请求弹窗",
-      "actions": "核对申请方、服务器、动作、范围、期限及独立显示的配对码；使用系统验证批准或拒绝，亦可展开主密码输入后批准。受控会话可关闭确认中风险文件操作",
-      "states": "等待、无请求、验证、失败、拒绝、取消、目标过期",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_review.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/approval_notifications.go",
+      "actions": "核对请求进程、服务器、动作、范围和期限，可展开详情查看完整进程路径、签名标识、代码指纹及配对码；锁定时可提前拒绝或点「解锁并查看」，单次命令展示完整正文。解锁后在审批窗或授权中心核对服务器名称、账户、地址、端口、指纹、操作和期限，明确同意后原调用继续。会话中拒绝当前操作后保留父会话。受控会话可关闭确认中风险文件操作",
+      "states": "等待、无请求、验证、失败、拒绝、取消、目标过期。独立审批窗底部固定验证与拒绝操作，目录、命令及风险提示按需增加审阅高度。会话内命令依次展示风险、原文与关联步骤",
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_review.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/approval_notifications.go; internal/ui/desktop/initial_grant.go; internal/ui/desktop/locked.go; internal/ui/desktop/unlock_panel.go; internal/ui/desktop/review_panel.go",
       "limits": "read/guarded/maintenance/full分别审阅；guarded中风险或未知命令只确认当前操作，高风险拒绝；维护准备只允许固定检查、指定备份来源和APT预览",
       "design_pages": [
         "08 设置 / 授权中心 · 待处理",
@@ -324,7 +325,10 @@
         "08 设置 / 维护准备授权",
         "08 设置 / 会话内操作确认",
         "08 设置 / 授权中心 · 无请求",
+        "01 访问 / 解锁并查看访问申请",
+        "01 访问 / 解锁并查看单次命令",
         "11 连接与授权评审 / 独立授权 · 服务器操作",
+        "11 连接与授权评审 / 独立授权 · 服务器详情",
         "11 连接与授权评审 / 独立授权 · 完整控制",
         "11 连接与授权评审 / 独立授权 · 更改期限",
         "11 连接与授权评审 / 独立授权 · 本次操作",
@@ -338,7 +342,7 @@
       "name": "维护准备授权",
       "host": "原生审批窗口",
       "entry": "CLI session maintenance 或 SDK maintenance 会话请求",
-      "actions": "核对签名应用ID、服务器、备份来源、期限与配对码；拒绝或允许操作；授权后可调整闲置设置或撤销",
+      "actions": "核对签名应用ID、服务器、备份来源、期限，可在详情查看配对码；拒绝或允许操作；授权后可调整闲置设置或撤销",
       "states": "等待、验证、已批准、拒绝、到期、撤销",
       "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_review.go; internal/core/approval/delegation.go; internal/platform/localipc/identity_darwin.go; cmd/ssh-client/session.go",
       "limits": "同一活进程、服务器与授权期限；远端修改、任意脚本以及范围外路径一律拒绝",
@@ -501,9 +505,9 @@
       "name": "保存常用命令",
       "host": "模态弹窗",
       "entry": "命令→新建/编辑",
-      "actions": "名称、分组、模板、系统变体、参数及历史/发送时询问选项",
-      "states": "表单校验、未保存、保存失败",
-      "source": "internal/ui/desktop/commands.go; internal/model/snippet; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
+      "actions": "选择系统和版本模板，编辑正文；在共享参数表中设置类型、默认值、发送模式和记录历史",
+      "states": "选中模板、窄窗模板选择、发送模式下拉、固定值、发送时填写、表单校验与保存失败",
+      "source": "internal/ui/desktop/commands_editor.go; internal/ui/desktop/commands.go; internal/model/snippet",
       "limits": "加密保存；完整变量作用域体系未实现",
       "design_pages": [
         "05 命令 / 编辑命令模板"
@@ -512,11 +516,11 @@
     {
       "id": "command-run",
       "name": "命令运行参数与确认",
-      "host": "模态弹窗",
+      "host": "发起操作的主窗或独立工具窗中的模态对话框",
       "entry": "命令→运行/双击",
-      "actions": "参数/系统、历史选择、完整命令预览；填入终端或发送并执行；本次询问设置",
-      "states": "必填/类型错误、会话失效、确认、取消",
-      "source": "internal/ui/desktop/commands_run.go; internal/ui/desktop/commands_history.go; internal/ui/desktop/components/dialog.go; internal/ui/desktop/components/button.go",
+      "actions": "在「发送到」中选择目标并匹配模板，可手动更换；整组回填、按需起名、预览后填入或执行",
+      "states": "版本命中、默认回退、需要手选、类型错误、命名组与最近输入、Esc 取消、打开模板编辑器、会话失效",
+      "source": "internal/ui/desktop/commands_run.go; internal/ui/desktop/commands_history.go; internal/ui/desktop/app.go; internal/ui/desktop/tool_window.go",
       "limits": "选历史/输入Enter不执行；目标关闭不转发",
       "design_pages": [
         "05 命令 / 参数与发送确认"
@@ -774,7 +778,7 @@
       "host": "设置窗口分类",
       "entry": "设置→加速与代理",
       "actions": "提前保存与复用命名线路；支持SS、Snell、VLESS/REALITY、AnyTLS、Hy2出站，以及传统代理/SSH中转；连接按ID引用",
-      "states": "空列表、已保存、引用计数、在用禁删、删除确认、保存失败",
+      "states": "空列表、已保存、引用计数、在用禁删、删除确认、保存失败；未启用代理内核时显示可用线路类型，已存节点标明需要代理内核",
       "source": "internal/ui/desktop/settings.go; internal/ui/desktop/saved_routes.go; internal/core/vault/saved_routes.go; internal/daemon/broker/workspace.go; internal/daemon/broker/workspace_write.go",
       "limits": "所有者专用读写；密码只在加密保险库保存，列表不返回明文；下次连接用最新配置，已有流保持快照；最多128条",
       "design_pages": [
@@ -788,7 +792,7 @@
       "host": "当前主窗或设置窗内的模态对话框",
       "entry": "连接→新建并选用线路/编辑所选线路；设置→加速与代理→新建/编辑",
       "actions": "命名；粘贴分享链接或单节点/节点数组/含outbounds的整份JSON，解析并选择出站节点；重新导入；传统代理或SSH中转；保存/取消；从连接新建成功自动选用；Snell v6 保留 mode / reuse，旧v5 TCP兼容不变",
-      "states": "导入输入、节点选择、脱敏预览、编辑保留凭据、重新导入、校验失败、传统代理、中转、保存中、取消、Snell v6 导入预览",
+      "states": "启用代理内核时支持导入输入、节点选择、脱敏预览、重新导入、Snell v6 导入预览；未启用时新建默认 SOCKS5，可查看和改名已有导入节点；共享传统代理、中转、保留凭据、校验、保存与取消",
       "source": "internal/ui/desktop/saved_routes.go; internal/shared/client/workspace.go; internal/shared/protocol/workspace.go; internal/core/vault/saved_routes.go; internal/ui/desktop/saved_route_import.go; internal/model/proxyconfig; internal/daemon/netroute/embedded.go",
       "limits": "复用当前窗口模态容器，不启动额外OS窗口；输入与保存交互以Go实现为准；SmallPen仅静态示例/链接；仅导入所支持的出站字段，整份JSON不执行全局配置；64KiB输入/128节点；凭据不回填；SSR与订阅URL不在范围内",
       "design_pages": [
@@ -826,15 +830,20 @@
     {
       "id": "key-use-authorization",
       "name": "密钥使用授权",
-      "host": "macOS 原生签名验证与待处理窗口",
+      "host": "macOS 原生签名验证与待处理卡片，无外框及标题栏",
       "entry": "标准 SSH Agent 或 SmallSSH 密钥登录",
       "actions": "单次系统验证；并发两项起集中审阅同组；成功后发系统通知，通知可选择1/5分钟、1/24小时并重新验证；设置可结束限时授权",
       "states": "单次、批量、验证取消、客户端断开、限时授权、到期与后台锁定",
-      "source": "native/macos/SSHIdentity.swift; native/macos/SSHIdentityAuthorization.swift; internal/daemon/identityagent/; internal/daemon/broker/identities.go",
+      "source": "native/macos/SSHIdentity.swift; native/macos/SSHIdentityViews.swift; native/macos/SSHIdentityAuthorization.swift; internal/daemon/identityagent/; internal/daemon/broker/identities.go",
       "limits": "P-256 Secure Enclave；限时授权按密钥生效，不限申请程序/目标；未知用途不组批；仅控制签名，不授予远程操作；系统通知外观由macOS决定",
       "design_pages": [
         "08 设置 / 密钥使用授权",
         "08 设置 / 密钥签名通知",
+        "11 连接与授权评审 / SSH 密钥使用授权",
+        "11 连接与授权评审 / SSH 密钥 · 单次验证",
+        "11 连接与授权评审 / SSH 密钥 · 系统验证",
+        "11 连接与授权评审 / SSH 密钥 · 主机未知",
+        "11 连接与授权评审 / SSH 密钥 · 指纹详情",
         "11 连接与授权评审 / SSH 密钥 · 仅当前指纹确认",
         "11 连接与授权评审 / SSH 密钥 · 等待指纹"
       ]
@@ -1001,7 +1010,7 @@
     {
       "name": "05 命令 / 参数与发送确认",
       "status": "source-mapped",
-      "presentation": "tabs-or-window",
+      "presentation": "modal",
       "file": "smallssh.smallpen/pages/05 命令/参数与发送确认.html"
     },
     {
@@ -1702,7 +1711,7 @@
       "source_id": "approval-pending",
       "entry": "授权中心→待确认，或新请求弹窗",
       "states": "服务器操作、限时受控、待确认",
-      "actions": "核对服务器、申请方、配对码及范围；调整期限与确认规则；验证并决定",
+      "actions": "核对服务器、申请方及范围，可在详情查看配对码；调整期限与确认规则；验证并决定",
       "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_review.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/approval_notifications.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {
@@ -2493,9 +2502,20 @@
       "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 服务器操作.html",
       "source_id": "approval-pending",
       "entry": "独立审批窗口",
-      "states": "限时受控授权，系统验证与主密码入口可见",
-      "actions": "核对申请端、服务器、风险规则和配对码。点更改展开期限选项，左侧拒绝，右侧使用主密码或系统验证。",
+      "states": "首次受控授权，保险库已解锁，可直接同意",
+      "actions": "核对申请端、服务器和风险规则，展开服务器卡片可查看配对码。选择最长授权和闲置时长，点同意后继续原连接调用。",
       "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html"
+    },
+    {
+      "name": "11 连接与授权评审 / 独立授权 · 服务器详情",
+      "status": "review-candidate",
+      "presentation": "window",
+      "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 服务器详情.html",
+      "source_id": "approval-pending",
+      "entry": "首次审批→服务器卡片→详情",
+      "states": "服务器卡片展开，技术字段可滚动查看",
+      "actions": "核对配对码、收起详情、同意或拒绝连接",
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_review.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 更改期限",
@@ -2503,9 +2523,9 @@
       "presentation": "window",
       "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 更改期限.html",
       "source_id": "approval-pending",
-      "entry": "独立服务器操作授权 → 更改",
-      "states": "展开有效期和闲置断开选项",
-      "actions": "调整期限后点收起，摘要显示生效的选择",
+      "entry": "独立服务器操作授权 → 最长授权",
+      "states": "时长选择项默认可见",
+      "actions": "选择时长后直接显示新值",
       "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {
@@ -2526,9 +2546,9 @@
       "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 验证失败.html",
       "source_id": "approval-pending",
       "entry": "独立审批窗口",
-      "states": "系统暂时无法完成验证；自动展开保险库主密码，仍可通过指纹重试",
+      "states": "指纹未识别时直接聚焦主密码输入框，可通过竖线右侧的指纹按钮重试",
       "actions": "输入主密码、点密码框右端的系统入口直接验证，或拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/secret_input.go"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/authentication.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 主密码",
@@ -2539,7 +2559,7 @@
       "entry": "独立授权 · 输入主密码 → 已录入密码",
       "states": "输入已掩码，允许按钮可用",
       "actions": "允许、拒绝，或点密码框右端图标直接开始系统验证",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/secret_input.go"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/authentication.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 维护准备",
@@ -2549,7 +2569,7 @@
       "source_id": "maintenance-approval",
       "entry": "独立审批窗口→维护准备授权",
       "states": "限定维护准备权限；单独标注后续操作需要授权",
-      "actions": "核对备份路径、有效期和配对码；指纹入口可进入验证中",
+      "actions": "核对备份路径、有效期，可在详情查看配对码；指纹入口可进入验证中",
       "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; native/macos/EmbeddedBiometric.swift; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {
@@ -2605,7 +2625,7 @@
       "entry": "独立审批 → 使用主密码",
       "states": "主密码输入框获得焦点、还未录入、允许按钮不可用",
       "actions": "输入主密码、点密码框右端的系统入口直接验证，或拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/secret_input.go"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/auth_surface.go; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/authentication.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 主密码框验证中",
@@ -2616,7 +2636,7 @@
       "entry": "独立授权的主密码框 → 点右端指纹",
       "states": "清空密码，指纹入口在输入框右端显示等待，允许不可用",
       "actions": "使用指纹完成验证，或直接拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/components/secret_input.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/components/authentication.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 维护准备密码框验证中",
@@ -2627,7 +2647,7 @@
       "entry": "维护准备的主密码框 → 点右端指纹",
       "states": "清空密码，指纹入口在输入框右端显示等待，允许不可用",
       "actions": "使用指纹完成验证，或直接拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/components/secret_input.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/components/authentication.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 本次操作密码框验证中",
@@ -2638,7 +2658,7 @@
       "entry": "本次操作的主密码框 → 点右端指纹",
       "states": "清空密码，指纹入口在输入框右端显示等待，允许不可用",
       "actions": "使用指纹完成验证，或直接拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/components/secret_input.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; internal/ui/desktop/components/authentication.go; docs/design/smallssh.smallpen/components/授权验证底栏.html"
     },
     {
       "name": "11 连接与授权评审 / SSH 密钥 · 仅当前指纹确认",
@@ -2670,7 +2690,7 @@
       "source_id": "key-use-authorization",
       "entry": "收到多条待验证的同组密钥使用请求",
       "states": "请求来源、密钥、账号及两个待处理请求集中显示",
-      "actions": "查看完整指纹；确认单个请求，或确认组内的两个请求",
+      "actions": "查看完整指纹，确认单个请求或确认组内的两个请求。关闭队列时保留待处理请求",
       "source": "native/macos/SSHIdentityViews.swift; native/macos/SSHIdentity.swift; internal/daemon/identityagent/protocol.go; internal/ui/desktop/identities.go"
     },
     {
@@ -2801,9 +2821,9 @@
       "file": "smallssh.smallpen/pages/11 连接与授权评审/独立授权 · 维护准备主密码.html",
       "source_id": "maintenance-approval",
       "entry": "维护准备→使用主密码",
-      "states": "显示保险库主密码输入，保留原申请的范围、期限和配对码",
+      "states": "显示保险库主密码输入，保留原申请的范围、期限，详情可核对配对码",
       "actions": "输入主密码、点密码框右端的系统入口直接验证，或拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/secret_input.go"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/authentication.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 本次操作主密码",
@@ -2814,7 +2834,7 @@
       "entry": "本次操作确认→使用主密码",
       "states": "显示保险库主密码输入，保留原申请的命令或路径和单次授权范围",
       "actions": "输入主密码、点密码框右端的系统入口直接验证，或拒绝",
-      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/secret_input.go"
+      "source": "internal/ui/desktop/approval.go; internal/ui/desktop/approval_auth.go; docs/design/smallssh.smallpen/components/授权验证底栏.html; internal/ui/desktop/components/authentication.go"
     },
     {
       "name": "11 连接与授权评审 / 独立授权 · 中风险免确认",

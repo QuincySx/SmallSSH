@@ -9,6 +9,12 @@ private final class FlippedQAView: NSView {
     override var isFlipped: Bool { true }
 }
 
+// Simulate occlusion without showing a window or changing the active Space.
+private final class ReviewPanelQA: NSPanel {
+    var exposed = false
+    override var occlusionState: NSWindow.OcclusionState { exposed ? [.visible] : [] }
+}
+
 @main
 struct EmbeddedBiometricQA {
     static func main() throws {
@@ -20,6 +26,18 @@ struct EmbeddedBiometricQA {
         window.isReleasedWhenClosed = false
         let content = window.contentView!
         precondition(!window.isVisible && !window.isKeyWindow)
+
+        let panel = ReviewPanelQA(contentRect: window.frame, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.canHide = false
+        precondition(!EmbeddedAuthenticationSession.acceptsPanelFocus(panel))
+        panel.exposed = true
+        precondition(EmbeddedAuthenticationSession.acceptsPanelFocus(panel))
+        panel.canHide = true
+        precondition(!EmbeddedAuthenticationSession.acceptsPanelFocus(panel))
+        precondition(!EmbeddedAuthenticationSession.acceptsPanelFocus(window))
+        precondition(!panel.isVisible && !panel.isKeyWindow)
+        panel.close()
 
         let sizingIcon = EmbeddedAuthenticationIcon(context: LAContext(), controlSize: .small)
         print("unmounted small icon frame=\(sizingIcon.frame), fitting=\(sizingIcon.fittingSize)")

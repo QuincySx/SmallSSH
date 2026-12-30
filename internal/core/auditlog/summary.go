@@ -18,7 +18,7 @@ func (s *Summary) add(v Event) {
 	if s.First.IsZero() || v.Time.Before(s.First) {
 		s.First = v.Time
 	}
-	name := Application(bounded(v))
+	name := applicationFilter(bounded(v))
 	index := -1
 	for i, a := range s.Applications {
 		if a.Application == name {

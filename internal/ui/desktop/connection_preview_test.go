@@ -108,23 +108,45 @@ func TestIdentityConfirmationSnapshotsWithoutWindows(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"review", "first-use"} {
+	for _, kind := range []string{"review", "first-use", "pair"} {
 		for _, style := range []struct {
 			name, locale string
 			width        int
 			dark         bool
 		}{{"wide", "zh-Hans", 1000, false}, {"narrow", "zh-Hans", 560, false}, {"dark", "zh-Hans", 560, true}, {"english", "en", 560, false}} {
 			t.Run(kind+"-"+style.name, func(t *testing.T) {
+				// The prompt stores translated actions before the tester is built.
 				t.Setenv("MYGO_LOCALE", style.locale)
 				a := &app{ctx: context.Background(), online: true, appConnections: appConnections{groups: map[string]*bool{}}, appLayout: appLayout{toolsHidden: true}}
 				a.newConnection()
 				a.form.Name, a.form.User = "示例服务器", "demo"
 				identity := sshconn.HostIdentity{Host: "192.0.2.10", Port: 22, Algorithm: "ssh-ed25519", Fingerprint: "SHA256:w1H85gE9C7qRE4zP0O4Wp5vM7Tg5J2Gr8RcbX6cVxfk"}
 				a.page = 1
-				a.showHostIdentityPrompt(vault.Summary{Host: identity.Host, Port: identity.Port, User: a.form.User}, identity, func() {})
+				fingerprints := []string{identity.Fingerprint}
+				switch kind {
+				case "review":
+					const next = "SHA256:L9tKp8QaMsYx2ZdBvC7NeJq0XfR5UhW3GoE6FiS1NmQ"
+					a.showChangedIdentityPrompt(a.form.Name, identity.Fingerprint, next, func(string) {})
+					fingerprints = append(fingerprints, next)
+				case "pair":
+					const pin = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+					a.showBrokerPairingPrompt(pin, func(string) {})
+					fingerprints = []string{pin}
+				case "first-use":
+					a.showHostIdentityPrompt(vault.Summary{Host: identity.Host, Port: identity.Port, User: a.form.User}, identity, func() {})
+				}
 				tt := ui.NewTester(a.view, style.width, 640)
 				tt.SetLocale(style.locale)
 				tt.SetDark(style.dark)
+				action, ok := tt.Find(a.prompt.accept)
+				if !ok || action.Y+action.H > 640 {
+					t.Fatal("missing identity action", action)
+				}
+				for _, fingerprint := range fingerprints {
+					if box, ok := tt.Find(fingerprint); !ok || box.X < 0 || box.X+box.W > float32(style.width) || box.Y < 0 || box.Y+box.H > action.Y {
+						t.Fatal("identity fingerprint outside review area", box)
+					}
+				}
 				f, err := os.OpenFile(filepath.Join(dir, "identity-"+kind+"-"+style.name+".png"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 				if err != nil {
 					t.Fatal(err)

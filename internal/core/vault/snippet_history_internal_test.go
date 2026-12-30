@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -32,5 +33,19 @@ func TestSealRefusesFilesThatCannotBeReopened(t *testing.T) {
 	s := &Session{header: Header{Version: Version, Salt: make([]byte, 16), ID: make([]byte, 16)}, key: make([]byte, 32), profiles: []Profile{{Password: strings.Repeat("x", 25<<20)}}}
 	if data, err := s.Seal(); err == nil || data != nil {
 		t.Fatal("oversized encrypted vault could be written but not reopened")
+	}
+}
+
+func TestNamedParameterSetBudgetCountsEncodedSize(t *testing.T) {
+	commands := []snippet.Command{{ID: "test"}}
+	for i := 0; i < 12; i++ {
+		set := &snippet.ParameterSet{Name: strconv.Itoa(i), Values: map[int]string{}}
+		for j := range snippet.MaxArgs {
+			set.Values[j] = strings.Repeat("&", 512)
+		}
+		commands[0].History = append(commands[0].History, snippet.InputHistory{Set: set})
+	}
+	if trimParameterHistory(commands) || len(commands[0].History) != 12 {
+		t.Fatal("an oversized response must fail without evicting named groups")
 	}
 }

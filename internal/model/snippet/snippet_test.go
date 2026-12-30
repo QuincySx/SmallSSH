@@ -125,8 +125,8 @@ func TestOptionsAndChoicePreferDetectionThenDefault(t *testing.T) {
 		t.Fatal("unknown detection did not fall back to the default", got)
 	}
 	withoutDefault := Command{ID: "x", Name: "x", Variants: []Variant{{OS: OSDebian, Body: "apt update"}}}
-	if got := ChooseSystem(withoutDefault, ""); got != OSDebian {
-		t.Fatal("only variant not chosen", got)
+	if got := ChooseSystem(withoutDefault, ""); got != "" {
+		t.Fatal("unmatched variant was selected", got)
 	}
 }
 

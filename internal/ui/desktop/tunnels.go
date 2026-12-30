@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
@@ -21,6 +22,8 @@ type tunnelRun struct {
 	spec                           connectcfg.Tunnel
 	route                          connectcfg.RouteSelection
 	cancel                         context.CancelFunc
+	requestStop                    func()
+	stopping                       bool
 	running, failed, ready         bool
 	purpose, webProtocol, urlError string
 	openWebsite                    bool
@@ -102,9 +105,11 @@ func (a *app) tunnelsView(c *ui.Context) {
 					ui.Text(c, reviewText(s.message)).FillWidth().TextColor(c.Theme().Danger)
 				}
 				if s.showingServices {
-					if components.Button(c, tr(c, "新建服务…"), components.ButtonOptions{Variant: components.Primary}).Clicked() {
-						a.openTunnels(a.selected)
-					}
+					ui.Row(c).FillWidth().Children(func() {
+						if components.Button(c, tr(c, "新建服务…"), components.ButtonOptions{Variant: components.Primary}).Clicked() {
+							a.openTunnels(a.selected)
+						}
+					})
 				}
 				for _, run := range slices.Clone(s.active) {
 					if !s.showingServices && run != s.latest {
@@ -144,11 +149,11 @@ func (a *app) tunnelsView(c *ui.Context) {
 							if components.Button(c, tr(c, "停止")).Clicked() {
 								stopTunnel(run)
 							}
-						} else if run.running {
+						} else if run.running && !run.stopping {
 							if components.Button(c, tr(c, "取消"), components.ButtonOptions{Variant: components.Quiet}).Clicked() {
 								stopTunnel(run)
 							}
-						} else if components.SVGButton(c, components.CloseIcon, tr(c, "移除隧道记录 ")+run.address, tr(c, "移除记录")).Clicked() {
+						} else if !run.running && components.SVGButton(c, components.CloseIcon, tr(c, "移除隧道记录 ")+run.address, tr(c, "移除记录")).Clicked() {
 							if i := slices.Index(s.active, run); i >= 0 {
 								s.active = slices.Delete(s.active, i, i+1)
 							}
@@ -284,12 +289,25 @@ func (a *app) runTunnel(ctx context.Context, row *tunnelRun, cli client.Client, 
 	defer row.cancel()
 	ctx = client.WithRoute(ctx, row.host, row.route)
 	stream, err := cli.StartWithOwner(ctx, approval.Operation{Host: row.host, Kind: "tunnel", Tunnel: row.spec}, owner)
+	confirmed := false
 	if err == nil {
 		defer stream.Close()
 		a.postUI(func() {
 			if gen == a.epoch.Load() && ctx.Err() == nil {
 				row.address = stream.ListenAddress
 				row.requestID = stream.RequestID
+				// Keep the receiving end open for the broker's final frame.
+				// A lock still cancels ctx directly, even during a manual stop.
+				row.requestStop = func() {
+					go func() {
+						timer := time.AfterFunc(5*time.Second, row.cancel)
+						defer timer.Stop()
+						if stream.End() != nil {
+							row.cancel()
+						}
+						<-ctx.Done()
+					}()
+				}
 				row.status = tr(nil, "运行中")
 				row.ready = true
 				if a.tunnels.open && a.tunnels.latest == row {
@@ -312,6 +330,7 @@ func (a *app) runTunnel(ctx context.Context, row *tunnelRun, cli client.Client, 
 				break
 			}
 			if message.Action == "done" {
+				confirmed = true
 				break
 			}
 		}
@@ -321,9 +340,13 @@ func (a *app) runTunnel(ctx context.Context, row *tunnelRun, cli client.Client, 
 		if gen != a.epoch.Load() {
 			return
 		}
-		row.running = false
+		needsReceipt := row.stopping && row.requestStop != nil
+		row.running, row.ready, row.requestStop = false, false, nil
 		row.status = tr(nil, "已停止")
-		if err != nil && !wasCanceled {
+		if needsReceipt && !confirmed {
+			row.status = tr(nil, "未收到隧道停止确认")
+			row.failed = true
+		} else if err != nil && !wasCanceled {
 			row.status = connectionError(err)
 			row.failed = true
 		}

@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"path"
 	"sshclient/internal/ui/desktop/components"
 
@@ -174,14 +175,43 @@ func (a *app) filePaneFooter(c *ui.Context, p *filePane, b *directoryBrowser) {
 	if b.loadError[b.dir] != "" {
 		text = tr(c, "读取失败 · ") + reviewText(b.loadError[b.dir])
 	}
+	location := fileLocation{p.endpoint, b.dir, p.route}
+	pending := a.pendingRemovals(location)
 	ui.Row(c).FillWidth().MinHeight(28).Shrink(0).Padding(4, 8).Gap(8).AlignItems(ui.Center).Justify(ui.End).Children(func() {
 		a.fileOpenFeedback(c, p, b.dir)
+		a.backgroundEditorMenu(c, p.endpoint, p.route)
+		if len(pending) > 0 {
+			ui.Spinner(c).Size(14, 14).Shrink(0).Label(tr(c, "正在删除"))
+			ui.Text(c, fmt.Sprintf(tr(c, "正在删除 %d 项…"), len(pending))).SingleLine().FontSize(11)
+		} else if b.removeDir == b.dir && b.removeMessage != "" {
+			ui.Text(c, b.removeMessage).SingleLine().MinWidth(0).Shrink(1).FontSize(11).Tooltip(b.removeMessage)
+		}
+		if a.directoryMutating(location) {
+			ui.Spinner(c).Size(14, 14).Shrink(0).Label(tr(c, "正在处理文件…"))
+			if b.moveFeedback == "" {
+				ui.Text(c, tr(c, "正在处理文件…")).SingleLine().FontSize(11)
+			}
+		}
 		if b.moveFeedback != "" {
 			ui.Text(c, b.moveFeedback).SingleLine().MinWidth(0).Shrink(1).FontSize(11).
 				TextColor(c.Theme().TextMuted).Tooltip(b.moveFeedback)
 		}
 		ui.Spacer(c).Grow(1).MinWidth(0)
 		ui.Text(c, text).SingleLine().MinWidth(0).FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(text)
+		if b.chosen.Len() > 0 {
+			blocked := a.busy
+			if len(a.mutating) != 0 || len(a.removing) != 0 || a.saveTarget != "" || len(a.backgroundEditors) != 0 {
+				for name := range b.chosen.All() {
+					if a.fileChanging(location.child(name)) {
+						blocked = true
+						break
+					}
+				}
+			}
+			if components.Button(c, tr(c, "删除所选")).Disabled(blocked).Clicked() {
+				a.fileOperation(p, "remove")
+			}
+		}
 		if b.loadError[b.dir] != "" && components.Button(c, tr(c, "重试")).Clicked() {
 			a.loadDirectory(p, b.dir, true)
 		}
@@ -290,8 +320,16 @@ func (a *app) fileList(c *ui.Context, p *filePane, b *directoryBrowser) {
 		return
 	}
 	fs := b.displayedFiles()
+	target := a.fileTarget(endpoint, b.route, b)
 	b.table.Selected, b.table.Selection = &b.selected, &b.chosen
 	b.table.Sort = &b.fileSort
+	b.table.DragRows = func(rows []int) any {
+		files := make([]sshdata.File, len(rows))
+		for i, row := range rows {
+			files[i] = fs[row]
+		}
+		return fileDrag{endpoint: endpoint, dir: dir, files: files, browser: b, target: target}
+	}
 	b.table.MenuKeepsSelection = true
 	// The modified column follows the room the list actually has: a wide
 	// bottom dock shows it, a narrow card or right dock leaves it to the
@@ -302,24 +340,42 @@ func (a *app) fileList(c *ui.Context, p *filePane, b *directoryBrowser) {
 	}
 	table := components.FileList(c, &b.table, len(fs), func(i int) components.FileEntry {
 		f := fs[i]
-		loading := a.editorRead != nil && a.editorRead.loading && a.editorRead.endpoint == endpoint && a.editorRead.name == joinPath(endpoint == localEndpoint, dir, f.Name)
+		loading := a.editorRead != nil && a.editorRead.loading && a.editorRead.target.host == endpoint && a.editorRead.name == joinPath(endpoint == localEndpoint, dir, f.Name)
 		return components.FileEntry{ID: f.Name, Name: reviewText(f.Name), Directory: f.Directory, Bytes: uint64(max(f.Size, 0)), Modified: f.Modified, Loading: loading}
 	}, components.FileListOptions{Label: a.paneSide(p) + tr(c, "文件列表"), ShowModified: showModified, Width: &b.tableWidth, Decorate: func(cell ui.Element, i, col int) {
 		f := fs[i]
 		a.fileCellContextMenu(c, cell, p, b, dir, f.Name, i, col)
-		if cell.Clicked() {
-			b.chooseFile(fs, i, cell.ClickModifiers())
-		}
-		if cell.DoubleClicked() {
-			a.openEntries(p, dir, []sshdata.File{f})
-		}
-		cell.Drag(fileDrag{endpoint: endpoint, dir: dir, file: f, browser: b})
 		target := dir
 		if f.Directory {
 			target = joinPath(endpoint == localEndpoint, dir, f.Name)
 		}
 		a.fileDropTarget(c, cell, p, target)
 	}})
+	// The table moves the keyboard cursor, including page-sized moves. Use
+	// the same filename anchor as Shift-click to resolve the visible range.
+	table.ObserveInput(func(event ui.InputEvent) {
+		if event.Kind == ui.InputText {
+			b.rangeAnchor = ""
+		}
+		if event.Kind != ui.InputKeyDown {
+			return
+		}
+		switch event.Key {
+		case ui.KeyUp, ui.KeyDown, ui.KeyHome, ui.KeyEnd, ui.KeyPageUp, ui.KeyPageDown:
+			b.keyRange = event.Mods == ui.Shift
+			if b.keyRange {
+				b.rememberRangeAnchor()
+			} else {
+				b.rangeAnchor = ""
+			}
+		case ui.KeyA, ui.KeySpace:
+			b.rangeAnchor = ""
+		}
+	})
+	if b.keyRange {
+		b.keyRange = false
+		b.selectFileRange(b.selected, false)
+	}
 	table.ContextMenu(a.workspaceBoundMenu(func(m *ui.Menu) { a.directoryContextMenu(m, p, b, dir) }))
 	a.fileDropTarget(c, table, p, dir)
 	if p.focusList && b.table.Focus(c) {
@@ -337,42 +393,32 @@ func (a *app) fileList(c *ui.Context, p *filePane, b *directoryBrowser) {
 	if b.table.Shortcut(c, 0, ui.KeyF2) {
 		a.fileOperation(p, "rename")
 	}
-	if b.table.Shortcut(c, 0, ui.KeyDelete) || b.table.Shortcut(c, ui.Cmd, ui.KeyBackspace) {
+	if b.table.Shortcut(c, 0, ui.KeyDelete) || b.table.Shortcut(c, 0, ui.KeyBackspace) || b.table.Shortcut(c, ui.Cmd, ui.KeyBackspace) {
 		a.fileOperation(p, "remove")
 	}
 }
 
-// A cell owns its pointer when it is a drag source. Forward ordinary clicks
-// to the same keyed selection used by the native table's keyboard handling.
-func (b *directoryBrowser) chooseFile(files []sshdata.File, index int, mods ui.Modifiers) {
-	if mods&ui.Shift != 0 {
-		anchor := b.anchor
-		if anchor < 0 || anchor >= len(files) {
-			anchor = b.selected
-		}
-		if anchor < 0 || anchor >= len(files) {
-			anchor = index
-		}
-		if mods&(ui.Cmd|ui.Ctrl) == 0 {
-			b.chosen.Clear()
-		}
-		for i := min(anchor, index); i <= max(anchor, index); i++ {
-			b.chosen.Add(files[i].Name)
-		}
-	} else if mods&(ui.Cmd|ui.Ctrl) != 0 {
-		name := files[index].Name
-		if b.chosen.Has(name) {
-			b.chosen.Remove(name)
-		} else {
-			b.chosen.Add(name)
-		}
-		b.anchor = index
-	} else {
-		b.chosen.Clear()
-		b.chosen.Add(files[index].Name)
-		b.anchor = index
+func (b *directoryBrowser) rememberRangeAnchor() {
+	if _, ok := b.filesByName[b.rangeAnchor]; !ok && b.selected >= 0 && b.selected < len(b.fileRows) {
+		b.rangeAnchor = b.fileRows[b.selected].Name
 	}
-	b.selected = index
+}
+
+func (b *directoryBrowser) selectFileRange(row int, keep bool) {
+	if row < 0 || row >= len(b.fileRows) {
+		return
+	}
+	start, ok := b.filesByName[b.rangeAnchor]
+	if !ok {
+		start, b.rangeAnchor = row, b.fileRows[row].Name
+	}
+	if !keep {
+		b.chosen.Clear()
+	}
+	for _, file := range b.fileRows[min(start, row) : max(start, row)+1] {
+		b.chosen.Add(file.Name)
+	}
+	b.table.Choose(row)
 }
 
 func (a *app) otherPane(p *filePane) *filePane {
@@ -408,7 +454,7 @@ func (a *app) fileContextActions(m *fileMenu, p *filePane, dir string, files []s
 		}
 	}
 	if endpoint != "" && endpoint != localEndpoint && m.Item(tr(nil, "下载到本机…")).Disabled(len(files) == 0).Chosen() {
-		a.promptDownload(endpoint, dir, files, p.route)
+		a.promptDownload(a.fileTarget(endpoint, source.route, source.browser()), dir, files)
 	}
 	label := tr(nil, "上传到另一栏")
 	if endpoint != localEndpoint {
@@ -416,7 +462,7 @@ func (a *app) fileContextActions(m *fileMenu, p *filePane, dir string, files []s
 	}
 	if len(a.fileLayout.panes()) <= 2 {
 		if m.Item(label).Disabled(!can || len(files) == 0).Chosen() {
-			a.transferEntries(endpoint, dir, files, other.endpoint, other.browser().dir, transferRoute(endpoint, p.route, other.route))
+			a.transferPaneEntries(source, dir, files, other, other.browser().dir)
 		}
 	} else {
 		m.Submenu(tr(nil, "传输到窗口"), func(m *fileMenu) {
@@ -430,7 +476,7 @@ func (a *app) fileContextActions(m *fileMenu, p *filePane, dir string, files []s
 				}
 				label := a.filePaneLabel(destination) + " · " + a.endpointName(destination.endpoint) + " · " + destination.browser().dir
 				if m.Item(reviewText(label)).Disabled(!valid).Chosen() {
-					a.transferEntries(endpoint, dir, files, destination.endpoint, destination.browser().dir, transferRoute(endpoint, p.route, destination.route))
+					a.transferPaneEntries(source, dir, files, destination, destination.browser().dir)
 				}
 			}
 		})
@@ -454,7 +500,7 @@ func (a *app) fileMutationActions(m *fileMenu, source *filePane, dir string, fil
 	if m.Item(tr(nil, "权限 / 属性")).Disabled(len(files) != 1).Chosen() {
 		a.fileOperationAt(source, dir, files, "chmod")
 	}
-	if m.Item(tr(nil, "删除")).Disabled(root || len(files) == 0).Chosen() {
+	if m.Item(tr(nil, "删除")).Disabled(root || len(files) == 0 || a.removalBlocked(fileLocation{source.endpoint, dir, source.route}, files)).Chosen() {
 		a.fileOperationAt(source, dir, files, "remove")
 	}
 }
@@ -468,7 +514,7 @@ func (a *app) treeContextMenu(m *ui.Menu, p *filePane, b *directoryBrowser, dir 
 		a.navigateDirectory(source, dir)
 	}
 	if !local && parent != dir && m.Item(tr(nil, "下载到本机…")).Chosen() {
-		a.promptDownload(endpoint, parent, []sshdata.File{{Name: path.Base(dir), Directory: true}}, p.route)
+		a.promptDownload(a.fileTarget(endpoint, b.route, b), parent, []sshdata.File{{Name: path.Base(dir), Directory: true}})
 	}
 	m.Separator()
 	if parent == dir {
@@ -495,13 +541,7 @@ func (a *app) openEntries(p *filePane, dir string, files []sshdata.File) {
 		return
 	}
 	name, endpoint := joinPath(p.endpoint == localEndpoint, dir, files[0].Name), p.endpoint
-	route := p.route
-	open := func(string) { a.readEditor(endpoint, name, route) }
-	if a.editPath != "" && a.edit.Buffer.Modified() {
-		a.ask(tr(nil, "打开另一个文件？"), a.editPath, tr(nil, "当前修改尚未保存。继续会放弃这些修改。"), "", "", tr(nil, "放弃并打开"), open)
-	} else {
-		open("")
-	}
+	a.openFileDocument(fileLocation{endpoint, name, p.route}, a.fileTarget(endpoint, p.route, p.browser()))
 }
 
 func (a *app) directoryContextMenu(m *ui.Menu, p *filePane, b *directoryBrowser, dir string) {
@@ -549,15 +589,9 @@ func (a *app) directoryMenuActions(m *fileMenu, p *filePane, dir string) {
 
 type fileDrag struct {
 	endpoint, dir string
-	file          sshdata.File
+	files         []sshdata.File
 	browser       *directoryBrowser
-}
-
-func (d fileDrag) entries() []sshdata.File {
-	if d.browser != nil && d.browser.dir == d.dir && d.browser.chosen.Has(d.file.Name) {
-		return chosenFiles(d.browser)
-	}
-	return []sshdata.File{d.file}
+	target        fileTarget
 }
 
 func (a *app) fileDropTarget(c *ui.Context, e ui.Element, p *filePane, dir string) {
@@ -575,9 +609,13 @@ func (a *app) internalFileDropTarget(c *ui.Context, e ui.Element, p *filePane, d
 	}
 	if d, ok := ui.Drop[fileDrag](e); ok {
 		if a.canMoveDroppedFiles(d, p, dir) {
-			a.moveDroppedFiles(d, dir)
+			a.moveDroppedFiles(d, p, dir)
 		} else if allowTransfer && validDrop(d.endpoint, p.endpoint) {
-			a.transferEntries(d.endpoint, d.dir, d.entries(), p.endpoint, dir, transferRoute(d.endpoint, d.browser.route, p.route))
+			target := d.target
+			if d.endpoint == localEndpoint {
+				target = a.fileTarget(p.endpoint, p.route, p.browser())
+			}
+			a.transferEntries(d.endpoint, d.dir, d.files, p.endpoint, dir, target)
 		}
 	}
 }

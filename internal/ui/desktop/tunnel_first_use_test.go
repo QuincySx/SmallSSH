@@ -93,11 +93,42 @@ func TestFirstTunnelAsksForIdentityWithoutOpeningATerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wait(func() bool { return !run.running })
+	if run.failed || run.status != tr(nil, "已停止") || run.requestStop != nil {
+		t.Fatal("manual stop not confirmed", run.status)
+	}
 	if c, err := net.DialTimeout("tcp", run.address, 100*time.Millisecond); err == nil {
 		c.Close()
 		t.Fatal("stopped tunnel retained listener")
 	}
 }
+func TestTunnelStopWithoutReceiptDoesNotClaimSuccess(t *testing.T) {
+	h := firstTunnelFixture(t)
+	h.a.tunnels.target = tunnelEchoTarget(t)
+	h.a.startTunnel()
+	run := h.a.tunnels.latest
+	h.wait(func() bool { return h.a.prompt.open || run.failed })
+	h.click("信任指纹并连接")
+	h.wait(func() bool { return run.ready || run.failed })
+	if !run.ready || run.requestStop == nil {
+		t.Fatal("tunnel did not become ready", run.status)
+	}
+	// Lose the stream before any broker reply, as on the timeout fallback.
+	requests := 0
+	run.requestStop = func() {
+		requests++
+		run.cancel()
+	}
+	stopTunnel(run)
+	stopTunnel(run)
+	if requests != 1 || !run.stopping || run.ready || !run.running || run.status != tr(nil, "正在停止…") {
+		t.Fatal("stop was repeated or reported success before the reply", requests, run.status)
+	}
+	h.wait(func() bool { return !run.running })
+	if !run.failed || run.status != tr(nil, "未收到隧道停止确认") || !h.ui.HasText("未收到隧道停止确认") {
+		t.Fatal("unconfirmed stop was not visible", run.status, h.ui.Texts())
+	}
+}
+
 func TestFirstTunnelCancelAndEscapeNeverAuthenticate(t *testing.T) {
 	for _, escape := range []bool{false, true} {
 		t.Run(map[bool]string{false: "cancel", true: "escape"}[escape], func(t *testing.T) {

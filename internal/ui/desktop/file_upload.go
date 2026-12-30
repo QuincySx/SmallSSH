@@ -5,11 +5,10 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"sshclient/internal/model/connectcfg"
 )
 
 func (a *app) canUploadTo(p *filePane) bool {
-	return a.online && !a.busy && a.transfers != nil && p.endpoint != "" && p.endpoint != localEndpoint
+	return a.online && a.transfers != nil && p.endpoint != "" && p.endpoint != localEndpoint
 }
 
 func (a *app) promptPaneUpload(p *filePane) {
@@ -23,15 +22,16 @@ func (a *app) promptPaneUpload(p *filePane) {
 }
 
 func (a *app) selectPaneUpload(p *filePane, pick func() ([]string, error)) {
-	if !a.canUploadTo(p) {
+	if !a.canUploadTo(p) || a.uploadPickerOpen {
 		return
 	}
 	// Keep the destination and its route from the original pane. A native
 	// dialog must run outside the render callback.
-	endpoint, dir, route := p.endpoint, p.browser().dir, p.route
-	a.work(func() (func(), error) {
+	b := p.browser()
+	target, dir := a.fileTarget(p.endpoint, p.route, b), b.dir
+	a.work(&a.uploadPickerOpen, func() (func(), error) {
 		files, err := pick()
-		return func() { a.queueUploadPaths(endpoint, dir, route, files) }, err
+		return func() { a.queueUploadPaths(target, dir, files) }, err
 	})
 }
 
@@ -43,11 +43,11 @@ func (a *app) nativeFileDropTarget(c *ui.Context, element ui.Element, p *filePan
 		element.Border(1, c.Theme().Accent)
 	}
 	if paths := element.DroppedFiles(); len(paths) > 0 {
-		a.queueUploadPaths(p.endpoint, dir, p.route, paths)
+		a.queueUploadPaths(a.fileTarget(p.endpoint, p.route, p.browser()), dir, paths)
 	}
 }
 
-func (a *app) queueUploadPaths(endpoint, dir string, route connectcfg.RouteSelection, paths []string) {
+func (a *app) queueUploadPaths(target fileTarget, dir string, paths []string) {
 	if len(paths) == 0 {
 		return
 	}
@@ -55,5 +55,5 @@ func (a *app) queueUploadPaths(endpoint, dir string, route connectcfg.RouteSelec
 	for _, source := range paths {
 		items = append(items, fileTransferItem{name: filepath.Base(source), source: source})
 	}
-	a.queueFileTransfers(endpoint, "upload", dir, route, items)
+	a.queueFileTransfers(target, "upload", dir, items)
 }

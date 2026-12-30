@@ -113,8 +113,13 @@ func (a *app) applySettingsLayout(change func()) {
 	a.contentFocus = focus
 }
 
+func settingsGroup(c *ui.Context) ui.Element {
+	return ui.Column(c).FillWidth().Padding(8, 16).Gap(0).Radius(design.Length("radius-window-panel")).
+		Background(c.Theme().Surface).Border(1, c.Theme().Border)
+}
+
 func settingsParameter(c *ui.Context, label string, control func()) {
-	row := ui.Row(c).FillWidth().MinHeight(54).Gap(12).AlignItems(ui.Center)
+	row := ui.Row(c).FillWidth().MinHeight(design.Length("size-settings-row")).Gap(12).AlignItems(ui.Center)
 	row.Children(func() {
 		ui.Text(c, label).FontSize(13).Grow(1)
 		control()
@@ -123,8 +128,7 @@ func settingsParameter(c *ui.Context, label string, control func()) {
 
 func (a *app) workspaceSettings(c *ui.Context) {
 	a.languageSettings(c)
-	ui.Column(c).FillWidth().Padding(16, 16, 4, 16).Radius(8).Gap(0).
-		Background(c.Theme().Surface).Label(tr(c, "工作区布局设置")).Children(func() {
+	settingsGroup(c).Label(tr(c, "工作区布局设置")).Children(func() {
 		settingsParameter(c, tr(c, "连接侧栏"), func() {
 			shown := !a.sidebarHidden
 			if ui.Switch(c, &shown).Label(tr(c, "工作区侧栏设置")).Shrink(0).Changed() {

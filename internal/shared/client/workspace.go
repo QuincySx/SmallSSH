@@ -122,6 +122,28 @@ func (c Client) ParameterHistory(ctx context.Context, commandID, target, system 
 	return append([]string(nil), page.WorkspaceResult.History...), nil
 }
 
+func (c Client) ParameterSets(ctx context.Context, id, target, system string, owner OwnerProof) ([]snippet.ParameterSet, error) {
+	reply, err := c.CallWithOwner(ctx, protocol.Message{Action: "workspaceRead", Workspace: &protocol.WorkspaceQuery{Kind: "parameter-sets", CommandID: id, Target: target, System: system}}, owner)
+	if err != nil {
+		return nil, err
+	}
+	if reply.WorkspaceResult == nil {
+		return nil, errors.New("代理未返回参数组")
+	}
+	return reply.WorkspaceResult.ParameterSets, nil
+}
+
+func (c Client) SaveNamedParameterSet(ctx context.Context, command snippet.Command, target, system, name string, inputs []string, remove bool, owner OwnerProof) error {
+	command.History = nil
+	change := &protocol.WorkspaceChange{Kind: "parameter-set-save", Command: &command, Target: target, System: system, SetName: name}
+	if remove {
+		change.Kind = "parameter-set-delete"
+	} else {
+		change.Inputs = historyInputs(command, system, inputs)
+	}
+	return c.workspaceWrite(ctx, change, owner)
+}
+
 // SaveSnippet writes one owner-reviewed command. Removing a command uses only
 // its ID; saving carries a copy with parameter history stripped so the broker
 // remains the only authority that can preserve owner-local history.
@@ -168,9 +190,21 @@ func (c Client) SaveParameterHistory(ctx context.Context, command snippet.Comman
 		change.Parameter = clearParameter
 	} else {
 		change.Kind = "parameter-history-save"
-		change.Inputs = append([]string(nil), inputs...)
+		change.Inputs = historyInputs(command, system, inputs)
 	}
 	return c.workspaceWrite(ctx, change, owner)
+}
+
+// Preserve positions without sending private or fixed input to the history RPC.
+func historyInputs(command snippet.Command, system string, inputs []string) []string {
+	values := make([]string, len(inputs))
+	used := snippet.UsedArgs(command, system)
+	for i, arg := range snippet.ArgsFor(command, system) {
+		if i < len(inputs) && used[i] && !arg.NoHistory && !arg.SkipPrompt {
+			values[i] = inputs[i]
+		}
+	}
+	return values
 }
 
 func (c Client) workspaceWrite(ctx context.Context, change *protocol.WorkspaceChange, owner OwnerProof) error {

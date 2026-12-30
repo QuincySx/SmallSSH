@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -32,11 +31,8 @@ func idlePolicyControl(c *ui.Context, seconds int, disabled bool, choose func(in
 }
 
 func grantApplicant(r approval.Request) string {
-	if r.Peer.Path != "" {
-		return reviewText(filepath.Base(r.Peer.Path))
-	}
-	if r.Peer.Bundle != "" {
-		return reviewText(r.Peer.Bundle)
+	if r.Peer != (approval.Peer{}) {
+		return peerName(r)
 	}
 	if r.OwnerIssued {
 		return tr(nil, "本机所有者")
@@ -48,7 +44,7 @@ func grantApplicant(r approval.Request) string {
 }
 
 func (a *app) setGrantPolicy(r approval.Request, change approval.GrantPolicyChange) {
-	if a.busy {
+	if a.grantBusy {
 		return
 	}
 	owner, err := a.unlockedOwner()
@@ -59,7 +55,7 @@ func (a *app) setGrantPolicy(r approval.Request, change approval.GrantPolicyChan
 	ctx, cancel := context.WithTimeout(a.operationContext(), 5*time.Second)
 	cli, gen := a.client, a.epoch.Load()
 	change.ID, change.Nonce = r.ID, r.Nonce
-	a.busy = true
+	a.grantBusy = true
 	go func() {
 		defer cancel()
 		err := cli.SetGrantPolicy(ctx, change, owner)
@@ -67,7 +63,7 @@ func (a *app) setGrantPolicy(r approval.Request, change approval.GrantPolicyChan
 			if a.epoch.Load() != gen {
 				return
 			}
-			a.busy = false
+			a.grantBusy = false
 			if err != nil {
 				a.status = err.Error()
 				return
@@ -79,13 +75,13 @@ func (a *app) setGrantPolicy(r approval.Request, change approval.GrantPolicyChan
 }
 
 func (a *app) grantMediumReviewSwitch(c *ui.Context, r approval.Request, label string) {
-	mediumReviewControl(c, label, r.ConfirmsMediumReview(), a.busy, func(confirm bool) {
+	mediumReviewControl(c, label, r.ConfirmsMediumReview(), a.grantBusy, func(confirm bool) {
 		a.setGrantPolicy(r, approval.GrantPolicyChange{MediumReview: &confirm})
 	})
 }
 
 func (a *app) refreshAuthorizationRequests() {
-	if a.busy || !a.online {
+	if a.grantBusy || !a.online {
 		return
 	}
 	owner, err := a.unlockedOwner()
@@ -95,7 +91,7 @@ func (a *app) refreshAuthorizationRequests() {
 	}
 	ctx, cancel := context.WithTimeout(a.operationContext(), 5*time.Second)
 	gen, cli := a.epoch.Load(), a.client
-	a.busy = true
+	a.grantBusy = true
 	go func() {
 		defer cancel()
 		page, err := cli.CallWithOwner(ctx, protocol.Message{Action: "pending"}, owner)
@@ -103,7 +99,7 @@ func (a *app) refreshAuthorizationRequests() {
 			if a.epoch.Load() != gen || !a.online {
 				return
 			}
-			a.busy = false
+			a.grantBusy = false
 			if err != nil {
 				a.status = err.Error()
 				return
@@ -136,7 +132,7 @@ func (a *app) approvalActiveView(c *ui.Context) {
 	sort.Slice(operations, func(i, j int) bool { return operations[i].ID < operations[j].ID })
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tr(c, "当前授权")).Grow(1).Bold().FontSize(16)
-		if components.Button(c, tr(c, "刷新授权")).Disabled(a.busy || a.identities.busy).Clicked() {
+		if components.Button(c, tr(c, "刷新授权")).Disabled(a.grantBusy || a.identities.busy).Clicked() {
 			a.refreshAuthorizationRequests()
 			a.refreshIdentities(nil)
 		}
@@ -154,14 +150,14 @@ func (a *app) approvalActiveView(c *ui.Context) {
 						ui.Text(c, grantApplicant(r)+" → "+reviewText(a.approvalServerName(r))).Grow(1).MinWidth(0).Bold().FontSize(13)
 						ui.Text(c, r.Expires.Local().Format("01-02 15:04")+tr(c, " 到期")).FontSize(12).TextColor(c.Theme().TextMuted)
 					})
-					reviewRow(c, tr(c, "连接地址"), r.Operation.Endpoint)
+					reviewLiteralRow(c, tr(c, "连接地址"), r.Operation.Endpoint)
 					permission := grantAuditPermission(r.Operation.Grant.Permission)
 					reviewRow(c, tr(c, "权限"), permission)
 					if r.Operation.Grant.Permission == "guarded" {
 						a.grantMediumReviewSwitch(c, r, tr(c, "确认中风险文件操作"))
 					}
-					reviewRow(c, tr(c, "读取范围"), r.Operation.Grant.ReadRoot)
-					reviewRow(c, tr(c, "写入范围"), r.Operation.Grant.WriteRoot)
+					reviewLiteralRow(c, tr(c, "读取范围"), r.Operation.Grant.ReadRoot)
+					reviewLiteralRow(c, tr(c, "写入范围"), r.Operation.Grant.WriteRoot)
 					idle := r.Operation.Grant.IdleSeconds
 					if idle == r.Operation.Grant.LifetimeSeconds {
 						idle = 0
@@ -171,11 +167,11 @@ func (a *app) approvalActiveView(c *ui.Context) {
 						reviewRow(c, tr(c, "最近使用"), r.Activity.LastUsed.Local().Format("01-02 15:04:05"))
 					}
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
-						idlePolicyControl(c, idle, a.busy, func(n int) { a.setGrantPolicy(r, approval.GrantPolicyChange{IdleSeconds: n}) })
+						idlePolicyControl(c, idle, a.grantBusy, func(n int) { a.setGrantPolicy(r, approval.GrantPolicyChange{IdleSeconds: n}) })
 						if components.Button(c, tr(c, "查看审计"), components.ButtonOptions{Variant: components.Quiet}).Clicked() {
 							a.showRelatedAudit(r.ID, "")
 						}
-						if components.Button(c, tr(c, "立即撤销"), components.ButtonOptions{Variant: components.Destructive}).Disabled(a.busy).Label(tr(c, "撤销授权：") + r.ID).Clicked() {
+						if components.Button(c, tr(c, "立即撤销"), components.ButtonOptions{Variant: components.Destructive}).Disabled(a.grantBusy).Label(tr(c, "撤销授权：") + r.ID).Clicked() {
 							a.decide(r.ID, false, true)
 						}
 					})
@@ -190,9 +186,11 @@ func (a *app) approvalActiveView(c *ui.Context) {
 				if a.identities.busy {
 					label = "正在读取 SSH 密钥…"
 				}
-				if components.Button(c, tr(c, label)).Disabled(a.identities.busy).Clicked() {
-					a.refreshIdentities(nil)
-				}
+				ui.Row(c).FillWidth().Children(func() {
+					if components.Button(c, tr(c, label)).Disabled(a.identities.busy).Clicked() {
+						a.refreshIdentities(nil)
+					}
+				})
 			} else if len(a.identities.state.Leases) == 0 {
 				ui.Text(c, tr(c, "暂无有效密钥限时授权")).FontSize(12).TextColor(c.Theme().TextMuted)
 			}
@@ -213,7 +211,7 @@ func (a *app) approvalActiveView(c *ui.Context) {
 						ui.Text(c, key.Name).Grow(1).Bold().FontSize(13)
 						ui.Text(c, time.UnixMilli(lease.Expires).Local().Format("01-02 15:04")+tr(c, " 到期")).FontSize(12).TextColor(c.Theme().TextMuted)
 					})
-					ui.Text(c, key.Fingerprint).FillWidth().FontSize(11).Selectable()
+					reviewLiteral(c, key.Fingerprint).FillWidth().FontSize(11).Selectable()
 					ui.Text(c, tr(c, "允许本机应用使用此密钥签名")).FontSize(12).TextColor(c.Theme().TextMuted)
 					reviewRow(c, tr(c, "最近使用"), time.UnixMilli(lease.LastUsed).Local().Format("01-02 15:04:05"))
 					ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
@@ -236,9 +234,9 @@ func (a *app) approvalActiveView(c *ui.Context) {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(8).Padding(10).Radius(6).Background(c.Theme().Surface).Children(func() {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 							ui.Text(c, grantApplicant(r)+" · "+operationTitle(r.Operation.Kind)).FontSize(13)
-							ui.Text(c, reviewText(r.Operation.Endpoint)).FontSize(12).TextColor(c.Theme().TextMuted)
+							reviewLiteral(c, reviewText(r.Operation.Endpoint)).FontSize(12).TextColor(c.Theme().TextMuted)
 						})
-						if components.Button(c, tr(c, "撤销并断开")).Disabled(a.busy).Clicked() {
+						if components.Button(c, tr(c, "撤销并断开")).Disabled(a.grantBusy).Clicked() {
 							a.decide(r.ID, false, true)
 						}
 					})

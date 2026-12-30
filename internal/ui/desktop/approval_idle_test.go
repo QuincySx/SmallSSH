@@ -38,10 +38,13 @@ func TestApprovalIdleChoicesPersistAcrossViewsAndNonce(t *testing.T) {
 	if state.chosenIdle(r) != 20*60 {
 		t.Fatal("20 minute selection not applied")
 	}
-	if err := tt.Click("会话闲置自动断开开关"); err != nil {
+	if err := tt.Click("会话闲置时长"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
+	if err := tt.Click("闲置不断开"); err != nil {
+		t.Fatal(err)
+	}
 	if !state.noIdle || state.chosenIdle(r) != state.chosenLifetime(r) || !tt.HasText("闲置不断开") {
 		t.Fatal("disabled idle terms disagree")
 	}
@@ -70,7 +73,7 @@ func TestApprovalIdleOffPreferenceAndReview(t *testing.T) {
 	if !state.noIdle || state.chosenIdle(r) != state.chosenLifetime(r) {
 		t.Fatal("disabled default not reflected in terms")
 	}
-	tt := ui.NewTester(func(c *ui.Context) { requestReviewWithTerms(c, r, state.chosenLifetime(r), state.chosenIdle(r), true) }, 650, 800)
+	tt := ui.NewTester(func(c *ui.Context) { requestReviewWithTerms(c, r, state.chosenLifetime(r), state.chosenIdle(r)) }, 650, 800)
 	if !tt.HasText("最长 2 小时 · 闲置不断开") {
 		t.Fatal("review did not show disabled idle", tt.Texts())
 	}

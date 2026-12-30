@@ -10,6 +10,10 @@ import (
 
 // List data and selection share the same order, independently of the tree.
 func (b *directoryBrowser) indexFiles() {
+	selected := ""
+	if b.selected >= 0 && b.selected < len(b.fileRows) {
+		selected = b.fileRows[b.selected].Name
+	}
 	b.fileRows = b.cache[b.dir]
 	order := b.fileSort
 	b.indexedSort = order
@@ -43,25 +47,20 @@ func (b *directoryBrowser) indexFiles() {
 	for i, f := range b.fileRows {
 		b.filesByName[f.Name] = i
 	}
+	b.selected = -1
+	if index, ok := b.filesByName[selected]; ok {
+		b.selected = index
+	}
+	for name := range b.chosen.All() {
+		if _, ok := b.filesByName[name]; !ok {
+			b.chosen.Remove(name)
+		}
+	}
 }
 
 func (b *directoryBrowser) displayedFiles() []sshdata.File {
 	if b.indexedSort != b.fileSort || len(b.fileRows) != len(b.cache[b.dir]) {
-		nameAt := func(i int) string {
-			if i >= 0 && i < len(b.fileRows) {
-				return b.fileRows[i].Name
-			}
-			return ""
-		}
-		selected, anchor := nameAt(b.selected), nameAt(b.anchor)
 		b.indexFiles()
-		indexOf := func(name string) int {
-			if i, ok := b.filesByName[name]; ok {
-				return i
-			}
-			return -1
-		}
-		b.selected, b.anchor = indexOf(selected), indexOf(anchor)
 	}
 	return b.fileRows
 }

@@ -83,8 +83,12 @@ func grantAllows(parent Request, op Operation) bool {
 	if parent.Operation.Kind != "grant" || parent.Status != "approved" || op.Grant != (GrantScope{}) || op.Kind == "grant" || op.Host != parent.Operation.Host || op.Endpoint != parent.Operation.Endpoint || op.HostFingerprint != parent.Operation.HostFingerprint {
 		return false
 	}
-	if parent.Operation.Grant.Permission == "guarded" && operationrisk.Assess(op.Kind, op.Command, op.Path, op.Destination).Level == operationrisk.High {
-		return false
+	if parent.Operation.Grant.Permission == "guarded" {
+		// Single-operation High stays denied here. Multi-step contextual High is
+		// enforced in create / GuardedContextHighReason once session taint exists.
+		if operationrisk.Assess(op.Kind, op.Command, op.Path, op.Destination).Level == operationrisk.High {
+			return false
+		}
 	}
 	if scope := parent.Operation.Grant; scope.Permission == MaintenancePermission {
 		switch op.Kind {

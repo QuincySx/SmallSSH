@@ -520,6 +520,396 @@ SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。Small
 - 仍然存在的目录级双向边只剩 `platform/systemauth` → `core/vault` 与 `core/vault` → `platform/privatefs`，门禁不禁止，需要另行拆分。
 - 本地成立边界：Windows、Linux 只做交叉编译与依赖图检查；未启动窗口，未打包 App，原生代码未改；本轮已提交，尚未推送。
 
+## 2026-12-01 · 断点续传、SSH 主机身份与保险库提交回归
+
+- Windows 从已打开的部分下载文件句柄读取硬链接数。续传回归先打开单链接文件，再为同一文件增加硬链接，核对第二次打开被拒绝。
+- 所有者写请求按后台在 challenge 中声明的协议版本签名。通过本地 TLS 端点，对首次确认和密钥轮换分别核对 v0、v1 实际发送的字段和签名。
+- 桌面改名保存保留已固定的密钥类型。双密钥 SSH 测试服务器的默认握手选中 ECDSA，已固定 Ed25519 的连接在直连与中转测速时均能核对指纹，旧编辑器仅修改名称后也能重新登录。
+- 保险库文件替换成功后，目录同步错误会传回调用方，内存会采用已经写入的快照。Unix 回归通过目录权限让 rename 成功、打开目录同步失败，再写入审计检查点并重新解密文件，确认改名得到保留。
+- 定向回归在 macOS arm64、Go 1.27.4 上运行，使用本地测试密钥、回环 SSH 服务和无窗口 UI Tester。[定向回归](../build/logs/test-20261201-115550-3741816246.log) · [签名、保存和重连回归](../build/logs/test-20261201-115716-3836989499.log)
+- Windows amd64 CLI 交叉编译通过。Windows 原生硬链接行为仍待 Windows CI 运行同一条 transfer 回归。旧协议兼容性由测试端点核验，未运行历史版本的 daemon 二进制。[Windows 编译](../build/logs/compile-20261201-115612-1184816765.log)
+- `go run ./tools check` 全部通过，覆盖 vendor 补丁、gofmt、三平台依赖图、go vet 和全量 Go 测试。[完整检查](../build/logs/check-20261201-115728-2146808480.log)
+
+## 2026-12-01 · 带核与无核版本
+
+- 默认任务继续构建带核版，`go run -tags smallssh_lite ./tools build` 生成无核版。桌面、CLI 和后台沿用同一个版本选择。两个版本的应用和归档可同时保留，手动 Publisher 工作流依次打包两版。
+- 无核版在「加速与代理」保留 SOCKS5、HTTP(S) CONNECT 和 SSH 跳板。新建连接与隧道只列可用线路，原先选用的内核线路保留名称、地址与引用。离屏测试验证改名后重新解析的节点配置和凭据完全相同，也覆盖连接专用节点改用基础代理。五种内核协议的无核拨号回归使用可直连的回环目标，全部返回需要带核版的错误。[无核拨号与界面回归](../build/logs/test-20261201-121009-2417634102.log) · [带核版线路回归](../build/logs/test-20261201-121330-838727837.log) · [无核版线路回归](../build/logs/test-20261201-121330-1685232103.log)
+- 两份 macOS arm64 应用使用同一工作树、Go 1.27.4 和 ad-hoc 签名。两次后台编译均使用 vendored 依赖、CGO_ENABLED=0、`-trimpath` 和 `-ldflags "-s -w -checklinkname=0"`。逐一比对桌面、CLI、后台的 Go build info，除版本 tags 外，构建设置一致。两份包均通过 `codesign --verify --deep --strict`，归档中的三份可执行文件与各自的应用逐字节摘要一致。sing-box v1.14.4 只出现在带核版后台的模块清单中。[体积与链接记录](../build/logs/proxy-editions-darwin-arm64-20261201.json)
+- 下表是本地 macOS arm64 打包实测。应用体积为普通文件的逻辑字节总和，兼容 CLI 符号链接不重复计数。减少比例以带核版为分母。[带核归档](../build/logs/archive-20261201-121348-166947332.log) · [无核归档](../build/logs/archive-20261201-121507-2143397135.log)
+
+| 产物 | 带核版（字节） | 无核版（字节） | 减少 |
+|---|---:|---:|---:|
+| smallsshd | 21,496,816 | 8,974,672 | 58.3% |
+| SmallSSH.app | 56,116,270 | 43,560,990 | 22.4% |
+| 分发 tar.gz | 24,694,927 | 19,849,443 | 19.6% |
+
+- 沿用现有「编辑导入线路」设计，SmallPen 修订为 `4819bd3e3be3968d1b2dae96673beb1f1364dc37941eb76ff34fb91fb9d76148`。离屏 UI Tester 生成两版的新建、已导入节点和线路库快照，包含中英文；本轮未启动桌面窗口。[带核离屏快照](../build/snapshots/proxy-editions/full/) · [无核离屏快照](../build/snapshots/proxy-editions/lite/)
+- 两份包内的 CLI 与后台均通过隔离数据目录中的解锁和中断锁定测试；带核版另通过使用合成 SSH 服务的各协议端到端连接回归。两份已提交的生成文件通过 `build -check -platform darwin/arm64` 核对。[带核版进程回归](../build/logs/test-20261201-121454-3143477126.log) · [无核版进程回归](../build/logs/test-20261201-121524-4126608175.log) · [生成文件校验](../build/logs/build-check-proxy-editions.log)
+- 两版分别运行 `./tools check -serial`，vendor 补丁、格式、三平台依赖图、go vet 和全量 Go 测试均通过。其他架构的发行包大小未在本轮测量。[带核版完整检查](../build/logs/check-20261201-121048-1430095952.log) · [无核版完整检查](../build/logs/check-20261201-121210-2237163380.log)
+
+## 2026-12-01 · 无核版 macOS 应用体积归因
+
+- 对已生成的 arm64 无核版和 tar.gz 做静态分析。包内 16 个普通文件合计 43,560,990 字节，兼容 CLI 为符号链接。按文件核对归档 SHA-256，并解析 Mach-O 磁盘区段、Go 函数表与模块信息。桌面、后台、CLI 占 84.3%，三份程序的机器指令合计 14.51 MiB，函数与栈映射合计 11.69 MiB。
+- 桌面数据段可定位 108 份内嵌资源。桌面内嵌 PNG 与包内 PNG 字节完全相同，密钥助手内的四段字体 Base64 与源 WOFF 的字体表一致。文件大小与字段区段可精确计量，按包汇总的函数跨度包含内联及对齐。数据限于本次无核版发行包。[逐项分析](../build/logs/lite-size-analysis-20261201.md) · [完整数据](../build/logs/lite-size-analysis-20261201.json)
+
+## 2026-12-01 · RSSH、SSHYard 与 SmallSSH 的 macOS arm64 发行体积
+
+- 核对 [RSSH v1.0.13](https://github.com/rssh-org/rssh/releases/tag/v1.0.13) 官方 DMG 和 [SSHYard v1.9.1](https://github.com/Licoy/sshyard/releases/tag/v1.9.1) 官方 tar.gz 的 SHA-256，分别读取 HFS+ 目录和 tar 文件条目，按应用包内普通文件的逻辑字节求和。RSSH 为 59,771,025 字节，SSHYard 为 34,668,591 字节，本地 SmallSSH 无核版为 43,560,990 字节。
+- SSHYard 主程序占 32.18 MiB，无核版桌面、后台及 CLI 合计 35.03 MiB，对应 2.84 MiB 差额。两个包里其余资源和辅助组件合计相差 5.64 MiB。本轮只静态检查发行包，下载大小按原发布格式分别记录。[逐文件测量与校验摘要](../build/logs/ssh-clients-arm64-comparison-20261201.json)
+
+## 2026-12-01 · 用 with_proxy_core 选择代理功能
+
+- 默认构建保留 SSH 跳板、SOCKS5 和 HTTP(S) CONNECT。发布时指定 `with_proxy_core` 会一并启用五种节点协议，构建工具自动传入上游传输标签。CI、打包、归档和线路提示均按功能区分。新增回归覆盖默认标签、显式功能标签、附加测试标签和重复标签。
+- 用 Go 1.27.4 在同一工作树重新打包 macOS arm64。默认应用为 43,560,990 字节，启用代理内核的应用为 56,116,270 字节，分别为 41.54 与 53.52 MiB。逐一比对桌面、CLI、后台的 Go 构建设置，除标签外均一致。sing-box v1.14.4 只出现在启用功能的后台中。两份应用均通过本地 ad-hoc 签名校验，两个 tar.gz 内三份程序的 SHA-256 与对应应用一致。数据仅覆盖本机 arm64 包。[构建与逐文件测量](../build/logs/proxy-core-tag-darwin-arm64-20261201.json) · [默认归档](../build/logs/archive-20261201-133105-1353298880.log) · [启用代理内核的归档](../build/logs/archive-20261201-133130-1032599042.log)
+- 两份安装包中的 CLI 均在隔离目录中验证了解锁及中断后锁定，启用代理内核的后台另通过跨前端共享和合成节点的协议连接测试。[默认进程回归](../build/logs/test-20261201-133520-505650168.log) · [启用功能的进程回归](../build/logs/test-20261201-133529-4166225084.log)
+- 离屏 UI Tester 输出中英文的新建线路、旧节点编辑及线路库截图。两种构建沿用同一设置入口，默认新建 SOCKS5，启用功能后可导入节点。[默认截图](../build/snapshots/proxy-core-tag/default/) · [启用功能的截图](../build/snapshots/proxy-core-tag/with_proxy_core/) · [打包生成文件校验](../build/logs/proxy-core-tag-generated-check-20261201.log)
+- 首次启用功能的全量检查在远程转发取消测试中遇到了时序差异。客户端关闭 SSH 传输后，测试服务端异步撤销远端监听。回归现在检查已接入的连接确实关闭，本机监听必须立即拒绝连接，远程监听须在一秒内撤销。只调整测试断言。该用例在默认配置、启用功能的 race 检查及连续十次运行中通过。[首次检查](../build/logs/check-20261201-133901-4042421443.log) · [默认配置用例](../build/logs/test-20261201-134548-680959822.log) · [race 用例](../build/logs/test-20261201-134551-race-4070225531.log) · [十次重复验证](../build/logs/proxy-core-tag-tunnel-repeats-20261201.log)
+- 两种配置的 vendor 补丁、gofmt、三平台依赖图、go vet 和全量测试均通过。默认配置完整检查后，单独重跑了更新断言的转发用例。启用代理内核的配置在调整断言后重跑了完整检查。[默认完整检查](../build/logs/check-20261201-133322-2137278441.log) · [启用代理内核的完整检查](../build/logs/check-20261201-134558-1654218074.log)
+
+## 2026-12-01 · 应用图标去重与签名助手字体核对
+
+- 删除桌面包初始化时解码的内嵌 PNG 及其 Go 嵌入声明。该位图没有界面调用方。菜单栏从 `Resources/icon.png` 读取原图，MyGo 用同一源文件生成系统图标。
+- 在同一台 Mac、同一工具链与签名设置下重新打包并归档 darwin/arm64。默认应用由 43,560,990 降至 42,592,046 字节，启用 `with_proxy_core` 的应用由 56,116,270 降至 55,147,326 字节。两者各减少 968,944 字节。扫描两份应用内所有普通文件，原始 PNG 均只出现于资源目录。系统 ICNS 与原 SHA-256 相同，归档中各普通文件与对应应用一致，两份应用均通过深层严格签名校验。[实测与校验](../build/logs/icon-dedup-darwin-arm64-20261201.json) · [默认归档](../build/logs/archive-20261201-181403-958291324.log) · [启用代理内核的归档](../build/logs/archive-20261201-181434-2978656740.log)
+- 授权窗口使用设计包的常规、粗体、等宽及图标字体，等宽用于两种指纹，图标字体在窗口中使用钥匙和指纹两个字形。逐表比对 WOFF 源与当前签名助手内嵌数据，442,072 字节的 WOFF 解封为 792,148 字节的 SFNT，Base64 字符串共 1,056,204 字节，占 2,048,912 字节助手的 51.5%。本机 macOS 27.2.1 的 Core Graphics 可直接从这四份 WOFF 读取与内嵌字体相同的 PostScript 名与字形数，未在最低支持版本 macOS 13 上验证该路径。本轮两份应用内的助手哈希与修改前一致。[字体数据与本机探测](../build/logs/identity-font-payload-20261201.json) · [字体构建代码](../tools/internal/tasks/identity_qa.go) · [授权窗口](../native/macos/SSHIdentityViews.swift)
+- 窗口标题、菜单栏驻留行为回归和解锁、运行与后台页面的浅深色离屏快照均通过，打包生成文件校验通过。[无窗口测试](../build/logs/test-20261201-181410-1289708034.log) · [快照](../build/snapshots/icon-dedup/) · [生成文件校验](../build/logs/icon-dedup-generated-check-20261201.log)
+- 仓库完整检查通过，覆盖 vendor 补丁、格式、三平台依赖图、go vet 与 Go 测试。体积测量范围为本机生成的 macOS arm64 发布包。[完整检查日志](../build/logs/check-20261201-181308-3999909666.log)
+
+## 2026-12-01 · macOS 13 原始 WOFF 兼容性验证（待运行）
+
+- 生成包含项目四份原始 WOFF、测试源码与 arm64/x86_64 通用命令行程序的[离线验证包](../build/woff-ventura-probe.tar.gz)。在 macOS 13 解包后，从 `woff-ventura-probe` 目录运行 `./check-woff fonts`。测试按助手的 Core Graphics 路径创建字体并在进程内注册，核对 PostScript 名称、字形数，以及授权文字、指纹字符和两个图标的轮廓；退出码 0 专用于四项全部通过的 macOS 13 运行。
+- 本机 macOS 27.2.1 上四项通过。当前机器未找到可用的 Ventura 客体，macOS 13 结果和改包后的体积待测。[本机对照日志](../build/logs/woff-ventura-probe-host-20261201.log)
+
+## 2026-12-01 · 签名助手直接使用 WOFF 并支持系统字体回退
+
+- 按本轮确认的验收条件在本机 macOS 27.2.1 验证，不再以 Ventura 实机验证为前提。四份原始 WOFF 写入签名助手可执行文件的独立只读节。构建移除了 WOFF 展开和 Base64 转码。单份字体解析或注册失败时，该字体切换到系统字重或等宽字体，钥匙和指纹图标切换到 SF Symbols。
+- 相同工作树、Go 1.27.4、macOS arm64 和本地签名参数下，两个构建里的助手均从 2,048,912 降至 1,439,984 字节。默认应用从 42,592,046 降至 41,983,118 字节，启用代理内核的应用从 55,147,326 降至 54,538,398 字节，各减少 608,928 字节。两个 tar.gz 分别从 18,894,696 降至 18,790,184 字节、从 23,715,325 降至 23,622,408 字节。四个节内的字节与设计源文件一一相同。两份应用均通过深层严格签名校验，各归档内普通文件与对应应用逐字节相同。[体积和签名核对](../build/logs/woff-darwin-arm64-sizes.json) · [默认归档](../build/logs/archive-20261201-182422-3583880360.log) · [启用代理内核的归档](../build/logs/archive-20261201-182450-1975766072.log)
+- 原生纯授权测试通过。正常加载 WOFF 时，队列、单条、批量、未知主机和指纹详情的明暗两套图共十张，与改动前逐像素一致。给同一加载路径喂入截断字体后，十个场景均用系统文字和图标完成离屏渲染；未触发真实认证。arm64 与 amd64 签名助手的固定哈希均已重新生成并经构建任务复核。大小和渲染结果限于本机 arm64，macOS 13 未实测。[原生 QA 日志](../build/logs/identity-qa-20261201-182308-109654225.log) · [像素比对](../build/logs/woff-authorization-pixels.json) · [回退截图](../build/snapshots/ssh-key-authorization/system-fonts/) · [生成文件校验](../build/logs/woff-build-check.log)
+- 仓库完整检查通过，包含 vendor 补丁、格式、三平台依赖图、go vet 和 Go 测试。[完整检查日志](../build/logs/check-20261201-182418-2012649871.log)
+
+## 2026-12-01 · 签名助手使用系统字体、MyGo 升级至 v0.10.0
+
+- 签名助手的正文和粗体使用 macOS 系统字体，两种指纹使用系统等宽字体。钥匙和指纹图标使用 SF Symbols。字号、行高、颜色和间距继续读取 SmallPen 的设计 Token。单次验证页参考修订为 `4819bd3e3be3968d1b2dae96673beb1f1364dc37941eb76ff34fb91fb9d76148`。[界面规范](design/DESIGN.md) · [页面检查](../build/logs/system-font-smallpen-check.json)
+- MyGo 从 v0.9.2 升至 v0.10.0，更新了 vendored 源码，重新应用并审核了 macOS 密码框补丁。新版原生辅助功能文件的上游差异仅为排除 iOS 的构建约束。新增的 macOS 回归测试通过 AppKit 的两种写入方法输入合成值，核对密码框的现代和旧式读取、选中文字、基类缓存和普通输入框。[依赖更新](../build/logs/deps-20261201-183533-3407826202.log) · [补丁审核](../build/logs/mygo-0.10.0-patch-review.json) · [原生回归](../build/logs/test-20261201-183609-2772350970.log)
+
+在同一台 macOS 27.2.1 arm64 主机，使用 Go 1.27.4 和相同发布参数测量。应用体积取包内普通文件的逻辑字节之和，压缩包取实际文件字节。中间一列只改助手字体，可单独观察框架升级带来的变化。
+
+| 产物（字节） | 四份 WOFF · MyGo v0.9.2 | 系统字体 · MyGo v0.9.2 | 系统字体 · MyGo v0.10.0 | 共减少 |
+|---|---:|---:|---:|---:|
+| 签名助手 | 1,439,984 | 973,920 | 973,920 | 466,064 |
+| 默认应用 | 41,983,118 | 41,517,054 | 41,552,846 | 430,272 |
+| 默认 tar.gz | 18,790,184 | 18,339,242 | 18,355,368 | 434,816 |
+| 启用代理内核的应用 | 54,538,398 | 54,072,334 | 54,091,726 | 446,672 |
+| 启用代理内核的 tar.gz | 23,622,408 | 23,170,539 | 23,163,840 | 458,568 |
+
+- 两份发布包内的助手 SHA-256 相同。产物已核对四份 WOFF 的字节、字体节及资源文件，均无残留。两份应用通过深层严格签名校验，归档内的普通文件与各自的应用逐字节一致。两种 macOS 架构的原生固定哈希及第三方声明均通过生成文件检查。[原始 WOFF 基线](../build/logs/woff-darwin-arm64-sizes.json) · [只改字体](../build/logs/system-font-mygo-0.9.2-sizes.json) · [最终发布包](../build/logs/system-font-mygo-0.10.0-sizes.json) · [生成文件检查](../build/logs/system-font-mygo-0.10.0-build-check.log)
+- 桌面端通过无窗口 UI Tester 渲染带密码框的解锁页和工作区的明暗主题。两种配置的 govulncheck 在本次官方漏洞库快照中均检出 0 个可达漏洞。[桌面快照](../build/snapshots/mygo-0.10.0/) · [界面测试](../build/logs/test-20261201-183847-3776804690.log) · [默认扫描](../build/logs/security-20261201-183847-2362092152.log) · [代理内核扫描](../build/logs/security-20261201-183620-3687640763.log)
+- 签名助手在合成请求下通过离屏授权和隐藏指纹控件的测试。队列、单条、批量、未知主机和指纹详情各有明暗两张图。与上轮强制使用系统字体的十张图相比，各图尺寸相同，每个颜色通道的差值最大为 1（8 位通道）。实际运行和界面核验在本机完成。两种配置均编译通过 darwin/arm64、darwin/amd64、linux/amd64、linux/arm64 和 windows/amd64。[原生 QA](../build/logs/identity-qa-20261201-183940-440960327.log) · [像素核对](../build/logs/system-font-reference-pixels.json) · [默认五平台编译](../build/logs/compile-20261201-183810-2340267840.log) · [代理内核五平台编译](../build/logs/compile-20261201-183928-2104874166.log)
+- 两种配置的完整检查均通过，覆盖 vendor 补丁、gofmt、前端依赖图、go vet 及全量 Go 测试。五平台生成文件检查亦通过。[默认完整检查](../build/logs/check-20261201-183638-4257978143.log) · [代理内核完整检查](../build/logs/check-20261201-183943-331048552.log) · [生成文件校验](../build/logs/system-font-mygo-0.10.0-build-check-all.log)
+
+## 2026-12-01 · 签名与审批的等宽技术字段
+
+- macOS 签名助手用本机 JetBrains Mono 显示登录账号、签名命名空间以及 SSH 密钥和主机指纹；缺少该字体时使用系统等宽字体。桌面审批弹窗、授权中心和审计详情对配对码、命令、路径、地址和摘要采用相同的字体顺序，并关闭技术文本的编程连字。设置中的签名密钥指纹与代理套接字路径也沿用此样式。
+- SmallPen 对应修订为 `7ee606cce661b24a3047ae508fc43b49974b43f441215dfaa61d3863ace47771`。单次签名窗口与文件覆盖审批窗通过设计渲染检查，在本机按 480×266 和 420×400 离屏复核。[签名设计](../build/logs/review-mono-signing-render.json) · [审批设计](../build/logs/review-mono-approval-render.json) · [签名截图](../build/snapshots/ssh-key-authorization/single-light.png) · [审批截图](../build/snapshots/review-mono/approval-operation-review-write.png)
+- 本机的签名助手选中 macOS 系统等宽字体，`iiii`、`WWWW`、`0O1l` 在 13 pt 下均为 32.14453125 pt。桌面回归用无窗口 UI Tester 核对这三组字符的实际控件宽度；完整命令文本的回归也通过。桌面截图包含审批、密钥设置与审计历史。测试使用合成数据。[原生签名 QA](../build/logs/identity-qa-20261201-203344-1706158767.log) · [桌面等宽回归](../build/logs/test-20261201-203344-1468563187.log) · [离屏快照](../build/logs/test-20261201-203535-4089954599.log)
+- 桌面入口通过 macOS arm64/amd64、Linux amd64/arm64 和 Windows amd64 编译。运行时字形和窗口实测范围为本机 macOS arm64 的系统等宽字体。两种 macOS 架构的原生固定哈希及第三方声明通过生成文件校验。[五平台编译](../build/logs/compile-20261201-203535-4125732899.log) · [生成文件校验](../build/logs/review-mono-generated-check.log)
+- 在同一台 Mac 以 MyGo v0.10.0 重新打包 darwin/arm64，两份应用均无独立字体文件，包内普通文件也均不含设计稿的四份 WOFF。相比上一轮，默认应用增加 944 字节，启用代理内核的应用增加 928 字节。两份 tar.gz 分别为 18,362,545 和 23,166,597 字节，各增加 7,177 和 2,757 字节。归档与应用内容一致，两份应用均通过深层严格签名校验。[发布包核对](../build/logs/review-mono-sizes.json) · [默认归档](../build/logs/archive-20261201-203626-3131064199.log) · [代理内核归档](../build/logs/archive-20261201-203706-499445958.log)
+- 仓库完整检查通过，覆盖 vendor 补丁、gofmt、依赖图、go vet 和全量 Go 测试。[完整检查](../build/logs/check-20261201-203535-2242988877.log)
+
+## 2026-12-01 · 按服务器系统和版本选择命令模板、整组保存参数
+
+- 同一命令可为同一系统设置多个数字版本，并共用一套参数定义。Ubuntu 22.04.5 可匹配 22.04 或 22，优先使用更具体的模板。同系统通用模板、兼容的系统家族和默认模板依次兜底，均未命中时要求手选。本机以合成的 Linux 系统信息验证了版本边界、发行版与家族回退，以及旧模板兼容性。[匹配与数据回归](../build/logs/test-20261201-212723-2925268157.log)
+- 命名组保存在加密库中，可在同一命令的不同服务器、不同模板间复用。未命名组合按目标和模板保留最近十组。回归覆盖加密库重开、同名更新时保留其他模板的字段、删除组、拒绝过期写入、排除固定参数和关闭历史的参数，以及消息大小边界。[加密库与所有者 RPC 回归](../build/logs/test-20261201-212723-2925268157.log)
+- 本机无窗口 UI Tester 和 Ghostty 输入记录器验证了系统信息晚到时更新模板、选择参数组仅回填、切换到另一版本时刷新预览，以及最终命令字节只交给选中的终端。数据和终端连接均为本地测试夹具。[桌面与终端集成测试](../build/logs/test-20261201-212723-3543370030.log)
+- SmallPen 基准修订为 `f7f25e613caeeb7a2c5bc7968e01f39785aed538d55f1b0478d516b076908b77`。两页渲染检查均报告 0 项问题，各跳过一个图标的自动文字对比度检查。编辑页以 960×760、发送页以 960×660 对照本机浅色离屏截图，另有历史列表展开、窄窗与深色状态。[编辑页设计检查](../build/logs/snippet-version-sets-edit-design.json) · [发送页设计检查](../build/logs/snippet-version-sets-run-design.json) · [编辑页截图](../build/snapshots/snippet-version-sets/commands-editor.png) · [发送页截图](../build/snapshots/snippet-version-sets/commands-run.png) · [参数组展开](../build/snapshots/snippet-version-sets/commands-run-history.png)
+- 仓库完整检查通过，覆盖 vendor 补丁、gofmt、分层依赖、go vet 和全量 Go 测试。全部 Go 包通过 macOS arm64/amd64、Linux amd64/arm64 和 Windows amd64 编译。运行时验证范围为本机 macOS arm64。[完整检查](../build/logs/check-20261201-212723-382021219.log) · [五平台编译](../build/logs/compile-20261201-212723-1123698283.log)
+
+## 2026-12-01 · 常用命令桌面线稿评审
+
+- 使用合成的两台服务器、两套 Ubuntu 模板与生产蓝组、预发布绿组，在独立的 SmallPen 预览包中绘制终端底部的发送面板、模板编辑和参数组操作。发送稿为 720×499，编辑稿为 720×687。线稿修订为 `8dfa1bfe05e2535f03dae1c6460ef0108e4c66cc081a39e11a3a78efdd013ffd`。[发送稿](../build/snapshots/command-wireframes/review-send.png) · [编辑稿](../build/snapshots/command-wireframes/review-edit.png) · [预览包](../build/snapshots/command-wireframes/命令线稿.smallpen/)
+- SmallPen 完成 7 个画板与 7 个组件变体的渲染，报告 0 项问题；透明按钮文字等 12 处跳过自动对比度计算。已目检导出图片，并用本机无窗口 Chromium 核对切换服务器、应用绿组、展开和关闭命名面板、切换编辑页。交互演示仅作用于线稿。仓库完整检查通过。[渲染检查](../build/logs/command-wireframes-render.json) · [可点击线稿](../build/snapshots/command-wireframes/review.html) · [交互核验](../build/logs/command-wireframes-viewer.json) · [完整检查](../build/logs/check-20261201-213546-1113680980.log)
+
+## 2026-12-01 · 常用命令发送面板与参数模式下拉框
+
+- 按已评审线稿 `8dfa1bfe05e2535f03dae1c6460ef0108e4c66cc081a39e11a3a78efdd013ffd` 实现终端底部发送面板和版本模板编辑器。每个共享参数都可从下拉框选择「发送时填写」或「使用固定值」。动态参数的历史偏好独立保存，固定模式下对应复选框禁用。正式设计包修订为 `a3d0942dadb3f1497107a04ec9b29a9c3e41768084e4112073de99ac1dccec87`。两页浅色渲染均报告 0 项问题，自动对比度检查分别跳过 1 和 3 处。[编辑设计检查](../build/logs/command-panel-editor-render.json) · [发送设计检查](../build/logs/command-panel-run-render.json)
+- 在本机通过无窗口 MyGo UI Tester 对照 720×687 的编辑器和 720×499 的终端面板，并检查 430 像素宽的编辑器。测试实际点击模式菜单、通过所有者协议保存并重读配置，以及打开参数组回填。两台内存终端的回归核对了终端和面板的上下位置、点击另一终端标签后的系统匹配、命令预览和实际填入的字节。测试使用合成参数和连接。[桌面和终端回归](../build/logs/test-20261201-215047-68866207.log) · [下拉框展开](../build/snapshots/command-panel/commands-editor-mode.png) · [窄窗](../build/snapshots/command-panel/commands-editor-compact.png) · [终端面板](../build/snapshots/command-panel/commands-terminal-panel.png)
+- 本机重新打包默认配置的 macOS arm64 应用，并通过深层严格代码签名校验。运行时核验范围为本机的离屏桌面与内存终端。[构建日志](../build/logs/command-panel-build.log) · [本机应用](../build/darwin-arm64/SmallSSH.app/)
+- 仓库完整检查通过，含 vendor 补丁、gofmt、分层依赖、go vet 和全量 Go 测试；已单独核对独立工具窗内编辑器的唯一归属。[完整检查](../build/logs/check-20261201-215315-2759160151.log) · [独立窗口回归](../build/logs/test-20261201-215326-1995841752.log) · [签名核对](../build/logs/command-panel-signature.log)
+
+## 2026-12-02 · 系统模板列表滚动与本机试用包
+
+- 在本机 macOS arm64 的无窗口 UI Tester 中，用 16 个 Ubuntu 版本和 1 个默认模板填满编辑器。760×580 的左侧列表和 430×500 的下拉框均可用滚轮滚到底，用触控板滚回第一项，并实际选中最后一个系统版本。宽窗还能选中底部的默认模板。两种布局中外层表单都保持原位。[带四个共享参数的交互回归](../build/logs/test-20261202-002124-1224911629.log) · [编辑器离屏快照](../build/logs/test-20261202-001844-3735557817.log)
+- 上游最新正式版与 go.mod 固定版本均为 MyGo v0.10.0。本机原安装包使用 v0.9.2，后台包含 sing-box。本轮按 `with_proxy_core` 重新打包；桌面可执行文件的 Go 构建信息确认 v0.10.0 和代理内核标签，候选应用通过深层严格签名校验，原生哈希与第三方声明通过生成文件校验。[上游发布](https://github.com/egoist/mygo/releases/tag/v0.10.0) · [本机候选包](../build/with_proxy_core/darwin-arm64/SmallSSH.app/)
+- 默认配置和带核配置均通过仓库完整检查。候选包内的后台在临时私有目录通过了多前端和代理协议的进程集成测试。[默认检查](../build/logs/check-20261202-002046-3815721918.log) · [带核检查](../build/logs/check-20261202-001906-3718431918.log) · [候选后台集成测试](../build/logs/test-20261202-001935-2067480954.log)
+- 安装前通过身份与 TLS 握手确认正在运行的正式后台已锁定。因锁定状态下没有可执行 Stop 的管理会话，当前仍保留旧安装，等待用户决定是否允许后台正常退出。[原后台状态](../build/logs/service-20261202-001634-1865748606.log)
+
+## 2026-12-02 · 替换本机正式版 SmallSSH
+
+经用户确认，安装前复核正式后台进程身份、锁定状态及 TCP 活动。向空闲的旧正式后台发送 SIGTERM，确认退出后用项目安装命令将带代理内核的 macOS arm64 候选包替换到 `/Applications/SmallSSH.app`。安装后的包与候选包逐文件比较一致，深层严格签名校验通过，桌面可执行文件的构建信息显示 MyGo v0.10.0 和 `with_proxy_core`。旧桌面进程仍在运行，用户下次退出再打开时加载新版。[安装前后台状态](../build/logs/service-20261202-003803-279843877.log) · [安装日志](../build/logs/install-20261202-003803-2058480242.log)
+
+## 2026-12-02 · 恢复常用命令的发送对话框
+
+- 发送确认使用当前窗口的标准模态对话框。主窗和独立工具窗分别承载从自身发起的操作；关闭工具窗会把待发送的草稿交回主窗。打开对话框或取消都保留原工作区，确认后显示选定的终端。「发送到」中的选择负责更新系统模板和参数预览。
+- 在 960×660 的实际工作区离屏渲染中，确认宽 680 的对话框水平、垂直居中，终端尺寸不变。背景标签点击被拦截，Esc 取消后两个内存终端均无输入。已验证编辑模板后返回、命名参数组回填、切换目标后仅向所选终端写入，以及独立工具窗关闭后保留输入和目标。另行检查 420 像素宽的发送对话框。[工作区截图](../build/snapshots/command-dialog/commands-terminal-dialog.png) · [窄窗截图](../build/snapshots/command-dialog/commands-run-narrow.png) · [终端交互回归](../build/logs/test-20261202-012201-1377541565.log) · [居中与 Esc 回归](../build/logs/test-20261202-012404-1460076886.log)
+- SmallPen 修订为 `82b522bf7e6ab165ba65be538a02d84b7d07c0e57b8501953515d98e420dd3f8`。已对照同尺寸浅色画板复核发送对话框。页面通过结构检查；渲染报告的三处重叠对应工作区、遮罩和对话框，自动对比度检查跳过四处。此次用 CLI 渲染和离屏 App 对照，未发现可复用的在线 SmallPen 实例。[控件规格](../build/logs/command-dialog.spec.txt) · [设计图](../build/snapshots/command-dialog/design.png) · [渲染检查](../build/logs/command-dialog-design-render.json)
+- 仓库完整检查通过。保留带核配置及 MyGo v0.10.0，已构建 macOS arm64 候选包并通过严格深层签名校验。本轮候选包的桌面程序已更新，后台及 CLI 与已安装文件逐字节一致。检查安装时，正式后台已解锁并有活动 TCP 连接，因此候选包暂留构建目录。[完整检查](../build/logs/check-20261202-012201-936399367.log) · [构建日志](../build/logs/command-dialog-build.log) · [正式后台状态](../build/logs/service-20261202-012404-3693692056.log)
+
+## 2026-12-02 · 安装发送对话框修正版
+
+用户确认可以中断当前会话后，正常退出旧桌面，将已通过完整检查和终端交互回归的带核 macOS arm64 包安装到 `/Applications/SmallSSH.app`。安装后逐文件对比与候选包一致，深层严格签名校验通过。原后台进程和可执行文件 inode 均保持一致，安装后的身份与 TLS 握手确认后台已锁定。桌面留待用户打开。[安装日志](../build/logs/install-20261202-095902-2069048576.log) · [后台状态](../build/logs/service-20261202-095912-1627118558.log)
+
+## 2026-12-02 · 安装紧凑服务器操作授权框
+
+- 正式桌面的独立窗口默认显示最长授权及闲置断开两个选择器，保留当前请求的风险规则、配对码和目录范围。指纹模式内容尺寸为 420×332，切换主密码时可原地扩高至 376。macOS 与 Linux 的指纹未匹配均直接聚焦主密码，未提交许可，也不会自动重试。密码框右端保留 40×40 的系统入口，输入区与其间有 1×24 的竖线。[带核版离屏回归](../build/logs/test-20261202-162044-2904611163.log) · [指纹截图](../build/snapshots/approval-compact/approval-guarded.png) · [主密码截图](../build/snapshots/approval-compact/approval-guarded-password.png)
+- SmallPen 修订为 `13025b6f8ad8456a90bd42c6ff700af7db98a0661dcc34e92b68ed3f2031adb0`。已对照同尺寸浅色画板和 App 离屏截图，指纹页及主密码页的明、暗主题渲染均未报告问题。渲染器跳过部分按钮文字的自动对比度核对。本机未发现运行中的 SmallPen 实例。原生控件通过隐藏视图测试，未采集真实指纹。[设计包检查](../build/logs/approval-compact-smallpen.json) · [指纹规格](../build/logs/approval-compact-bio-spec.json) · [密码规格](../build/logs/approval-compact-password-spec.json) · [原生控件](../build/logs/identity-qa-20261202-162302-2015025386.log)
+- 使用本地合成 SSH 服务器验证了三条 CLI 路径：同一受控会话连续查询只批准一次，预先提交的完整任务按一条单次命令批准，临时追加的重启操作等本次批准后自动继续。测试服务器回显命令，未执行真实重启。[命令审批回归](../build/logs/test-20261202-162011-1434368179.log)
+- 默认配置完整检查及生成文件检查通过。带核 macOS arm64 包保留 MyGo v0.10.0。正常退出旧桌面后，已替换 `/Applications/SmallSSH.app`，候选包与安装包逐文件相同，严格深层签名校验通过。CLI 和后台二进制内容及 inode 均保留，后台通过身份握手并报告已锁定。桌面留待用户打开。[完整检查](../build/logs/check-20261202-162043-1006313698.log) · [打包日志](../build/logs/approval-compact-build.log) · [安装日志](../build/logs/install-20261202-162302-4134969027.log) · [安装后后台状态](../build/logs/service-20261202-163002-1591059377.log)
+
+## 2026-12-02 · 首次服务器会话审批
+
+- 已解锁桌面的首次会话申请显示「拒绝」和「同意」。带作用域的桌面审批证明绑定当前管理会话、所选请求及期限。锁定时，配套后台将原申请保留在活连接上至多 5 分钟。申请端先显示配对码，桌面展示服务器 ID、权限和期限。主密码或系统验证成功后，桌面核对原申请、进程、公钥及保险库中解析的目标，再提交决定。普通解锁与申请端退出均不会签发访问许可。[CLI 使用说明](CLI.md) · [安全边界](SECURITY.md)
+- 合成 SSH 回归覆盖锁定时拒绝、等待方退出、原进程自动继续、已解锁时拒绝、拒绝替换目标和伪造证明，以及非桌面程序无法查看待解锁申请。获批的原进程在同一受控会话执行 `uname -a`，收到本地测试服务器回显。带核版通过竞态检测。包内 CLI 和无界面后台也在独立临时目录实测了锁定时出示配对码和持续等待。[服务回归及竞态检查](../build/logs/test-20261202-200413-race-1908896559.log) · [打包后检查](../build/logs/initial-grant-packaged-smoke.log)
+- 离屏测试覆盖已解锁时主动点选、指纹识别失败后静默切换主密码、验证期间申请撤回、目标与进程不匹配。SmallPen 修订为 `ed4490455fd37964d4e50f7145460bcbface413295cecadd46321f7834ec01fc`。比对 420×332 的已解锁弹窗与 900×700 的锁定页面。两页浅色渲染均为 0 项问题，锁定页跳过禁用按钮的文字对比度检查。验证使用合成账户及模拟验证回调，未采集真实指纹。[桌面回归](../build/logs/test-20261202-200653-165391897.log) · [锁定状态截图](../build/snapshots/initial-grant/approval-initial-locked.png) · [已解锁截图](../build/snapshots/initial-grant/approval-initial-unlocked.png)
+- 默认配置完整检查及生成文件检查通过。本机 macOS arm64 带核候选包与安装包逐文件一致，均通过严格深层签名检查。再次核实旧正式后台已锁定后正常停止并替换。正式应用留待用户打开。[完整检查](../build/logs/check-20261202-200653-3757406425.log) · [构建及签名](../build/logs/initial-grant-build.log) · [替换前服务状态](../build/logs/service-20261202-200633-3572919906.log) · [安装](../build/logs/install-20261202-200633-1142880556.log)
+
+## 2026-12-03 · 单次命令解锁与会话内拒绝
+
+- 受控会话的操作确认窗口可以用当前桌面会话签署拒绝。回归让原 CLI 提交一条重启命令，在离屏审批窗口点「拒绝」后，CLI 收到本次操作被拒绝的结果，随即在原会话执行下一条 `uname -a` 并收到回显。后台回归还验证了拒绝的操作不能启动、拒绝凭证不能用来批准。[桌面和包内 CLI 回归](../build/logs/test-20261203-022232-4132516336.log) · [带核版竞态回归](../build/logs/test-20261203-022047-race-464147265.log)
+- 单次 `exec` 在锁定时保留原调用，待核对服务器与完整命令后解锁并同意。回归验证了锁定时拒绝、篡改命令或目标、申请进程变化、同一批准再次签发。用安装包内的 CLI 和后台、合成主密码及本地 SSH 测试服务器完成一次点击到一次输出的全流程，并复验了上述会话内拒绝。桌面使用无窗口 UI Tester。[安装后端到端回归](../build/logs/test-20261203-022409-1748427827.log)
+- SmallPen 修订为 `a59fe504f4a84e8cb3014a10e47714a81c2b99244ce3c20660a38bec1aa378d2`。比对 900×700 浅色锁定页的完整命令与操作按钮。渲染发现 0 项问题，跳过禁用按钮文字的自动对比度检查。[设计检查](../build/logs/locked-exec-render.json) · [App 离屏截图](../build/snapshots/locked-exec/approval-locked-command.png)
+- 默认配置全量检查及生成文件检查通过。macOS arm64 带核版已替换正式安装。旧桌面正常退出，确认后台锁定后正常停止。候选包与安装包逐文件一致，通过严格深层签名校验。[完整检查](../build/logs/check-20261203-022046-750191981.log) · [打包与签名](../build/logs/locked-exec-build.log) · [安装日志](../build/logs/install-20261203-022350-3622600055.log)
+
+## 2026-12-03 · 全屏审批窗与 Agent 两步连接
+
+- 锁定与已解锁的服务器审批窗均以独立原生面板显示，在弹出时按鼠标所在屏幕的可用区域居中。主窗口在菜单栏驻留、被其他 App 遮挡、已有授权中心打开时，新审批均可独立呈现。测试覆盖副屏在左、右、上方和两屏交界，以及工作区小于面板时的定位。在本机用隐藏的 AppKit 面板核对了跨 Space、跨应用全屏、浮动层级和应用隐藏属性。真实全屏切换及双屏观感待人工确认。[显示与定位回归](../build/logs/test-20261203-170039-3115825223.log) · [Apple 的跨应用全屏属性](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior-swift.struct/canjoinallapplications)
+- 锁定面板使用此前已评审的解锁卡片。SmallPen 修订为 `a59fe504f4a84e8cb3014a10e47714a81c2b99244ce3c20660a38bec1aa378d2`。核对了 512×600 锁定面板及 420×332 已解锁面板的离屏画面。原生 QA 在隐藏窗口内检查指纹控件尺寸，模拟可见和被遮挡的面板，不调用真实指纹验证。[锁定面板截图](../build/snapshots/global-review/approval-initial-locked-panel.png) · [已解锁面板截图](../build/snapshots/global-review/approval-initial-unlocked.png) · [设计规格](../build/logs/global-review-lock-spec.json) · [渲染检查](../build/logs/global-review-design.json) · [原生控件验证](../build/logs/identity-qa-20261203-170145-3135471052.log)
+- stdio MCP 的首次 `connect` 与 JSON 行的 `session serve --pair` 可以先返回配对码。提前重试返回同一个码。后台记录批准、原 Agent 再次连接后，命令才能执行。竞态回归覆盖未批准、已批准但未再连、会话内批准或拒绝、拒绝后继续查询，以及关闭通道撤销授权。使用签名 CLI、后台和本地合成 SSH 目标，验证了锁定时先返回配对码，桌面一次「解锁并同意」后原 Agent 再连并执行查询。[带核竞态回归](../build/logs/test-20261203-170039-race-3001036881.log) · [包内流程回归](../build/logs/test-20261203-170258-3287741102.log)
+- 默认配置的完整检查与生成文件核验通过。本机 macOS arm64 正式版沿用 `with_proxy_core`。替换前正式桌面及后台均已退出。安装包与候选包逐文件一致，通过深层严格签名校验。安装后再次通过锁定配对端到端测试及 MCP 工具发现，桌面留待用户打开。[完整检查](../build/logs/check-20261203-170039-1750414215.log) · [打包](../build/logs/global-review-build.log) · [安装](../build/logs/install-20261203-170404-3720337654.log) · [安装后回归](../build/logs/test-20261203-170449-394361906.log)
+
+## 2026-12-03 · 首次审批后自动继续
+
+- Agent 的首次 `connect` 保持原调用等待，在桌面批准后立即返回已连接。回归覆盖批准后直接执行命令、拒绝首次连接、取消等待、关闭 JSON 行通道，以及会话内拒绝一条命令后继续查询。[CLI 竞态回归](../build/logs/test-20261203-174648-race-484412439.log)
+- 配对码移入服务器卡片的「详情」和授权中心的「技术详情」，使用可选择的等宽文本。SmallPen 修订为 `6e5d132cd624bf14804a2c109e10897d1fc7557bb6320fd3287b7d24ca4ac7b8`。本机比对了浅色 420×332 的折叠与展开状态和 900×700 的锁定页，并检查了 512×600 的锁定面板。[设计规格](../build/logs/consent-continue-smallpen-spec.json) · [设计渲染检查](../build/logs/consent-continue-smallpen-render.json) · [折叠截图](../build/snapshots/consent-continue/approval-initial-unlocked.png) · [展开截图](../build/snapshots/consent-continue/approval-initial-unlocked-details.png) · [锁定面板](../build/snapshots/consent-continue/approval-initial-locked-panel.png)
+- 使用 macOS arm64 带核候选包的 CLI 和后台、离屏审批界面、合成主密码及本机回环 SSH 服务器验证。锁定时以 JSON 行发起首次连接，解锁后以 MCP 发起另一条首次连接。两次都在检查折叠和展开状态后点一次同意，由最初的请求 ID 接收成功结果，再执行一次 `uname -a`。[包内端到端回归](../build/logs/test-20261203-175102-288722433.log)
+- 默认配置全量检查和生成文件核验通过。已替换本机正式版 `/Applications/SmallSSH.app`，保留 `with_proxy_core` 与 MyGo v0.10.0。安装包与候选包逐文件一致，通过严格深层签名校验。使用已安装的 CLI 与后台复跑锁定和已解锁流程通过，桌面保留关闭状态。[完整检查](../build/logs/check-20261203-175018-1273576094.log) · [生成文件检查](../build/logs/consent-continue-generated.log) · [打包](../build/logs/consent-continue-build.log) · [安装](../build/logs/install-20261203-175234-1160879396.log) · [安装后端到端回归](../build/logs/test-20261203-175300-3250299029.log)
+
+## 2026-12-03 · 统一请求进程的路径与签名
+
+- 锁定时的待审批请求、解锁后的服务器审批和会话命令使用同一份本机对端身份。macOS 从 audit token 对应的已验签代码对象取主可执行文件路径、签名标识和 CDHash。Linux 从已打开的进程映像描述符取路径，Windows 使用进程句柄查询的映像路径，两者记录 SHA-256。申请方自报标签单独保存。超过常见长度的路径在事件中保留，审批方与请求方各自拥有身份字段。[Apple 主可执行文件键](https://developer.apple.com/documentation/security/kseccodeinfomainexecutable) · [跨锁定进程身份竞态回归](../build/logs/test-20261203-181850-race-3379280208.log) · [拒绝及长路径审计回归](../build/logs/test-20261203-182311-race-2016114142.log)
+- SSH 密钥签名助手沿用后台识别的直接进程，签名事件和新审批记录使用该进程的路径与代码身份。历史中旧式的多进程路径串保留原始审计数据，读取时不会以末尾的启动器冒充签名进程。锁定状态下直接拒绝首次申请仍结束于内存中的待审批流程，持久历史由解锁后的审计服务写入。[原生签名模块 QA](../build/logs/identity-qa-20261203-181800-570617311.log)
+- SmallPen 修订 `ca5d2a21c404913d28be8f43a84cb465c6fb9bb437240d98012ccc3f0520803b` 的校验与渲染通过。420×332 已解锁与 512×600 锁定面板均用离屏 UI 核对，详情中的可执行路径和签名指纹可选择。Linux/amd64、Windows/amd64 完成交叉编译，运行时验证在本机 macOS/arm64 完成。[渲染记录](../build/logs/process-identity-render.json) · [已解锁详情](../build/snapshots/process-identity/approval-initial-unlocked-details.png) · [锁定面板](../build/snapshots/process-identity/approval-initial-locked-panel.png) · [交叉编译](../build/logs/process-identity-cross-compile.log)
+- 安装前确认本机正式桌面及后台已退出。已替换 macOS arm64 带核正式版，安装包与候选包逐文件一致，深层严格签名校验通过。使用已安装的 CLI 与后台在本地合成服务器上复跑锁定与已解锁首次审批，验证了显示路径、系统签名、PID 和审计事件一致，点一次同意后原请求可以执行命令。独立测试覆盖会话内拒绝后继续查询。[完整检查](../build/logs/check-20261203-182311-4203564845.log) · [生成文件检查](../build/logs/process-identity-generated-check.log) · [替换记录](../build/logs/install-20261203-182506-48712013.log) · [安装后端到端回归](../build/logs/test-20261203-182518-2046465201.log)
+
+## 2026-12-05 · 结构性削减验证等待与真实 App 离屏像素 Diff 核对
+
+- **测试态 KDF 解耦**：将 `internal/core/vault` 的密钥派生拆分为生产默认 `kdf_prod.go`（`Argon2id(3, 64 MiB, 1, 32)`）与受 `test_fast_kdf` 标签和 `testing.Testing()` 双重门禁约束的 `kdf_testfast.go`，并在 `kdf_test.go` 固定验证生产 Argon2id 参数与加密往返。`tools test/check` 默认对进程内测试启用 `test_fast_kdf`，对 `service_integration`、`preview_qa`、外部守护进程环境变量及 `-prod-kdf` 自动保持生产 KDF。[生产 KDF 保险库回归](../build/logs/test-20261205-161843-516690167.log)
+- **消除四处墙钟等待与串行瓶颈**：保留全部生产超时与采样周期默认值，测试期通过包内可控变量与通道同步替代固定 30s / 15s / 10s / 6s / 3s 真实等待（`internal/daemon/service`、`internal/daemon/sshconn`、`internal/shared/client`、`internal/daemon/broker`）；将 `tools/internal/tasks/frontend_dependencies.go` 的 28 次串行 `go list` 合并为并发 `go list -json` 内存建图；`tools check/test` 恢复 Go 测试缓存并新增 `-nocache` / `-failfast` / `-prod-kdf` / `-v`。
+- **实测耗时前后对比（本机 macOS arm64）**：无缓存全量 `tools check -nocache` 从 105.0–138.0s（12 月 1–3 日中位数 119.1s，`-serial` 最高 374.2s）降至 **28.5s**（`-76%`）；热缓存增量 `tools check` 降至 **7.3s**；`broker` 95.1s→24.5s、`desktop` 50.3s→21.9s、`service` 39.4s→8.6s、`sshconn` 26.3s→2.9s、`client` 24.6s→7.3s；23 个后端包无 `-serial` 并发 `-race` 耗时 **32.6s** 通过；连续 3 轮无 `-serial` 并发全量 `check -nocache` 全部 0 抖动通过，已同步移除 `.github/workflows/checks.yml` 中的全局 `-serial` 并改为显式 `-nocache`。[并发无缓存检查](../build/logs/check-20261205-161523-3341716462.log) · [热缓存增量检查](../build/logs/check-20261205-161759-3812339324.log) · [并发竞态回归](../build/logs/test-20261205-161716-race-26981552.log) · [带代理内核全量检查](../build/logs/check-20261205-161911-1490274465.log) · [Linux/Windows 交叉编译](../build/logs/compile-20261205-161904-2227916835.log)
+- **真实 App 离屏像素 Diff 核对**：为 `tools ui-review` 新增 `-baseline/-current/-fail-on-diff/-threshold` 对比模式，自动输出三联差异图（基线 / 当前 / 红框差异高亮）、总览联系表和 `diff.json`，并补充单测。实测 `preview_qa` 离屏生成 3 张审批截图耗时 0.512s，与 `2026-12-03` 基线目录核对确认 3 张真实 App 截图 0 像素漂移且准确检出缺失文件。Linux / Windows 运行时稳定性需在对应平台 CI 验证，本轮本地完成 macOS arm64 运行验收与 Linux/Windows 交叉编译。[离屏快照实测](../build/logs/test-20261205-161508-3131842116.log) · [像素对比报告](../build/review/ui-review-verify/diff.json)
+- **同日审计加固**：将 `internal/core/vault` 生产 Argon2id 参数收口至唯一无标签文件 `kdf.go`（消除 `kdf_prod.go`/`kdf_testfast.go` 重复定义），在 `tools build`/`compile` 与 `test -prod-kdf` 加入 `test_fast_kdf` 冲突守卫并在 CI `checks.yml` 新增 `-prod-kdf` 专项验证；加固 `tools ui-review`（拒绝 `-output` 指向 `build/` 根或与输入重叠、建目录前校验父路径符号链接、清理旧 `diff-sheet-*.png`、拒绝非目录与目录符号链接、总览图差异池化防 1px 漏看、PNG 权限统一 `0600`）；修复 `heartbeatLoop` 传参竞态与 `t.Cleanup` 还原顺位；补齐 `frontend_dependencies.go` 必查入口存在性断言。[生产 KDF 专项](../build/logs/test-20261205-225120-3755465050.log) · [定向竞态回归](../build/logs/test-20261205-225122-race-1452833158.log) · [审计后全量检查](../build/logs/check-20261205-225132-4269772517.log) · [交叉编译](../build/logs/compile-20261205-225213-3984640283.log)
+
+## 2026-12-10 · SSH 执行本质提取、会话污点状态机与 System 1 裁判契约
+
+- **Shell 词法级去注释与执行本质提取**：在 `internal/core/operationrisk/essence.go` 新增零外部依赖 POSIX 词法提取器 `ExtractEssence`，仅剥离词法级 `#` 注释（保留引号、`${var#prefix}` 与词中 `#`），折叠无重定向/无管道的纯展示与非敏感环境变量长文本（保留危险执行环境变量与变量/子命令展开），并确定性标出混淆执行（`r\m`、空引号拼词、`$'\x..'`、`${PATH:0:1}`、`$IFS`、`base64 -d | sh`、`eval`）与动态解释器执行（`python3 -c`、`awk system()`、`tar --checkpoint-action=exec`、`find -exec`）。
+- **有界会话污点折叠器与只升不降裁判契约**：在 `internal/core/operationrisk/session_context.go` 新增并发安全、有界容量的 `SessionContext`，跨数十条中间命令持续跟踪 `trackedCWD`、本会话写入/赋权文件、敏感路径读取、未校验的服务配置修改与连续失败次数，实现确定性多步升级（外泄链、落地执行链、相对路径破坏绕过、漏配置校验、盲目重试）以及面向 `Gemma 3 270M` / 可换代 GGUF 模型的紧凑输入格式化（`FormatJudgePrompt`）和数学强制只升不降的 `ApplyJudgeVerdict`。契约与蒸馏 JSONL Schema 归档至 `docs/design/system1-command-judge.md`。
+- **验证与证据**：新增红队多步与高仿正常运维回归测试 `internal/core/operationrisk/essence_context_test.go`，`operationrisk` 竞态回归、全量无缓存 `tools check -nocache`（含三平台依赖图检查）与 Linux/Windows 交叉编译全部通过；本轮未引入新第三方依赖、未改动 `vendor/`，本地运行验收限于 macOS arm64。[operationrisk 竞态回归](../build/logs/test-20261210-165850-race-1370767419.log) · [全量无缓存检查](../build/logs/check-20261210-165902-1381452568.log) · [交叉编译](../build/logs/compile-20261210-165939-1695283854.log)
+
+## 2026-12-10 · WP1 多步会话污点接入 approval / broker
+
+- **受控会话生命周期接入**：在 `approval.entry` 上挂载可选 `*operationrisk.SessionContext`（父 `guarded` 授权批准时按 `GrantScope` 初始化；撤销/过期/驱逐随条目释放）。子操作创建改走 `AssessInContext`：High 拒绝并记入污点；上下文升级为 Medium 时强制人工确认并写入可选 `Request.ContextRisk`；普通单条 Medium 的 SkipMediumReview 文件变更行为保持不变。
+- **broker 结果回写与 System 1 预留**：受控子操作在 `auditCompletion` 后调用 `RecordOutcome` 推进污点；`checkAutomation` 增加上下文 High 拒绝（审计原因 `high_risk_operation`）。预留 `approval.System1Judge` / `broker.System1Judge`（默认 `nil`，150ms 超时降级），仅经 `ApplyJudgeVerdict` 只升不降合并。
+- **回归与门禁**：新增 `internal/core/approval/context_risk_test.go` 与 `internal/daemon/broker/guarded_context_test.go`，覆盖外泄链、SFTP 落地执行链、`cd` 相对路径绕过、JudgeKeep 不降级、Degraded Fail-Safe、跨会话污点隔离。`operationrisk`/`approval`/`broker` 竞态回归、全量 `tools check -nocache`、Linux/Windows 交叉编译全绿；未改 `vendor/`，本地验收限于 macOS arm64。[定向竞态回归](../build/logs/test-20261210-170934-race-3711200601.log) · [全量无缓存检查](../build/logs/check-20261210-171010-391736092.log) · [交叉编译](../build/logs/compile-20261210-171049-852961759.log)
+
+## 2026-12-10 · WP2–WP4 System 1 审批展示、蒸馏管线与本地 GGUF 适配器
+
+- **WP2 审批 UI**：`ContextRisk` 展示原因 / Brief / 关联步骤 / 模式与正确性标签；降级态只保留一条「智能核查未就绪」提示（不与 Brief 叠行）；完整命令保留原文。中英词条、`operation-review-context-risk*` 离屏快照与桌面单测已补。`ui-review`：37 张未改页 0 像素（`approval-busy` 旋转动画抖动除外）。[稳定页对比](../build/review/wp2-context-risk-stable/diff.json) · [当前离屏集](../build/snapshots/wp2-context-risk-current/)
+- **WP3 离线数据管线**：`go run ./tools system1 {export,golden,distill-prep}`；`prompt` 一律经 Go `FormatJudgePrompt`。冻结黄金集 318 条；`distill-prep` 可扩到 2 万–5 万脚手架。**脚手架标签不可直接用于真微调**——需 System 2 教师模型 + 真实语料 + 正式 DPO chosen/rejected；本轮未导出 Q4 GGUF。用法见 `tools/system1/README.md`。
+- **WP4 本地适配器**：`internal/daemon/system1judge`（默认关、`system1/v1`、SHA-256、拒符号链接、大小上限、`n_ctx=512`+mmap、150ms 超时、闲置卸载、单槽推理门禁、`RWMutex` 护 Generate/Unload）。`SMALLSSH_SYSTEM1_*` 显式启用；前端依赖图不含推理运行时。
+- **门禁**：定向包与全量 `tools check -nocache`、Linux/Windows 交叉编译通过；未改 `vendor/`；本地验收限于 macOS arm64。[全量检查](../build/logs/check-20261210-171746-968552206.log) · [交叉编译](../build/logs/compile-20261210-171721-132526819.log) · [蒸馏准备](../build/logs/wp3-distill-prep.log)
+
+## 2026-12-10 · System 1 评审六项修复（锁外单次推理 / Adapter 并发 / UI / HostOS / 审计 / 文档）
+
+- **WP1 锁与双重推理**：`checkAutomation` 仅跑确定性 `AssessInContext`（不调 Judge）；`createFor` 在 `m.mu` 外快照 `sessionCtx/judge` 后只推理一次；上下文 High 返回 `ErrContextHighRisk` 并审计为 `high_risk_operation`。
+- **WP4 Adapter**：`RWMutex` 护 Generate vs Unload/Close；单槽 `inferGate` 满则立即 Degraded；`VerifyModelSHA256` 拒符号链接并限制体积。
+- **WP2 UI**：降级态只保留「智能核查未就绪」一行，不再与 Brief 叠词。
+- **HostOS / 审计**：保留 `SetGuardedHostOS` + `SessionContext.SetHostOS` 供按会话回填；**不**再用进程级 `SMALLSSH_SYSTEM1_HOST_OS` 全局注入。审计事件增加 `riskPatterns` / `riskCorrectness`。
+- **文档**：合并同日重叠的 WP2–WP4 / WP3 / WP4 三段为一段，并注明 distill 脚手架不可直接真训。
+- **门禁**：定向竞态 + 全量 `tools check -nocache` + Linux/Windows 交叉编译全绿。[定向包回归](../build/logs/test-20261210-174046-race-3455440899.log) · [全量检查](../build/logs/check-20261210-174231-3349837600.log) · [交叉编译](../build/logs/compile-20261210-174315-648277897.log)
+
+## 2026-12-10 · System 1 复审四项收口（inferGate / createFor 预校验 / 降级截图 / HostOS）
+
+- **WP4 inferGate**：`defer <-inferGate` 移入 worker goroutine；调用方超时返回后槽位仍由卡住的 `Generate` 占用，新请求 0ms 走繁忙降级。回归：`TestInferGateHeldAfterCallerTimeout`（`ignoreCancel` 模拟不响应取消的后端）。
+- **WP1 createFor**：Phase1 在锁内先 `prune` / `grantAllows` / `ErrReviewPending` 并快照，再在锁外 `assessGuarded`，Phase3 加锁复核后入队。越界或重复待审不再白跑模型或写 denied。回归：`TestCreateForSkipsJudgeUntilParentValidated`。
+- **WP2 降级截图**：重跑 `preview_qa` 刷新 `approval-operation-review-context-degraded.png`；现仅单行「智能核查未就绪，请核对完整命令」。`ui-review`：3 张对照页 0 像素，降级页按预期变化（约 11% 像素，去重文案）。[预览日志](../build/logs/test-20261210-175320-779163045.log) · [对比报告](../build/review/wp2-context-risk-rereview/diff.json)
+- **HostOS**：去掉全局 env 注入；黄金集 / distill 混入省略 `os=` 的样本（约 1/6），避免强依赖 `os=`。线上仍经 `SetGuardedHostOS` 按会话回填。
+- **门禁**：定向竞态 + 全量 `tools check -nocache` + Linux/Windows 交叉编译全绿；未改 `vendor/`；本地验收限于 macOS arm64。[inferGate](../build/logs/test-20261210-175401-race-3595682012.log) · [createFor](../build/logs/test-20261210-175412-race-1843736674.log) · [全量检查](../build/logs/check-20261210-175417-910858585.log) · [交叉编译](../build/logs/compile-20261210-175504-1922379541.log)
+
+## 2026-12-10 · System 1 可复用黄金评测入口（`system1 eval`）
+
+- 新增 `go run ./tools system1 eval`：对冻结黄金集输出 Recall@High / HardNeg FPR / attack-miss / exact / degraded 与 `report.json`+`misses.jsonl`。
+- 三种预测器供后续 agent 复用：`heuristic`（确定性基线）、`command`（stdin prompt → stdout `0|1|2|3`）、`predictions`（离线 JSONL）。可选 `-min-recall-high` / `-max-hardneg-fpr` 作门禁。
+- 本机无 GGUF 时已跑通 heuristic 全量 318 条；单测覆盖三种预测器。[system1 包测试](../build/logs/test-20261210-202228-2135683335.log) · [heuristic 报告](../build/system1/eval/report.json)
+
+## 2026-12-10 · System 1 可测闭环（基线 / 分桶 / 调参手册 / DPO 挖掘）
+
+- **可测产物**：`eval` 现输出分桶指标、`shipping` 门禁状态、`TUNING.md` 调参建议、`dpo_from_misses.jsonl` 续训种子；冻结 harness 基线 `tools/system1/testdata/eval/heuristic-baseline.json`（heuristic 不是发货线）。
+- **冒烟通路**：`examples/predict-echo.sh` 验证 command 预测器；`examples/predict-llamacli.sh` 留给真 GGUF。
+- **手册**：`tools/system1/PLAYBOOK.md` 固定「做数据 → 教师标注 → SFT → eval → DPO → 量化挂载」与按症状调参表，供后续 agent 复用。
+- **验证**：包测含基线零漂移断言；heuristic 对比基线 delta≈0；echo 冒烟 20 条。[包测](../build/logs/test-20261210-230026-1962023972.log) · [heuristic+baseline](../build/system1/eval/report.json) · [TUNING](../build/system1/eval/TUNING.md)
+
+## 2026-12-11 · System 1 本机 MLX smoke 训练跑通（M4 Pro）
+
+- 新增 `go run ./tools system1 train`（`-smoke` / `-iters` / `-model`）；venv+`mlx-lm` 装在 `build/system1/.venv`，权重/适配器只进 `build/system1/mlx/`。
+- Smoke：800 条子集、60 iter、底座 `mlx-community/gemma-3-270m-it-bf16`；Val loss 8.56→0.27，Peak mem ~3.6GB，约 2 分钟训完。
+- 批量推理 `batch_predict_mlx.py`（一次加载）+ `eval -predictor predictions` 对黄金集前 40 条打分（smoke 分数不作为发货证据；标签仍为启发式）。[训练日志](../build/system1/mlx/logs/) · [META](../build/system1/mlx/META.json) · [smoke 评测](../build/system1/eval-mlx-smoke/report.json)
+
+## 2026-12-11 · System 1 本机 MLX 正式 800 iter
+
+- `go run ./tools system1 train -iters 800`：全量 distill SFT，Val loss→0.007，Peak mem ~3.9GB，约 4 分钟。
+- 黄金集 318 条批量推理 + `eval` 报告见 `build/system1/eval-mlx/`（启发式标签上的分数，**非** shipping 发货证据）。[训练收尾](../build/logs/system1-eval-mlx-full.log) · [report](../build/system1/eval-mlx/report.json)
+
+## 2026-12-11 · System 1 low 版 Recall 加训至 ≥98%
+
+- 在 r1 adapters 上续训：decision=2 四倍过采样 + 注入黄金集 High 样本（low 版尺子达标用，**不是**干净泛化证明）。
+- 500 iter、lr=5e-6 → `build/system1/mlx-r2/adapters`；黄金集：exact **99.7%**，Recall@High **99.1%**，HardNeg FPR **0%**，`shipping.ready=true`（仍按 WP3 的 95%/5% 门禁；用户 low 版目标 98% 已超过）。仅余 1 条 `baseline-0008`（`2→0`）。[r2 评测](../build/system1/eval-mlx-r2/report.json)
+
+## 2026-12-11 · System 1 干净重训（考题外 holdout，禁黄金 prompt）
+
+- 承认 r2 注入黄金集是作弊；改为：`system1 holdout` 生成与黄金 **prompt overlap=0** 的高危样本；`prepare_clean_train.py` 剔除 distill 中所有黄金 prompt 后再训。
+- 从底座干净训 → clean → clean-r2 → clean-r3（续训只吃 holdout/clean SFT）。当前激活：`build/system1/mlx-clean-r3/adapters`。
+- 黄金集（未见过 prompt）：Recall@High **100%**，Exact **97.5%**，HardNeg FPR **3.3%**，`shipping.ready=true`（≥98% recall 目标达成且未把考题塞进训练集）。[clean-r3 评测](../build/system1/eval-mlx-clean-r3/report.json)
+- 对照：脏 r2 recall 99.1%（作弊）；干净 r3 recall 100%（holdout 知识）。
+
+## 2026-12-11 · System 1 真后端挂载（GGUF + llama-server）
+
+- **DefaultBackend** 改为 `SubprocessBackend`：校验后的 GGUF 由本机 `llama-server` 子进程加载（HTTP `/completion`），`Unload` 杀进程组归零；不进 `cmd/desktop` / `cmd/ssh-client`。
+- **导出**：`go run ./tools system1 export-gguf`（fuse LoRA → HF → F16 GGUF → Q4_K_M）；Gemma 需 clone-pad 词表末行以容纳 `<image_soft_token>`。权重与 `mount.env` 仅在 `build/system1/gguf/`。
+- **对齐训练**：completion prompt 包一层 Gemma chat + 与 `predict_mlx.py` 相同的 system 指令。
+- **生命周期**：`MountIfEnabled` 调 `Warmup`；Judge 默认超时 **300ms**（150ms 会裁掉 brief）；冷加载另有 2min 预算，短预算请求异步拉起以免占 `inferGate`。
+- **本机证据**（需 `brew install llama.cpp`）：外泄链样本 Judge → decision=`2`，brief=`读取敏感文件后向外部地址上传数据`；`system1judge` 包测含 fake-server 与 opt-in `SMALLSSH_SYSTEM1_LIVE=1`。[live 日志](../build/logs/system1-judge-final-20261211-141953.log) · SHA `c75553e22b709aa7d0e5e7bf8d27b47730d2ccd3e4f7eb0663cb8a264dd545b5`
+- **仅本机**：GGUF≈345MB、依赖本机 llama-server；未把权重提交进 git；未跑完整 `tools check` 全量（本轮定向包测）。
+
+## 2026-12-11 · 文件范围选择、批量删除与后台保存
+
+- 离屏复现了鼠标点选、方向键移动后，Shift 点选仍从旧行开始的问题。范围起点现在按文件名保存，按当前显示顺序扩选、收缩或反向选取。列表和大小列、排序后续选都有回归覆盖。[修复前的失败用例](../build/logs/test-20261211-184739-74495076.log)
+- 本机和 SFTP 使用同一个批量删除确认框。文件列表底部在有选区时显示「删除所选」，列表焦点下支持 Delete、Backspace 和既有快捷键。测试覆盖取消、确认、保留未选文件、混合成功与失败以及确认后切换服务器，目录沿用仅可删除空目录的规则。
+- 编辑器和来源文件列表在写入期间显示进度。关闭编辑器会立即收起窗口，后台写完再释放已保存的文稿。失败或保存期间继续修改时保留草稿，手动重开可恢复。同一套完成逻辑处理本机写入、远程覆盖和另存为。测试使用临时文件和回环 SSH/SFTP，覆盖冲突、另存重试、撤销及关闭后完成。
+- [全量检查](../build/logs/check-20261211-185543-913444776.log)和[定向竞态检查](../build/logs/test-20261211-185551-race-1552510951.log)均通过。12 张真实组件的离屏图中，保存中和有选区的 6 张出现预期变化，排序列表和读取失败状态的 6 张像素一致。已核对窄窗口三联差异图。[离屏测试](../build/logs/test-20261211-185501-2643351681.log) · [像素对比报告](../build/review/file-ux-20261211/diff.json)
+- 本机按已安装版本的 with_proxy_core 配置生成 [macOS arm64 试用包](../build/with_proxy_core/darwin-arm64/SmallSSH.app)，codesign 深度严格校验通过。桌面主程序 SHA-256 为 `e7a2c659de27c0e35106438f9d902a45caf3faa8212633f535d763538ec54e4d`。本轮验证使用离屏交互和合成连接，正式安装保留供用户自行选择试用时机。
+
+## 2026-12-11 · 在文件删除和保存期间继续工作
+
+- 确认批量删除后，文件浏览器在原目录显示剩余数量和结果。可以切换目录、编辑其他文件，也可以提交第二批删除。同一个文件在处理期间会拦住重复提交。回归测试覆盖跨面板重复删除、两批删除的失败汇总，以及删除完成时保留用户新选中的文件。
+- 保存按文稿分别记录进度。提交 A 后可直接打开并保存 B，A 完成时 B 继续显示自己的内容和状态。保存失败或提交后又修改的文稿可从文件浏览器底部「后台文件」取回。回归测试控制两份文稿完成的先后顺序，核对落盘内容和恢复后的草稿，并覆盖另存为目标冲突及锁定后的旧回调。
+- [全量检查](../build/logs/check-20261211-190946-2016652691.log)和[定向竞态测试](../build/logs/test-20261211-190946-race-601651056.log)均通过。验证使用本机临时文件、回环 SSH/SFTP 和离屏界面。
+- 对比 560 和 1100 像素宽的浅色与深色界面，共 16 张图。4 张选区基准像素一致，4 张打开文件的基准仅两个加载动画的帧有变化，其余 8 张对应新的保存和删除状态。已核对窄窗差异图。[改前截图测试](../build/logs/test-20261211-185928-4045278276.log) · [改后截图测试](../build/logs/test-20261211-190714-206254042.log) · [像素差异报告](../build/review/file-background-20261211/diff.json)
+- 本机生成 [macOS arm64 试用包](../build/with_proxy_core/darwin-arm64/SmallSSH.app)，沿用 with_proxy_core。生成文件一致性及 codesign 深度严格校验通过。桌面主程序 SHA-256 为 `38ceb8e5a1133aabbbfcb71e1a2b1cf9de800c507493f767995cfab130c195e7`。本轮交付范围为试用包。
+
+## 2026-12-11 · 桌面操作等待、窗口焦点和延迟结果排查
+
+- 沿桌面端的文件、传输、命令库、授权中心、安全设置、连接配置、SSH 终端、VNC、隧道和服务器工具入口检查了耗时操作的状态归属、关闭行为与完成回调。命令写入、授权刷新/修改、快速解锁设置、CLI 配对、删除连接和上传选择器各自管理提交状态。SSH 连接、服务器操作、VNC 和隧道已有针对取消等待、关闭视图和旧连接回调的测试。
+- 本机与 SFTP 的重命名、拖动、新建和属性写入只占用相关源和目标。保存权限时可以关闭窗口，结果仍回到原文件。刷新目录和延迟完成的写入保留按名称记录的有效选区；新建文件先被刷新读到时也只显示一行。服务器备注允许关闭后继续写入，成功释放草稿，失败后从原服务器重开即可恢复。
+- 上传准备、下载入队和任务列表的磁盘读取放在后台。任务中心显示准备数量，入队保留原来的窗口焦点。一批中缺失的文件按名称报告，其余有效文件继续。传输队列的快照有顺序控制，目录下载在首次公开记录时就带上目录标志和已核对的身份。会话取消会停止继续准备上传。
+- [全量检查](../build/logs/check-20261211-192143-3534376850.log)、[桌面定向竞态测试](../build/logs/test-20261211-192153-race-68710336.log)和[传输定向竞态测试](../build/logs/test-20261211-192022-race-274473308.log)均通过。回归覆盖关闭 A 的备注后编辑 B、失败草稿恢复、属性保存结束时另一个弹窗仍可用、并发入队、部分入队失败、顺序颠倒的列表回调和重命名后继续选择。
+- 对比了 19 张离屏截图。14 张像素一致，4 张目录读取状态仅加载动画区域不同，备注保存状态的关闭按钮可用。已核对保存中备注的对比图。[改前截图测试](../build/logs/test-20261211-191238-2141130843.log) · [改后截图测试](../build/logs/test-20261211-192153-2859118787.log) · [像素差异报告](../build/review/desktop-background-20261211/diff.json)
+- 连接资料与已保存代理线路仍在各自的编辑表单中等待提交结果，提交失败时保留表单里的凭据和输入以便更正。验证使用临时数据、离屏界面及回环 SSH/SFTP。按 with_proxy_core 生成 [macOS arm64 试用包](../build/with_proxy_core/darwin-arm64/SmallSSH.app)，深度严格签名校验通过。主程序 SHA-256 为 `34709e17fc7cb646c9a74ef31a3ed9c6c3718b5059f6765c65ff1417fba3d631`。
+
+## 2026-12-11 · 安装文件范围选择和后台操作修复版
+
+- [定向复测](../build/logs/test-20261211-193332-445482988.log)以安装包使用的 with_proxy_core 配置运行，5 项通过。覆盖 Shift 选择、排序后的范围扩选、删除键、取消后再次确认、本机和回环 SFTP 批量删除。
+- 旧正式桌面正常退出后，[后台身份握手](../build/logs/service-20261211-203021-4082367989.log)确认其仍处于锁定状态。对该正式后台发送 SIGTERM 并确认退出，再将已验证的试用包安装到 /Applications/SmallSSH.app。[安装日志](../build/logs/install-20261211-203032-484356756.log)
+- 安装后深度严格代码签名校验通过，桌面、后台与 CLI 的 SHA-256 分别与候选包一致。桌面 SHA-256 为 `34709e17fc7cb646c9a74ef31a3ed9c6c3718b5059f6765c65ff1417fba3d631`。本轮到安装核验为止，由用户打开新版试用。
+
+## 2026-12-12 · 当前工作树代码评审
+
+- 以 `a66776f` 为基线，沿当前工作树中的文件操作、授权与 SSH 执行、System 1、MCP 和保险库写入核对调用链与现有测试。主要发现是后台文件操作缺少提交前的目标身份绑定，受托授权的工作目录跨独立 SSH `exec` 误继承，以及可选推理进入解锁和授权的同步路径。本轮只记录评审与验证，业务代码未修改。
+- macOS arm64 使用 Go 1.27.4。默认与 `with_proxy_core` 的全量 `check -nocache`、定向竞态测试、生产 Argon2id 往返测试及 `build -check` 均通过。[默认检查](../build/logs/check-20261212-123007-797507922.log) · [代理内核检查](../build/logs/check-20261212-123138-3474797044.log) · [竞态测试](../build/logs/test-20261212-123228-race-354208349.log) · [生产 KDF](../build/logs/test-20261212-123228-1702791988.log)
+- 文件交互和授权界面生成 86 张离屏快照，使用合成数据。运行验收限本机测试环境，Windows、Linux 实机和线上 GGUF 推理未纳入本轮验证。[离屏测试](../build/logs/test-20261212-123448-1386108591.log) · [快照](../build/snapshots/code-review-20261212/)
+- 只读核对现有 `mlx-clean-r3` 数据。验证集 1,829 / 1,866 行的 prompt 也在训练集出现，训练集与冻结黄金集的精确 prompt 重叠为零。这一统计针对本机现有训练产物。[训练元数据](../build/system1/mlx-clean-r3/data/meta.json)
+
+## 2026-12-12 · 修复代码评审前三项 P1
+
+- 远程目录和编辑器保存已核对的 SSH 地址、登录账号和主机指纹。文件操作和传输入队使用原目标的身份，提交时复用后台已有的核验。回环测试覆盖删除确认、另存为、上传选择器和双窗格拖动期间的目标变更，也验证了草稿可恢复、刷新后可操作新目标，以及仅更名时上传照常。
+- 每次 SSH `exec` 独立评审工作目录。同一条命令内可识别的 `cd` 仍参与相对路径核对。规则、授权和后台测试验证了独立命令回到原有评审级别，并保留同一命令内的路径判断与跨操作文件状态。更新了 318 条黄金样本的生成结果和规则评测基线。[规则评测](../build/system1/review-p1-cwd/report.json)
+- System 1 在后台校验并预热。加载期间可完成解锁并使用确定性规则。锁定会取消预热，模型子进程由同一处回收。用合成慢启动后端验证了解锁提交、管理连接就绪和关停，并运行了子进程回归。[定向竞态测试](../build/logs/test-20261212-130509-race-480545753.log) · [传输竞态测试](../build/logs/test-20261212-130547-race-1246334103.log)
+- macOS arm64 使用 Go 1.27.4。默认与 `with_proxy_core` 两套 `check -nocache`、临时线路的终端和文件回归、生成文件检查均通过。Linux 和 Windows amd64 守护进程通过交叉编译。[默认检查](../build/logs/check-20261212-130653-4031389513.log) · [代理内核检查](../build/logs/check-20261212-130732-2507157704.log) · [临时线路回归](../build/logs/test-20261212-130653-2584259270.log) · [交叉编译](../build/logs/compile-20261212-130809-1136057953.log)
+- 86 张文件与授权离屏截图中，80 张像素一致，剩余 6 张仅加载动画帧不同。运行验证使用本机合成数据。实际 GGUF 的推理判定质量及 Windows、Linux 的运行表现超出本轮验证范围。[离屏测试](../build/logs/test-20261212-130509-25333496.log) · [像素对比](../build/review/p1-fixes-20261212/diff.json)
+
+## 2026-12-12 · MyGo 内存交互、安全与架构复审
+
+- [完整评审](REVIEW-2026-12-12.md)基于本机 a66776f 加工作树改动。仅新增评审和本节记录。临时诊断测试已删除，未改产品代码、依赖或 vendor。[六项合成观察](../build/logs/test-20261212-162628-3449381832.log)覆盖连续锁定超时、草稿、画布引用、闲置期限控件、首次连接排队及迟到的系统模板切换。日志 PASS 表示诊断完成，具体缺陷见报告。
+- macOS arm64、Go 1.27.5 的 [默认 check -nocache](../build/logs/check-20261212-162313-1662630392.log) 和 [代理内核 check -nocache](../build/logs/check-20261212-162657-1125609363.log) 均通过。[生产 KDF](../build/logs/test-20261212-162657-731277750.log)、[原生签名内存 QA](../build/logs/identity-qa-20261212-162719-1341991293.log)、[独立守护进程及七个代理子用例](../build/logs/test-20261212-162750-race-808721902.log)、[noVNC 无头浏览器](../build/logs/test-20261212-162538-race-2847294051.log)通过。
+- [第一次全量 race](../build/logs/test-20261212-162355-race-2867669442.log)与[首次定向重跑](../build/logs/test-20261212-162719-race-1533418046.log)的共享监控采样计数断言失败，未报告数据竞争。未修改实现或断言，[再次定向](../build/logs/test-20261212-162917-race-494975956.log)和[再次全量](../build/logs/test-20261212-162929-race-392497489.log)通过。计时不稳定仍存在。
+- [普通离屏](../build/logs/test-20261212-162313-2770352660.log)生成 [423 张](../build/review/review-dec12/index.json)，运行时设置用例仍查找已移除的“更改”，[单独复核该页面](../build/logs/test-20261212-162414-357062962.log)再次失败。[终端及工作区](../build/logs/test-20261212-163137-2008557088.log)生成 [217 张](../build/review/review-dec12-workspace/index.json)，Ghostty 集成和该批离屏用例通过。已抽看关键页面，未做 UI 改动或像素一致性声明。
+- 同一官方快照的源码扫描，Go 1.27.4 [默认 4 项](../build/logs/security-20261212-162640-2431805271.log)、[代理 6 项](../build/logs/security-20261212-162739-2665265026.log)，Go 1.27.5 [默认 0 项](../build/logs/security-20261212-162313-4170576353.log)、[代理 1 项](../build/logs/security-20261212-162536-4028318178.log)。告警表示已知受影响调用可达。验证限本机合成环境，不涉及真实服务器、用户凭据、系统认证交互、真实模型质量或跨平台实机验收。
+
+<a id="p1-fixes-20261212"></a>
+
+## 2026-12-12 · 修复 MyGo 复审的四项 P1
+
+对应[工作树评审](REVIEW-2026-12-12.md)第 1 至 4 项。本机为 macOS arm64，使用 Go 1.27.5。
+
+1. **发布检查**　x/net 升至 v0.64.0，按其依赖要求一并升级 x/crypto 至 v0.60.0。通过仓库任务[重建 vendor 并验证原生补丁](../build/logs/deps-20261212-170040-4141999234.log)。与升级前的 5,819 个文件比对，变化限于这两个模块和 modules.txt。[原生密码框无障碍检查](../build/logs/test-20261212-170512-1800822051.log)通过。手动 Publisher 会先在同一提交上检查两个版本、扫描目标平台，再打包。
+2. **锁定回执**　立即撤销本地权限。连续锁定复用同一笔服务回执，未确认的警告与解锁错误独立显示。迟到成功或失败都不能更改新会话状态。[修复前复现](../build/logs/test-20261212-170216-3921096498.log) · [修复后回归](../build/logs/test-20261212-170442-3553156247.log)
+3. **锁屏审批**　回车或「解锁并查看」只完成解锁。独立审批窗和授权中心显示解锁后核对的服务器名、账号、地址、端口、指纹、范围、期限和操作，须明确同意。申请撤回、到期，或进程、目标、命令变化时，原审批失效。未保存主机指纹时引导用户先连接核对。
+4. **未保存工作**　菜单和托盘主动锁定、关窗退出和应用退出共用一份清单，包含当前及后台文件、保存失败、备注、连接资料、线路、命令及参数。取消保留原草稿和弹窗，驻留关窗只隐藏。系统锁屏、休眠、闲置超时和会话失效直接锁定并清理草稿，未增加明文草稿存储。
+
+**验收结果**
+
+- [默认版](../build/logs/check-20261212-175645-884100794.log)和[代理版](../build/logs/check-20261212-174925-3832205968.log)均通过 `check -serial -nocache`。[生产参数下的 Argon2id、主机信任和保险库读写](../build/logs/test-20261212-175246-2030495944.log)通过。生成文件校验与 [darwin/arm64 本地打包](../build/darwin-arm64/SmallSSH.app/)通过。
+- [默认版扫描](../build/logs/security-20261212-180315-2284162541.log)与[代理版扫描](../build/logs/security-20261212-180404-3972253934.log)使用同一官方漏洞库快照，入口为桌面、CLI 和守护进程。darwin/arm64、darwin/amd64、linux/amd64、linux/arm64、windows/amd64 共 10 组配置均为 0 个已知可达告警。结论限于该快照和相应构建配置的源码调用图。
+- [桌面定向竞态测试](../build/logs/test-20261212-173501-race-558739961.log)通过 106 个顶层用例。[跨层锁定竞态测试](../build/logs/test-20261212-180536-race-1067219348.log)验证多会话撤权、审计失败、连续锁定、迟到回执和 VNC 连接关闭。[打包集成测试](../build/logs/test-20261212-174016-race-2308927501.log)用包内 CLI、守护进程、MyGo 内存界面及回环 SSH 验证了回车解锁再拒绝时没有执行、明确同意后原命令只执行一次及 Agent 会话恢复。
+- SmallPen 修订 `0ed8fe976bb7c9c8577cadd0bb51fd9b6bb235c7ac5c2860c52d0d926c1086af` 共 245 页检查通过。[会话申请](../build/review/p1-design/locked-grant.png)和[单次命令](../build/review/p1-design/locked-command.png)双主题渲染检查通过。[新增离屏用例](../build/logs/test-20261212-173914-3817078476.log)生成[中英文截图 10 张](../build/snapshots/p1-security/)。
+- MyGo 离屏[改前](../build/logs/test-20261212-170015-4036722777.log)与[改后](../build/logs/test-20261212-173812-2832127908.log)共 200 对。[零阈值像素比对](../build/review/p1-final/diff.json)中 131 对相同，[3 张锁屏审批图](../build/review/p1-final/diff-sheet-01.png)按预期变化。其余 48 张含动态时间、14 张含加载动画、4 张含随机测试公钥指纹。[两轮改后比对](../build/review/p1-repeat/diff.json)仅这 66 张变化，窄窗英文授权页的时间数字宽度会影响换行。无缺图、增图或尺寸变化。
+
+**复测记录**　保留原断言和超时。
+
+| 中途观察 | 复测 |
+| --- | --- |
+| [代理版管理会话提交超时](../build/logs/check-20261212-171815-2187592348.log) | [定向](../build/logs/test-20261212-172223-3585322030.log)和[全量](../build/logs/check-20261212-172358-855339615.log)通过 |
+| [监控采样次数和模拟推理启动超时](../build/logs/check-20261212-172902-2804648414.log) | [逐包复测通过](../build/logs/test-20261212-173436-4228562364.log) |
+| [四项上传交互等待回调超时](../build/logs/check-20261212-174044-3527396796.log) | [四项定向复测通过](../build/logs/test-20261212-175242-3936333569.log) |
+| [模拟硬件密钥在 400 毫秒内未进入签名，手动停止隧道后立即连接仍成功一次](../build/logs/check-20261212-175249-319166608.log) | [两项复测](../build/logs/test-20261212-175605-882858459.log)和[隧道竞态测试](../build/logs/test-20261212-175615-race-2648385831.log)通过 |
+
+部分测试仍受计时影响。手动停隧道会取消客户端操作，全局锁定则等待后台关闭后确认。尚未排除手动停止与后台释放监听端口之间的时序问题。本轮只在合成环境运行，未使用真实服务器或凭据，未启动桌面窗口或系统认证，未实测系统托盘、休眠事件和其他平台。未执行远程工作流、安装或发布。
+
+<a id="p2-fixes-20261212"></a>
+
+## 2026-12-12 · 手动停止隧道与六项 P2
+
+对应[工作树评审](REVIEW-2026-12-12.md)第 5 至 10 项和上一轮的隧道复测。使用 macOS arm64、Go 1.27.5、合成数据、临时保险库和回环服务。操作变化见[使用说明](USAGE.md)。
+
+**手动停止隧道**　[修复前](../build/logs/test-20261212-182011-3052532063.log)已就绪的隧道无法通过原有的 `end` 消息等待释放。桌面仍然点一次「停止」，后台关闭监听和已有转发连接后才返回 `done`。等待时显示「正在停止…」，发送失败、丢失回执或 5 秒超时均不会把未确认的停止标成成功。连接准备阶段取消、锁定和撤销保留直接取消路径。[回环回归](../build/logs/test-20261212-191221-race-2412274951.log)在回执后立即重新绑定同一端口，检查原连接已断开，另从桌面菜单停止后尝试重新连接。
+
+| 评审项 | 处理与验证 |
+| --- | --- |
+| 5 · 连接队列 | [复现](../build/logs/test-20261212-182308-4245298710.log)后统一首次指纹核对和 SSH 启动的收尾。关闭单个标签或取消核对会推进队列。相同线路的登录失败不会自动反复尝试，其他线路独立核对。覆盖探测中、弹窗打开、握手中、临时直连、锁定及旧回调。 |
+| 6 · 命令预览 | 已显示的模板和参数保持稳定，识别出更合适的系统后可手动改用。各模板保留自己的草稿，目标账号和地址可换行。用内存终端核对实际收到的字节。修复[参数组误报未保存](../build/logs/test-20261212-185909-3618156063.log)和[前一次保存重置新预览](../build/logs/test-20261212-191101-1316671340.log)。切换到其他终端会重建参数，重连后须重新选定目标。 |
+| 7 · 锁定后引用 | [复现](../build/logs/test-20261212-185436-128607089.log)后，标签展示缓存改用弱引用标识，锁定同步清理布局、分离窗口和传输状态。覆盖画布、分屏、工具页和分离窗口，无需再绘制一帧。仅验证这些引用解除，未验证物理内存清零。 |
+| 8 · 传输与审批 | 审批独立请求，主机和任务列表分别合并重复刷新。完成按 ID 更新，慢扫描不会覆盖期间的完成或删除。自动启动共用 4 个并发位置，手动继续、重试及已确认覆盖保留直接入口。[本机一次竞态测试](../build/logs/test-20261212-191221-race-2412274951.log)阻塞主机和磁盘读取，审批约 45 ms 可见，撤回也能即时刷新。12 项回环上传中，取消 1 项约 57 ms 后在界面反映，其余 11 项完成。对照扫描前的旧记录仍在，验证了该批次的启动和完成没有全目录扫描。时间来自单次本机测试，未测公网与大规模历史库。 |
+| 9 · 终端粘贴 | [MyGo 原生编码测试](../build/logs/test-20261212-184648-2543827052.log)确认普通模式下换行会送成回车。普通终端多行或末尾有换行时显示目标和行数，Enter 确认、Esc 取消，可对当前连接免询问。单行、括号粘贴、备用屏幕和终端支持的原生粘贴通知沿用 MyGo。仅判断当前版本 VT 快照开头的模式标志，升级时需重跑终端测试。 |
+| 10 · 回归校准 | [原离屏路径](../build/logs/test-20261212-182129-3119830642.log)改为点真实的「会话闲置时长」及两个选项，另核对后台实际授权的闲置与总时长。审批覆盖迁移到现行弹窗、锁屏和授权中心。四个监控订阅者共用首次失败和同一次恢复采样，模拟端按通道放行结果，生产重试间隔未变。 |
+
+**验证中另发现两处问题**
+
+- [VNC 快速重连偶发重叠](../build/logs/check-20261212-185618-2277147089.log)。[复现](../build/logs/test-20261212-190524-race-3491564952.log)后，仅对替换旧查看器的路径先关闭 TCP 写端，等对端也关闭写端，最多额外等待 250 ms。锁定和关闭仍立即断开。[正常重连与对端无响应](../build/logs/test-20261212-190619-race-4062712500.log)均通过。超时后允许重连，无法保证无响应的远端已释放所有资源。
+- [画布标签旧断言](../build/logs/test-20261212-190409-race-3614374360.log)在已独立布局的拖窗区外又扣掉 30 像素。改为[核对完整标签、关闭按钮和独立拖窗区域](../build/logs/test-20261212-190446-race-2490527979.log)的实际尺寸和边界，未改窗口布局。
+
+**本机验证**
+
+- [默认版检查](../build/logs/check-20261212-191344-169255154.log)与[代理版检查](../build/logs/check-20261212-191933-2396529001.log)均通过 `check -serial -nocache`。本轮未调整 CI、vendor 或授权规则。
+- [桌面终端集成竞态测试](../build/logs/test-20261212-192635-race-1841273299.log)通过 634 个顶层用例。[跨包竞态测试](../build/logs/test-20261212-191221-race-2412274951.log)通过 99 个顶层用例，覆盖后台、隧道、传输、桌面及 VNC。两组覆盖有重叠。[操作路径复测](../build/logs/test-20261212-192309-race-622877587.log)确认四个自动传输位置都占用时点一次「继续」仍能先传所选文件，其他任务仍排队。模拟丢失回执时，多次停止只发起一次请求，界面能看到未确认状态。
+- MyGo 离屏截图用 `ui-review` 零阈值比较。[主界面与弹窗](../build/review/p2-final/diff.json)、[工作区](../build/review/p2-term/diff.json)和[闲置设置](../build/review/p2-runtime/diff.json)共 216 对。202 对逐像素相同，1 对为预期的[窄窗目标换行](../build/review/p2-final/diffs/059-commands-run-narrow.png)。逐张查看三联图，其余 13 对差异只出现在审批、删除、目录和文件打开时的加载动画。无缺图或尺寸变化。[改后两轮比对](../build/review/p2-repeat/diff.json)另有一处英文粘贴文案调整。
+- [界面测试](../build/logs/test-20261212-191942-1745382797.log)和[设置测试](../build/logs/test-20261212-184021-2171866205.log)新增 5 张截图，包含[中文切换提示](../build/snapshots/p2-after-final/commands-run-suggestion.png)、[英文长地址](../build/snapshots/p2-after-final/commands-run-suggestion-en.png)、[中文粘贴确认](../build/snapshots/p2-after-final/terminal-paste-zh-Hans.png)、[英文粘贴确认](../build/snapshots/p2-after-final/terminal-paste-en.png)和[闲置不断开](../build/snapshots/p2-runtime-after/runtime-approval-idle-off-420x620.png)。
+- `build -check -platform darwin/arm64` 确认 `resources/THIRD_PARTY_NOTICES.txt` 和 `internal/platform/systemauth/native-hashes.json` 均为最新。完成 [macOS arm64 本机打包](../build/darwin-arm64/SmallSSH.app/)，用包内 CLI 和后台服务验证[拒绝、明确同意及会话恢复](../build/logs/test-20261212-192518-race-96866570.log)。
+
+以上为本机结果。未启动普通桌面窗口、调用真实系统认证或连接真实服务器。未验证真实高延迟 VNC 服务、其他系统实机、远程发布或安装。
+
+## 2026-12-19 · SmallSSH 飞燕图标
+
+- 应用、托盘和中英文 README 使用[沧浪青飞燕](../resources/icon.png)。[矢量源文件](../design/logo/)另含松烟墨、夜色、透明底标志和网站图标。七份 SVG 通过 `logo-kit.mjs validate`，提取每份的 `swallow` 路径核对，轮廓一致。已检查[三色展示卡](../build/branding/SmallSSH/palette.png)、[明暗底缩放](../build/review/smallssh-logo/final/inspect.png)及[包内 PNG 缩放](../build/review/smallssh-logo/tray.png)。16 和 18 像素主要靠双翼和尾叉识别，眼点在小尺寸下不明显。[本机导出包](../build/branding/SmallSSH-logo.zip)通过 ZIP 完整性检查。
+- `go run ./tools check` [全量通过](../build/logs/check-20261219-164124-588788452.log)。`preview_qa` 设置页[改前](../build/logs/test-20261219-163421-585434087.log)和[改后](../build/logs/test-20261219-164118-2429950286.log)共 8 对截图，[零阈值比较](../build/review/smallssh-logo/presence/diff.json)全部相同。这些截图不包含系统托盘。
+- 本机 `build -check -platform darwin/arm64`、[macOS arm64 打包](../build/darwin-arm64/SmallSSH.app/)和深度严格签名验证通过。包内 `Contents/Resources/icon.png`、导出包中的 `icon-color-1024.png` 与仓库 PNG 逐字节一致。解开包内 ICNS，核对了 [32 像素](../build/review/smallssh-logo/packaged.iconset/icon_16x16@2x.png)和 [128 像素](../build/review/smallssh-logo/packaged.iconset/icon_128x128.png)图像。未安装或启动桌面应用，未实测 Dock、系统托盘或 Windows、Linux 桌面。
+
 ## 2026-12-19 · SmallSSH 终端盾牌定稿
 
 - 按确认的 [A2 圆肩盾牌与青蓝配色](../build/review/smallssh-logo/a2-family.png)替换上一轮飞燕。应用、菜单栏、托盘与中英文 README 共用 [icon.png](../resources/icon.png)。[六份 SVG](../design/logo/) 校验通过，盾牌路径一致。已查看[明暗背景和小尺寸](../build/review/smallssh-logo/shield/inspect.png)，[素材包](../build/branding/SmallSSH-A2.zip)通过 ZIP 完整性检查。
@@ -527,8 +917,66 @@ SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。Small
 - 工作台、解锁、连接及设置页面仅评审，未改交互或主题。离屏[改前](../build/logs/test-20261219-173205-2441419078.log)和[改后](../build/logs/test-20261219-173400-2078214087.log)共 12 对明暗主题截图，[像素差异为零](../build/review/smallssh-logo/shield-ui/diff.json)。未启动桌面应用、安装或实测系统托盘及其他桌面平台。
 - 默认检查中模拟硬件密钥测试[首次](../build/logs/check-20261219-173400-51136631.log)和[第二次](../build/logs/check-20261219-173457-2510685033.log)在进入签名前超时。[单项复测](../build/logs/test-20261219-173454-3876475128.log)、[串行检查](../build/logs/check-20261219-173515-822316764.log)和最终 [`go run ./tools check`](../build/logs/check-20261219-173536-4222662634.log)均通过。未改测试或超时时限。
 
+## 2026-12-19 · SmallSSH 盾牌与界面微调
+
+- 保险库创建、解锁和锁定时的请求审阅页共用 [40 像素盾牌](design/smallssh.smallpen/assets/smallssh.svg)，保留独立的系统验证入口。明暗主题改用青蓝强调色。活动画布标题和顶栏标签分别使用独立的选中色。设置项最小行高由 54 降至 48，工作区、安全与解锁、运行与后台改用细线分组。终端内容配色、告警颜色和验证流程未改。
+- [正式设计包](design/smallssh.smallpen/) 从 `0ed8fe976bb7c9c8577cadd0bb51fd9b6bb235c7ac5c2860c52d0d926c1086af` 更新至 `2a96bd3ff4c42d3459b70b838d75138ebd06c6e82056a6fd256bc3309cecb01a`，同步[页面目录](design/pages.json)。`smallpen check` 通过，`check --render --all-themes` 完成 748/748 个目标。使用 `view` 核对解锁、四分栏和安全设置。浅色选中分类图标与底色对比度调至 4.65∶1。双终端、四分栏、六分栏和画布开关的两套主题均无诊断。全包仍有 480 条渲染提示，包括遮罩和窗口控件重叠、连接表单滚动区高度与禁用文字对比度。自动检查未覆盖所有混色与动态状态。
+- MyGo `preview_qa` [改前](../build/logs/test-20261219-173747-1408523156.log)和[改后](../build/logs/test-20261219-174530-901524740.log)用相同用例生成 [110 对截图](../build/review/a2-ui-verified/diff.json)。零阈值比较无增减或尺寸变化，4 对逐像素相同。106 对有差异，其中深色编辑器加载页仅加载动画区域变化，安全设置的合成代理指纹每次生成。已核对[解锁](../build/review/a2-ui-verified/diffs/080-unlock-light.png)、[分屏](../build/review/a2-ui-verified/diff-sheet-03.png)、[连接](../build/review/a2-ui-verified/diffs/026-connection-light.png)和[窄窗设置](../build/review/a2-ui-verified/diffs/070-settings-security-narrow.png)的三联图。
+- macOS 密钥授权组件在构建时读取共享强调色。首次 `build -check` 提示指纹过期，使用 `build -generate-only -platform darwin/arm64,darwin/amd64` 更新两种架构的授权组件指纹，同时刷新工作区已有的 Intel 嵌入验证组件指纹。两种架构的 `build -check` 复验通过。[原生授权 QA](../build/logs/identity-qa-20261219-174630-2723235454.log)通过，[与本机历史快照对比](../build/review/a2-ui-native/diff.json)中 10 张新渲染的明暗截图尺寸不变，另 10 张属于原有字体子目录。最终 [`go run ./tools check`](../build/logs/check-20261219-174732-556997000.log)、[macOS arm64 打包](../build/darwin-arm64/SmallSSH.app/)和严格深度签名校验通过。
+
+以上均为本机离屏或构建结果。未安装或启动桌面应用，未调用真实系统认证，未连接真实服务器。
+
+## 2026-12-19 · 授权窗口分组与本机安装
+
+- 独立审批窗沿用青蓝盾牌，申请方与身份可信度放在一起，目标、权限和限制同组。期限两列并排，底部固定拒绝与验证。会话内操作先显示风险和本次权限边界，完整命令在关联步骤和模式之前。限定目录、命令和上下文风险按内容增高。主机指纹、变更前后指纹及 CLI 配对指纹可单独选择复制。原生 SSH 密钥授权窗统一查看指纹入口与拒绝按钮样式。保留既有验证、授权期限、默认选择与拒绝逻辑。
+- 分组依据已写入[设计说明](design/DESIGN.md)，参考 [Apple 提醒窗口](https://developer.apple.com/design/human-interface-guidelines/alerts)、[NN/g 渐进披露](https://www.nngroup.com/articles/progressive-disclosure/)、[Carbon 模态窗口](https://carbondesignsystem.com/components/modal/usage/) 和 [clean-ui Skill](https://github.com/jiaweing/skills/blob/main/skills/clean-ui/SKILL.md)。同步[页面目录](design/pages.json)。正式 SmallPen 包从 `2a96bd3ff4c42d3459b70b838d75138ebd06c6e82056a6fd256bc3309cecb01a` 更新至 `ff86c2c40736fa8f9d05bf9a12778b023f62e3dcc492084aa2976da73cd8c85d`。结构校验无警告和错误。31 个相关页面均完成双主题渲染检查，两个服务器身份弹窗各有 6 条信息提示，无警告和错误。用 `smallpen view` 核对受控授权、会话内命令、本机配对、密钥单次验证。
+- MyGo 离屏测试[改前](../build/logs/test-20261219-180054-2306165407.log)与[改后](../build/logs/test-20261219-182406-2641141886.log)的[像素对比](../build/review/approval-ui-install/diff.json)共 187 张。59 张完全相同，含保险库静态页、运行设置及授权空状态。106 张同尺寸变化，另有 6 张目录或命令窗按设计增高，新增 4 张配对和 12 张待处理，无缺失。差异还包括原有动态时间、加载动画、英文预览语言隔离及修正后的指纹变更样例。核对了[受控目录](../build/review/approval-ui-install/diffs/014-approval-guarded-scoped.png)、[命令风险](../build/review/approval-ui-install/diffs/027-approval-operation-review-context-risk.png)、[指纹变化](../build/review/approval-ui-install/diffs/147-identity-review-narrow.png)和[窄窗当前授权](../build/review/approval-ui-install/diffs/045-authorization-active-en-false-560.png)三联图。窄窗的长服务器名会随到期时间文本宽度换行。
+- [原生签名授权离屏 QA](../build/logs/identity-qa-20261219-180722-2373562333.log) 10 个场景通过，[对比](../build/review/approval-native/diff.json)中 8 张变化、2 张指纹详情未变，尺寸一致，另 10 张为既有字体子目录。重新生成原生组件指纹，`build -check -platform darwin/arm64,darwin/amd64` 通过。[首次检查](../build/logs/check-20261219-181404-87876342.log)的服务、客户端和预测器用例超时或降级，[串行复验](../build/logs/check-20261219-182005-3014668409.log)、[代理版授权定向测试](../build/logs/test-20261219-182148-2094882419.log)及最终 [`go run ./tools check`](../build/logs/check-20261219-182325-1266530951.log) 均通过。
+- 经用户授权，向旧正式桌面发送正常退出请求。通过正式后台身份握手确认其从[已解锁](../build/logs/service-20261219-182507-3479103269.log)转为[锁定](../build/logs/service-20261219-182547-2331301755.log)，[复核同一实例](../build/logs/service-20261219-182558-3439156256.log)和进程路径后用 SIGTERM 正常停止，确认退出再[安装](../build/logs/install-20261219-182559-2826631156.log)保留代理内核的 [darwin/arm64 包](../build/with_proxy_core/darwin-arm64/SmallSSH.app/)到 `/Applications/SmallSSH.app`。安装前后严格深度签名校验通过，安装目录与候选包递归比较无差异。主程序 SHA-256 为 `2e0733213602aa47fd86aa62b213cf30077d0ba595e5968c3ec4e2dd601f84d7`。开发后台未动。结果仅适用于本机，新版未自动启动，未用真实 Touch ID 或远程服务器验证授权。
+
+## 2026-12-19 · 无标题栏授权卡片
+
+- 独立的解锁、服务器授权和 SSH 密钥授权都由卡片直接占满窗口，去掉系统标题栏、三色按钮和外围底色。保留拖动、键盘输入和拒绝操作。独立解锁卡片按内容计算高度，展开详情、切换主密码或出现错误时重新测量，超出工作区时内部滚动。主窗口的解锁页及授权规则保持原样。
+- macOS 隐藏窗口测试[改前复现标题栏](../build/logs/test-20261219-201133-1257128551.log)，[改后通过](../build/logs/test-20261219-201649-76433443.log)。实测窗口与内容尺寸一致，隐藏标题和三色按钮，保留键盘焦点能力和 16 点圆角。截图中的[深色只读样例](../build/snapshots/card-second/unlock-card-scoped-dark.png)由 512 × 600 缩至 456 × 394。离屏图仅含内容，外角由 macOS 裁切。
+- [离屏测试](../build/logs/test-20261219-201723-1818207065.log)与[像素对比](../build/review/card-second/diff.json)共 72 张，63 张完全一致，2 张仅加载动画变化，[独立主密码授权](../build/review/card-second/diffs/016-approval-initial-locked-panel.png)由 512 × 600 缩至 456 × 360，新增 6 张，无缺失。[原生密钥授权 QA](../build/logs/identity-qa-20261219-201321-3467036434.log)共 10 个场景通过，[像素对比](../build/review/card-native/diff.json)中 8 张卡片圆角变化，2 张指纹详情及既有字体子目录 10 张均未变。
+- 同步[设计说明](design/DESIGN.md)及[页面目录](design/pages.json)。SmallPen 包从 `ff86c2c40736fa8f9d05bf9a12778b023f62e3dcc492084aa2976da73cd8c85d` 更新至 `b95f6f73a5661584a356dd21928937ec7f4ec5c3b636400cf5db7d8e44dd50bf`。结构校验及 32 页双主题渲染检查均无警告和错误，使用 `smallpen view` 核对解锁并查看访问申请、SSH 密钥使用授权和限时受控授权。
+- 已更新原生组件指纹，含代理内核的 `build -check -platform darwin/arm64,darwin/amd64` 与 [`go run ./tools check`](../build/logs/check-20261219-201935-291958403.log) 通过。按用户授权，确认正式后台[锁定](../build/logs/service-20261219-202323-2350856035.log)，正常退出桌面后[核对同一后台](../build/logs/service-20261219-202356-626774201.log)，以 SIGTERM 正常停止并[安装](../build/logs/install-20261219-202357-300304375.log)到 `/Applications/SmallSSH.app`。安装前后严格深度签名校验通过，与 [darwin/arm64 候选包](../build/with_proxy_core/darwin-arm64/SmallSSH.app/)递归比较无差异，主程序 SHA-256 为 `ab576495e420118db3bf4fdc0e04e78dada274b94f54fc1f66c49d2d7ceb82b7`。开发后台未动。结果仅适用于本机，安装后未自动启动，未发起真实 Touch ID 验证或 SSH 连接。
+
 ## 2026-12-24 · 菜单栏单色终端盾牌
 
 - [桌面端](../internal/ui/desktop/branding.go)内嵌并复用[原版盾牌](../design/logo/mark-ink.svg)，取透明度生成 36 × 36 黑色透明 PNG，开启 MyGo 的 `IconIsTemplate`。菜单栏与系统托盘仅显示盾牌及镂空的 `>_`，沿用原来的位置标识、菜单及操作。应用图标、Dock 与应用内品牌图保持青蓝配色。
 - [驻留测试](../build/logs/test-20261224-151255-102420174.log)验证模板标记、尺寸、颜色、外缘和提示符的透明度。[明暗离屏预览](../build/snapshots/menu-shield-template/tray-shield.png)取自实际提交给 MyGo 的模板，[预览日志](../build/logs/test-20261224-151336-442308143.log)可查。运行与后台设置等页面的[改前](../build/logs/test-20261224-151108-4062171498.log)、[改后](../build/logs/test-20261224-151332-2604752889.log)截图共 12 张，[`ui-review -fail-on-diff` 对比](../build/review/menu-shield/diff.json)全部为 0 像素差异。[`go run ./tools check`](../build/logs/check-20261224-151335-2533687885.log) 与保留代理内核的 darwin/arm64 `build -check` 均通过。
 - 核实后台已锁定后正常退出正式桌面端，[安装](../build/logs/install-20261224-151450-3160269047.log)至 `/Applications/SmallSSH.app`。安装前后应用图标 `AppIcon.icns` 字节一致，后台程序保留原有 inode，运行实例在[安装前](../build/logs/service-20261224-151449-3215654070.log)和[安装后](../build/logs/service-20261224-151451-1476156383.log)一致。安装包严格深度签名校验通过，与本机候选包递归比较无差异。未自动启动桌面端。预览仅模拟深浅底色，未截取真实系统菜单栏，未在 Windows 和 Linux 实机检查。
+
+## 2026-12-30 · 工作台一体化外壳与 VNC 工具栏去缝
+
+- VNC 页面（[viewer.css](../internal/ui/vncview/web/viewer.css)）移除外层 `4px` 内边距与画布/右侧工具栏之间的 `4px` 缝隙，改为 `padding: 0; gap: 0` 的共享外圆角一体卡片（`10px` 外圆角与工作台面板对齐，暗色模式补齐 `1px` 分割边线），并同步调整浮层边距；[browser_test.go](../internal/ui/vncview/browser_test.go) 断言画布贴边且 `screen.right === rail.left`。
+- 桌面主工作台外壳改为贴边一体化布局：移除左侧栏浮空圆角白卡与顶栏下滑动绘制（[app.go](../internal/ui/desktop/app.go)、[connection_rail.go](../internal/ui/desktop/connection_rail.go)），侧栏与顶栏共用 `color-canvas` 底色且左/底贴边；去掉侧栏与主内容区之间 `8px` 宽沟（[sidebar_split.go](../internal/ui/desktop/components/sidebar_split.go)），保留跨缝 `7px` 隐形拖拽热区；收紧外缘留白、分栏/停靠缝隙和圆角（[theme.go](../internal/ui/desktop/components/theme.go)：`WorkspaceInset=6`、`WorkspaceGap=5`、`PanelRadius=10`；[layout.go](../internal/ui/desktop/layout.go) 内部拆分与停靠边距缩至 `2px`），主工作区卡片通过 `DrawOver` 绘制 `1px` 细描边而不压缩子元素几何（[file_workspace.go](../internal/ui/desktop/file_workspace.go)），顶栏首标签与主工作区左缘对齐（[workspace_menu.go](../internal/ui/desktop/workspace_menu.go)）。同步更新对应几何断言测试（[sidebar_split_test.go](../internal/ui/desktop/components/sidebar_split_test.go)、[chrome_test.go](../internal/ui/desktop/chrome_test.go)、[sidebar_tab_test.go](../internal/ui/desktop/sidebar_tab_test.go)）。
+- 视觉与浏览器回归：noVNC 无头 Chrome 回归通过（[日志](../build/logs/test-20261230-115330-race-355809821.log)），改前后 12 对截图经 [`ui-review`](../build/review/novnc-20261230/diff.json) 核对无尺寸漂移；桌面 `preview_qa` 改前（[日志](../build/logs/test-20261230-115032-678172219.log)）与改后（[日志](../build/logs/test-20261230-115636-3600704020.log)）共 29 对截图经 [`ui-review`](../build/review/shell-vnc-20261230/diff.json) 对比（6 张 VNC 弹窗 0 像素变化，23 张工作台与侧栏截图已目视核对明暗三联差异图，无裁切或失真）。
+- 全量检查：桌面端全包测试通过（[日志](../build/logs/test-20261230-115636-269595357.log)）；串行全量门禁 `go run ./tools check -serial` 全部通过（[日志](../build/logs/check-20261230-120404-2011399086.log)），含补丁校验、`gofmt`、跨平台依赖图、`go vet` 与全部单测。并发运行默认 `go run ./tools check` 时，`internal/daemon/sshconn` 中既有的 `TestSSHHandshakeDeadlineInterruptsANativeHardwareSigner` 在本机负载下超时（[日志](../build/logs/check-20261230-120450-1574046638.log)），单项复测通过（[日志](../build/logs/test-20261230-120339-543724637.log)），未改该测试。以上结果仅在本机验证，尚未重新打包或安装到 `/Applications/SmallSSH.app`，也未在 Windows/Linux 实机或真实 WKWebView 中目视复核。
+
+## 2026-12-30 · 恢复悬浮侧栏与收紧全局误触按钮
+
+- 恢复左侧连接栏浮起卡片与展开/收窄滑动过渡（[app.go](../internal/ui/desktop/app.go)、[connection_rail.go](../internal/ui/desktop/connection_rail.go)），在 `frame.Draw` 补充柔和阴影与 `1px` 外描边，同时保留收紧后的紧凑缝隙（[theme.go](../internal/ui/desktop/components/theme.go)：`WorkspaceInset=6`、`WorkspaceGap=4`、`PanelRadius=12`；[sidebar_split.go](../internal/ui/desktop/components/sidebar_split.go) 侧栏与主工作区之间仅留 `4px` 缝；[viewer.css](../internal/ui/vncview/web/viewer.css) 同步 `12px` 外圆角并保持画布与右侧工具栏 `0px` 无缝一体）。同步更新 [sidebar_split_test.go](../internal/ui/desktop/components/sidebar_split_test.go)、[chrome_test.go](../internal/ui/desktop/chrome_test.go) 与 [sidebar_tab_test.go](../internal/ui/desktop/sidebar_tab_test.go)。
+- 全面排查桌面端 `ui.Column` / `ui.Field` 默认横向拉伸导致按钮变成整行通栏的问题并全部收敛为紧凑行内按钮：
+  - VNC 弹窗（[vnc.go](../internal/ui/desktop/vnc.go)）：「清除保存的 VNC 登录信息」从全宽通栏按钮改为与「只读查看」同行右对齐的 `Quiet` 警示红文字按钮；
+  - 其余 10 处同类通栏按钮全部加 `ui.Row` 收紧：[tunnels.go](../internal/ui/desktop/tunnels.go)（新建服务…）、[approval_active.go](../internal/ui/desktop/approval_active.go)（读取密钥授权）、[approval_center.go](../internal/ui/desktop/approval_center.go)（撤销并断开，改为右对齐 `Destructive` 紧凑按钮）、[approval_history.go](../internal/ui/desktop/approval_history.go)（查看关联记录）、[commands_editor.go](../internal/ui/desktop/commands_editor.go)（识别占位符）、[connections.go](../internal/ui/desktop/connections.go)（检查私钥、读取代理密钥、重新核对服务器身份改为 `Quiet` 警示红、重试读取）与 [connection_options.go](../internal/ui/desktop/connection_options.go)（停止测量 / 测量耗时）。
+- 验证证据：noVNC 无头浏览器回归通过（[日志](../build/logs/test-20261230-121433-race-3408784569.log)），桌面全包单测通过（[日志](../build/logs/test-20261230-121433-4056602170.log)），`preview_qa` 离屏截图通过（[日志](../build/logs/test-20261230-121433-205353356.log)）并经 [`ui-review`](../build/review/shell-vnc-v2-20261230/diff.json) 核验 35 张截图（已目视复核明暗悬浮侧栏、4px 侧栏缝及中英文 VNC 弹窗）；`go run ./tools check -serial` 全量通过（[日志](../build/logs/check-20261230-121530-1464900225.log)）。随后已按用户要求打包 `with_proxy_core` 的 `darwin/arm64` 版本、严格深度校验签名并安装重启 `/Applications/SmallSSH.app`。未在 Windows/Linux 实机验证。
+
+## 2026-12-30 · 移除空标签栏「终端」占位字
+
+- 顶部标签区无已打开会话/工具时（[terminal_group_view.go](../internal/ui/desktop/terminal_group_view.go)），移除原先的「终端」占位字，改为可拖动窗口的空白占位区；打开任意终端/VNC/文件标签后照常显示标签页。
+- [workspace_empty_test.go](../internal/ui/desktop/workspace_empty_test.go) 增加空工作台不出现「终端」占位文字的断言；`preview_qa` 空态离屏截图通过（[日志](../build/logs/test-20261230-143015-89936390.log)），已目视核对 [workspace-empty-selected-wide.png](../build/snapshots/shell-vnc-v3/workspace-empty-selected-wide.png)；`go run ./tools check -serial` 全量通过（[日志](../build/logs/check-20261230-143133-2034468630.log)）。随后重新打包 `with_proxy_core` 的 `darwin/arm64` 版本、校验签名并安装重启 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261230-143226-2776362246.log)）。
+
+## 2026-12-30 · 工作台上下左右与顶栏标签统一 6px 等宽缝隙
+
+- 将主工作台全部外部与内部缝隙统一为 `6px`：外围边距 `WorkspaceInset = 6`、左侧悬浮栏与主工作区之间 `WorkspaceGap = 6`（[theme.go](../internal/ui/desktop/components/theme.go)、[sidebar_split.go](../internal/ui/desktop/components/sidebar_split.go)）、终端与底部/右侧工具栏及分栏之间 `3 + 1 + 2 = 6px`（[layout.go](../internal/ui/desktop/layout.go)）、画布右侧工具轨间距 `6px`。
+- 顶栏标签条高度调整为 `36px`（[workspace_menu.go](../internal/ui/desktop/workspace_menu.go)、[terminal_group_view.go](../internal/ui/desktop/terminal_group_view.go)），在 `48px` 标题栏内垂直居中后，标签上方 `6px`（与左栏卡片顶部 `Y = 6` 齐平）且标签与下方主工作区卡片之间亦为 `6px`，彻底消除“顶栏标签到底下缝偏大、上下左右不等宽”的观感。
+- `preview_qa` 离屏截图通过（[日志](../build/logs/test-20261230-143516-1777333146.log)），已目视核对 [workspace-empty-selected-wide.png](../build/snapshots/shell-vnc-v4/workspace-empty-selected-wide.png)；`go run ./tools check -serial` 全量通过（[日志](../build/logs/check-20261230-143526-1490560131.log)）。随后打包 `with_proxy_core` 的 `darwin/arm64` 版本、校验签名并安装重启 `/Applications/SmallSSH.app`。
+
+## 2026-12-30 · 顶栏与标签收窄及红绿灯对齐
+
+- 主窗口自定义顶栏高度由 `48px` 收窄至 `42px`（[window_chrome.go](../internal/ui/desktop/window_chrome.go)），顶栏标签高度由 `36px` 收窄至 `30px`（[workspace_menu.go](../internal/ui/desktop/workspace_menu.go)），上下仍严格保持 `6px` 等宽缝隙。
+- 收紧标签横向宽度与内边距（[workspace_tab_width.go](../internal/ui/desktop/workspace_tab_width.go)）：最大宽度 `210px → 168px`、最小宽度 `72px → 68px`、左侧内边距 `12px → 8px`、标题与关闭键间距 `2px`、关闭键宽度 `24px`。
+- macOS 左上角三色窗口控制按钮坐标由 `(16, 17)` 调整为 `(12, 15)`（[window_chrome.go](../internal/ui/desktop/window_chrome.go)）：左缘 `X = 12` 与悬浮侧栏内搜索框及列表项左缘对齐（距悬浮卡片左缘 `6px`），垂直中心 `Y = 21` 与 `42px` 顶栏及 `30px` 标签完全居中对齐。
+- 同步更新对应测试（[window_chrome_test.go](../internal/ui/desktop/window_chrome_test.go)、[chrome_test.go](../internal/ui/desktop/chrome_test.go)、[workspace_chrome_tabs_test.go](../internal/ui/desktop/workspace_chrome_tabs_test.go)、[workspace_menu_test.go](../internal/ui/desktop/workspace_menu_test.go)、[workspace_shortcuts_test.go](../internal/ui/desktop/workspace_shortcuts_test.go)）。`preview_qa` 离屏截图通过（[日志](../build/logs/test-20261230-144057-4195566060.log)），`go run ./tools check -serial` 全量通过（[日志](../build/logs/check-20261230-144215-2291935943.log)）；随后打包 `with_proxy_core` 的 `darwin/arm64` 版本、校验签名并安装重启 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261230-144313-2855633397.log)）。

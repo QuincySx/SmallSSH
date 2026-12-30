@@ -31,11 +31,7 @@ func (s *Session) SaveHostTrust(file string, change HostTrustChange) error {
 		next[i].Fingerprint = change.Fingerprint
 		next[i].HostKeyAlgorithm = change.Algorithm
 		copy := &Session{header: s.header, key: s.key, profiles: next, routes: s.routes, snippets: s.snippets, notes: s.notes, auditHead: s.auditHead}
-		if err := Save(file, copy, false); err != nil {
-			return err
-		}
-		s.profiles = next
-		return nil
+		return s.commitLocked(file, copy)
 	}
 	return errors.New("连接不存在")
 }

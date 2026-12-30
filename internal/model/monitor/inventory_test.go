@@ -64,3 +64,10 @@ func TestProcessSamplesIncludeMemoryHeavyEntriesWithoutDuplicates(t *testing.T) 
 		t.Fatal(s, e)
 	}
 }
+
+func TestInventoryRecordsDistributionAndReleaseSeparately(t *testing.T) {
+	inventory := ParseInventory("@@OS\nUbuntu LTS\n@@OS_ID\n\"ubuntu\"\n@@OS_VERSION\n\"22.04\"\n")
+	if inventory.OSID != "ubuntu" || inventory.OSVersion != "22.04" || inventory.OS != "Ubuntu LTS" {
+		t.Fatal(inventory)
+	}
+}

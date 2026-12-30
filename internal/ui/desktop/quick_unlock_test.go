@@ -49,7 +49,7 @@ func TestPasswordUnlockArmsQuickUnlockThatOutlivesTheLock(t *testing.T) {
 	defer cancel()
 	envelope := []byte(`{"version":1,"vaultHash":"synthetic","data":"sealed"}`)
 	sealedFrom := (*vault.Session)(nil)
-	session, err := attachDesktopSession(ctx, sdk, source, func(_ context.Context, v *vault.Session) ([]byte, error) {
+	session, err := attachDesktopSession(ctx, sdk, source, nil, func(_ context.Context, v *vault.Session) ([]byte, error) {
 		sealedFrom = v
 		return append([]byte(nil), envelope...), nil
 	})

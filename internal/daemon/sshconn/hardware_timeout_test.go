@@ -88,7 +88,10 @@ func TestSSHHandshakeDeadlineInterruptsANativeHardwareSigner(t *testing.T) {
 		t.Fatal(e)
 	}
 	profile.Hardware = connectcfg.Hardware{Module: library, ModuleSHA256: hash, TokenSerial: "fixture0001", KeyID: "01", Fingerprint: ssh.FingerprintSHA256(public), PIN: "testpin"}
-	parent, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	prevTimeout := defaultHandshakeTimeout
+	defaultHandshakeTimeout = 400 * time.Millisecond
+	defer func() { defaultHandshakeTimeout = prevTimeout }()
+	parent, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	started := time.Now()
 	connection, e := Dial(parent, profile)
@@ -99,7 +102,7 @@ func TestSSHHandshakeDeadlineInterruptsANativeHardwareSigner(t *testing.T) {
 	if _, markerError := os.Stat(marker); markerError != nil {
 		t.Fatal("hardware signing was not reached", e, markerError)
 	}
-	if !errors.Is(e, context.DeadlineExceeded) || parent.Err() != nil || time.Since(started) > 20*time.Second {
+	if !errors.Is(e, context.DeadlineExceeded) || parent.Err() != nil || time.Since(started) > 5*time.Second {
 		t.Fatal("handshake deadline failed to interrupt native signing independently of its live operation", e, time.Since(started))
 	}
 }

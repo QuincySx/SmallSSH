@@ -58,7 +58,7 @@ func AuthenticationPassword(c *ui.Context, value *string, label, systemLabel str
 // painted icon; the button keeps focus, keyboard and pointer handling.
 func AuthenticationPasswordWithAnchor(c *ui.Context, value *string, label string, method SystemAuthenticationMethod, showSystem, disabled, nativeIcon bool) (input, action ui.Element) {
 	t := c.Theme()
-	row := ui.Row(c).FillWidth().MinWidth(0).Height(44).Radius(t.Radius).
+	row := ui.Row(c).FillWidth().MinWidth(0).Height(design.Length("size-approval-password-with-system")).Radius(t.Radius).
 		Background(t.Surface).Border(1, t.Border).AlignItems(ui.Center).Disabled(disabled)
 	if row.FocusWithin() {
 		row.BorderColor(t.Accent)
@@ -66,7 +66,7 @@ func AuthenticationPasswordWithAnchor(c *ui.Context, value *string, label string
 	row.Children(func() {
 		input = ui.TextInputBase(c, value).Password().Grow(1).MinWidth(0).Height(42).Padding(6, 10).Label(label).Disabled(disabled)
 		if showSystem {
-			ui.Box(c).Width(1).Height(20).Background(t.Border)
+			ui.Box(c).Width(design.Length("size-review-divider")).Height(design.Length("size-authentication-divider-height")).Shrink(0).Background(t.Border)
 			action = SystemAuthenticationButton(c.Key("authentication-system-action"), method, disabled, false, nativeIcon)
 		}
 	})

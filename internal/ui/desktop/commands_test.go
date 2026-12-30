@@ -3,13 +3,80 @@ package desktop
 import (
 	"encoding/json"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/model/monitor"
 	"sshclient/internal/model/snippet"
 )
+
+func TestSnippetTemplateListScrollsInBothDirections(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		width, height int
+	}{
+		{"list", 760, 580},
+		{"dropdown", 430, 500},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &app{online: true}
+			a.newSnippet()
+			// Keep the outer form scrollable as well as the list inside it.
+			a.snippetForm.Body = "echo $1 $2 $3 $4"
+			a.syncSnippetArgs()
+			for i := 1; i <= snippet.MaxVariants; i++ {
+				version := strconv.Itoa(i)
+				a.snippetForm.Variants = append(a.snippetForm.Variants, snippet.Variant{OS: "ubuntu", Version: version, Body: "echo " + version})
+			}
+			tt := ui.NewTester(a.snippetDialog, tc.width, tc.height)
+			if tc.name == "dropdown" {
+				if err := tt.Click("默认模板"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rect := func(label string) ui.Rect {
+				t.Helper()
+				r, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("missing %q", label)
+				}
+				return r
+			}
+			header := rect("命令名称")
+			first := rect("Ubuntu 1")
+			anchor := rect("Ubuntu 2")
+			x, y := anchor.X+anchor.W/2, anchor.Y+anchor.H/2
+			last := "Ubuntu " + strconv.Itoa(snippet.MaxVariants)
+			if err := tt.Click(last); err == nil {
+				t.Fatal("fixture did not overflow")
+			}
+			tt.Wheel(x, y, 0, 1200)
+			tt.Advance(time.Second)
+			if r := rect(last); r.H <= 0 || r.W <= 0 || r.Y < 0 || r.Y+r.H > float32(tc.height) || rect("命令名称") != header {
+				t.Fatal("bottom template not visible or editor scrolled with the list", r)
+			}
+			tt.Scroll(x, y, 0, -1200)
+			if got := rect("Ubuntu 1"); got != first || rect("命令名称") != header {
+				t.Fatal("touchpad did not return the list to the top", got, first)
+			}
+			tt.Scroll(x, y, 0, 1200)
+			if err := tt.Click(last); err != nil {
+				t.Fatal(err)
+			}
+			if a.snippetVariant != snippet.MaxVariants || !tt.HasText("系统命令 "+strconv.Itoa(snippet.MaxVariants)) {
+				t.Fatal("last template did not open in the editor", a.snippetVariant)
+			}
+			if tc.name == "list" {
+				if err := tt.Click("默认模板"); err != nil || a.snippetVariant != 0 {
+					t.Fatal("default template at the end of the list was unreachable", err)
+				}
+			}
+		})
+	}
+}
 
 func TestDeletingSystemVariantsKeepsRemainingBodiesAndParameters(t *testing.T) {
 	variants := []snippet.Variant{
@@ -30,6 +97,11 @@ func TestDeletingSystemVariantsKeepsRemainingBodiesAndParameters(t *testing.T) {
 	}
 	tt := ui.NewTester(a.snippetDialog, 760, 900)
 	for i := range variants {
+		if i == 0 {
+			if err := tt.Click(snippetSystemLabel(nil, variants[0].OS)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := tt.Click("删除系统命令"); err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +157,7 @@ func TestSavedCommandsFilterByCategoryWithoutTheDraftFooter(t *testing.T) {
 	if err := tt.Click("系统更新"); err != nil {
 		t.Fatal(err)
 	}
-	if a.status != "请先打开终端" || a.prompt.snippet != nil {
+	if a.status != "请先打开终端" || a.snippetRun != nil {
 		t.Fatal("double click did not attempt to run in the active terminal", a.status)
 	}
 }
@@ -109,7 +181,7 @@ func TestCommandRunNeedsAValueOrASystemChoiceUnlessConfirmationWasDropped(t *tes
 		{"skip with a fixed default", fixed, "", true, false},
 		{"skip with systems", withVariants, "", true, true},
 		{"skip with a legacy dollar placeholder", legacy, "", true, false},
-		{"skip with the matching system", withVariants, snippet.OSDebian, true, true},
+		{"skip with the matching system", withVariants, snippet.OSDebian, true, false},
 	} {
 		if got := snippetRunNeedsDialog(test.command, snippet.ChooseSystem(test.command, test.detected), test.detected, test.skip); got != test.want {
 			t.Fatalf("%s: got %v, want %v", test.name, got, test.want)
@@ -137,9 +209,9 @@ func TestSnippetParametersCanUseDefaultsOrAskInTheDialog(t *testing.T) {
 	a := &app{online: true}
 	state := &snippetRunState{command: fixed, label: "Web", system: snippet.OSDefault}
 	a.fillSnippetValues(state)
-	a.prompt = promptState{open: true, snippet: state, target: "Web"}
-	tt := ui.NewTester(a.promptView, 560, 520)
-	if tt.HasText("服务名（$1）") || !tt.HasText("systemctl restart nginx") {
+	a.snippetRun = state
+	tt := ui.NewTester(a.snippetRunDialog, 560, 520)
+	if tt.HasText("参数 1 输入") || !tt.HasText("systemctl restart nginx") {
 		t.Fatal("a fixed parameter still showed an input or lost its default", tt.Texts())
 	}
 
@@ -151,9 +223,9 @@ func TestSnippetParametersCanUseDefaultsOrAskInTheDialog(t *testing.T) {
 	b := &app{online: true}
 	draft := &snippetRunState{command: asked, label: "Web", system: snippet.OSDefault}
 	b.fillSnippetValues(draft)
-	b.prompt = promptState{open: true, snippet: draft, target: "Web"}
-	tt = ui.NewTester(b.promptView, 560, 520)
-	if !tt.HasText("服务名（$1）") || !tt.HasText("nginx") {
+	b.snippetRun = draft
+	tt = ui.NewTester(b.snippetRunDialog, 560, 520)
+	if !tt.HasText("参数 1 输入") || draft.values[0] != "nginx" || !tt.HasText("systemctl restart nginx") {
 		t.Fatal("the prompt did not prefill the default", tt.Texts())
 	}
 	if err := tt.Click("参数 1 输入"); err != nil {
@@ -173,7 +245,7 @@ func TestSnippetParametersCanUseDefaultsOrAskInTheDialog(t *testing.T) {
 
 func TestSnippetDetectedSystemUsesTheServerInventory(t *testing.T) {
 	a := &app{}
-	if got := a.snippetDetectedSystem(&session{stats: &monitor.Stats{Inventory: &monitor.Inventory{OS: "Fedora Linux 41"}}}); got != snippet.OSRedHat {
+	if got := a.snippetDetectedSystem(&session{stats: &monitor.Stats{Inventory: &monitor.Inventory{OS: "Fedora Linux 41"}}}); got != "fedora@41" {
 		t.Fatal("inventory did not select the Red Hat family", got)
 	}
 	if got := a.snippetDetectedSystem(&session{}); got != "" {
@@ -233,8 +305,8 @@ func TestSnippetConfirmationCheckboxDefaultsAndBothDirections(t *testing.T) {
 	for _, initial := range []bool{false, true} {
 		command := snippet.Command{ID: "run", Name: "run", Body: "echo $1", SkipConfirm: initial, Args: []snippet.Arg{{Preset: "value"}}}
 		state := &snippetRunState{command: command, label: "Web", system: snippet.OSDefault, values: []string{"value"}, skip: initial}
-		a := &app{prompt: promptState{open: true, snippet: state}}
-		tt := ui.NewTester(a.promptView, 720, 620)
+		a := &app{appSnippets: appSnippets{snippetRun: state}}
+		tt := ui.NewTester(a.snippetRunDialog, 720, 620)
 		for _, want := range []bool{!initial, initial} {
 			if err := tt.Click("发送时询问"); err != nil {
 				t.Fatal(err)
@@ -252,8 +324,8 @@ func TestSnippetRunDialogPrefillsPresetsAndBlocksInvalidValues(t *testing.T) {
 	state := &snippetRunState{command: command, label: "Web", system: snippet.OSDefault, skip: false}
 	a := &app{online: true, appTerminals: appTerminals{sessions: []*session{{name: "Web"}}}}
 	a.fillSnippetValues(state)
-	a.prompt = promptState{open: true, snippet: state, target: state.label}
-	tt := ui.NewTester(a.promptView, 560, 560)
+	a.snippetRun = state
+	tt := ui.NewTester(a.snippetRunDialog, 560, 560)
 	if !tt.HasText("kill -9 4242") {
 		t.Fatal("preview did not use the presets", tt.Texts())
 	}
@@ -276,7 +348,7 @@ func TestSnippetRunDialogPrefillsPresetsAndBlocksInvalidValues(t *testing.T) {
 	if err := tt.Click("发送并执行"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(state.error, "需要整数") || !a.prompt.open {
+	if !strings.Contains(state.error, "需要整数") || a.snippetRun == nil {
 		t.Fatal("invalid value was executed or lost its explanation", state.error)
 	}
 	state.values[0] = "15"
@@ -289,8 +361,12 @@ func TestSnippetRunDialogPrefillsPresetsAndBlocksInvalidValues(t *testing.T) {
 	if err := tt.Click("发送并执行"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(state.error, "原终端已关闭") || !a.prompt.open {
+	if !strings.Contains(state.error, "原终端已关闭") || a.snippetRun == nil {
 		t.Fatal("a closed terminal was treated as a successful send", state.error)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if a.snippetRun != nil || tt.HasText("发送常用命令对话框") {
+		t.Fatal("Escape did not dismiss the send dialog after validation failed")
 	}
 }
 
@@ -307,14 +383,29 @@ func TestSnippetEditorTypingAPlaceholderCreatesItsInput(t *testing.T) {
 	if a.snippetForm.Body != "sudo apt upgrade -y $1" || len(a.snippetForm.Args) != 1 {
 		t.Fatal("typing a placeholder did not create its parameter", a.snippetForm)
 	}
-	if !tt.HasText("参数") || !tt.HasText("$1") || !tt.HasText("发送时填写") {
+	if !tt.HasText("共享参数") || !tt.HasText("$1") || !tt.HasText("发送时填写") {
 		t.Fatal("the parameter row is not visible", tt.Texts())
+	}
+	if err := tt.Click("参数 1 发送时"); err != nil {
+		t.Fatal(err)
+	}
+	if a.snippetForm.Args[0].SkipPrompt {
+		t.Fatal("opening the dropdown changed its value")
+	}
+	if err := tt.Click("使用固定值"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.snippetForm.Args[0].SkipPrompt {
+		t.Fatal("choosing fixed mode did not use the default")
+	}
+	if err := tt.Click("参数 1 发送时"); err != nil {
+		t.Fatal(err)
 	}
 	if err := tt.Click("发送时填写"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.snippetForm.Args[0].SkipPrompt {
-		t.Fatal("unchecking the prompt did not use the default")
+	if a.snippetForm.Args[0].SkipPrompt {
+		t.Fatal("the parameter did not return to prompted mode")
 	}
 }
 
@@ -324,13 +415,13 @@ func TestSnippetEditorDetectsPlaceholdersOnDemandAndKeepsSystemVariants(t *testi
 	a.snippetForm.Name = "更新"
 	a.snippetForm.Body = "sudo apt upgrade -y $1"
 	tt := ui.NewTester(a.snippetDialog, 700, 720)
-	if tt.HasText("参数") {
+	if tt.HasText("共享参数") {
 		t.Fatal("opening a command created parameter rows before any body edit")
 	}
 	if err := tt.Click("识别占位符"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("参数") || !tt.HasText("$1") || !tt.HasText("文本") {
+	if !tt.HasText("共享参数") || !tt.HasText("$1") || !tt.HasText("文本") {
 		t.Fatal("placeholder did not create a parameter row", tt.Texts())
 	}
 	if err := tt.Click("选择分类"); err != nil {

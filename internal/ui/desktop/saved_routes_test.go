@@ -8,6 +8,7 @@ import (
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/broker"
 	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/model/proxyconfig"
 )
 
 func TestSavedRouteQuickCreateSelectEditPreservesPassword(t *testing.T) {
@@ -153,5 +154,28 @@ func TestSavedRouteSettingsCategoryAndMissingSelection(t *testing.T) {
 	tt = ui.NewTester(a.connectionNetworkForm, 700, 700)
 	if !tt.HasText("线路不可用，请重新选择") {
 		t.Fatal("missing route appeared as direct", tt.Texts())
+	}
+}
+
+func TestSavedRouteInlineImportedProfileCanSwitchToBasic(t *testing.T) {
+	a := &app{}
+	a.newConnection()
+	nodes, err := proxyconfig.Import("anytls://synthetic-inline@proxy.invalid:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := nodes[0]
+	a.form.Network.Proxy = connectcfg.Proxy{Mode: n.Kind, Address: n.Address, Config: n.Config}
+	tt := ui.NewTester(a.connectionCustomNetwork, 820, 950)
+	if !tt.HasText(n.Address) || tt.HasText("代理密码") || tt.HasText(proxyconfig.CoreRequiredMessage) == proxyconfig.CoreAvailable {
+		t.Fatal("inline node preview does not match available protocols", tt.Texts())
+	}
+	for _, label := range []string{"网络代理选择", "SOCKS5"} {
+		if err := tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a.form.Network.Proxy != (connectcfg.Proxy{Mode: "socks5"}) || !a.connection.replaceProxy {
+		t.Fatal("changing protocol retained old proxy settings")
 	}
 }

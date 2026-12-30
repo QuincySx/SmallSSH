@@ -32,11 +32,11 @@ func validateFields(op Operation) error {
 	case "tunnel":
 		remaining.Tunnel = connectcfg.Tunnel{}
 	case "exec":
-		remaining.Command = ""
+		remaining.Command, remaining.UnlockIntent = "", ""
 	case "shell":
 		remaining.ServerStatus = false
 	case "grant":
-		remaining.Grant, remaining.PathProtection = GrantScope{}, false
+		remaining.Grant, remaining.PathProtection, remaining.UnlockIntent = GrantScope{}, false, ""
 	case "list", "get", "file-info", "remove":
 		remaining.Path = ""
 	case "mkdir", "chmod":

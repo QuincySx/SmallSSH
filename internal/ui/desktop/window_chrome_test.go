@@ -20,7 +20,7 @@ func TestMainWindowOptionsTitleBar(t *testing.T) {
 				t.Fatalf("%s background=%v: unexpected window options: %+v", goos, background, opts)
 			}
 			if goos == "darwin" {
-				if opts.TrafficLightPosition == nil || *opts.TrafficLightPosition != (mygo.Point{X: 16, Y: 17}) {
+				if opts.TrafficLightPosition == nil || *opts.TrafficLightPosition != (mygo.Point{X: 12, Y: 15}) {
 					t.Fatal("native window controls lost their inset", opts.TrafficLightPosition)
 				}
 			} else if opts.TrafficLightPosition != nil {
@@ -90,7 +90,7 @@ func TestWindowChromeLockedAndZeroTitleBar(t *testing.T) {
 	a := fileFollowDemo()
 	tt := ui.NewTester(a.view, 560, 900)
 	header, ok := tt.Find("全局导航栏")
-	if !ok || header.H != 48 {
+	if !ok || header.H != workspaceTitleBarHeight {
 		t.Fatal("default header height changed", header)
 	}
 	locked := &app{create: true}

@@ -180,7 +180,7 @@ func TestProductionWorkspaceSnapshotsWithoutWindows(t *testing.T) {
 					width, height = 900, 680
 					view = a.editorWindowView
 					if screen == "editor-loading" {
-						a.editorRead = &fileReadState{endpoint: "a", name: a.editPath, loading: true, editor: a.edit, cancel: func() {}}
+						a.editorRead = &fileReadState{target: fileTarget{host: "a"}, name: a.editPath, loading: true, editor: a.edit, cancel: func() {}}
 					}
 				case "ports":
 					p := portsApp()

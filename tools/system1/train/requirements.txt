@@ -1,0 +1,2 @@
+# Pinned for Apple Silicon local System1 smoke/full LoRA. Install into build/system1/.venv only.
+mlx-lm==0.30.5

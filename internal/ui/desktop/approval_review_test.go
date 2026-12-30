@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
+	"sshclient/internal/core/auditlog"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/platform/systemauth"
 )
@@ -19,6 +20,68 @@ func reviewFixture(permission string) (*app, approval.Request) {
 	a := &app{appConnections: appConnections{connections: []vault.Summary{{ID: "fixture", Name: "个人服务器"}}}}
 	r := approval.Request{ID: "offline-review-fixture", Status: "pending", Expires: time.Date(2026, 10, 21, 12, 5, 0, 0, time.UTC), Operation: approval.Operation{Host: "fixture", Endpoint: "deploy@192.0.2.10:22", HostFingerprint: "SHA256:OFFLINE_FIXTURE", Client: "我的 AI 助手", Kind: "grant", Grant: approval.GrantScope{PublicKey: base64.RawURLEncoding.EncodeToString(key), Permission: permission, LifetimeSeconds: 7200, IdleSeconds: 900}}}
 	return a, r
+}
+
+func TestApprovalPromptNarrowReviewAboveDecisions(t *testing.T) {
+	t.Setenv("MYGO_LOCALE", "en")
+	for _, variant := range []string{"scoped", "command", "context"} {
+		t.Run(variant, func(t *testing.T) {
+			a, r := reviewFixture("guarded")
+			a.authStatus = systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}
+			if variant == "scoped" {
+				r.Operation.Grant.ReadRoot, r.Operation.Grant.WriteRoot = "/srv/project", "/srv/project"
+			} else {
+				r.ParentID = "offline-session"
+				r.Operation.Kind, r.Operation.Grant = "exec", approval.GrantScope{}
+				r.Operation.Command = "systemctl restart nginx"
+				if variant == "context" {
+					r.Operation.Command = "systemctl status nginx --no-pager --full --lines 10"
+					r.ContextRisk = &approval.ContextRiskSummary{Reason: "This operation needs additional review", Brief: "Review the attached steps", RelatedSteps: []int{1, 2}, Patterns: []string{"exfiltration_chain"}}
+				}
+			}
+			for _, password := range []bool{false, true} {
+				state := &approvalPromptState{passwordMode: password}
+				tt := ui.NewTester(func(c *ui.Context) {
+					a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {})
+				}, 380, a.approvalPromptHeight(r, state))
+				tt.SetLocale("en")
+				fact, control := r.Operation.Command, "Touch ID"
+				if password {
+					control = tr(nil, "保险库主密码")
+				}
+				if variant == "scoped" {
+					_, _, fact = approvalPermission(r)
+					control = tr(nil, "最长授权")
+				}
+				body, found := tt.Find(fact)
+				footer, visible := tt.Find(control)
+				if !found || !visible || body.H < 12 || body.Y < 0 || body.Y+body.H > footer.Y {
+					t.Fatalf("password=%t: %q %v clipped by %q %v", password, fact, body, control, footer)
+				}
+			}
+		})
+	}
+}
+
+func TestApprovalLiteralUsesEqualCharacterWidths(t *testing.T) {
+	values := []string{"iiii", "WWWW", "0O1l"}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Row(c).Children(func() {
+			for _, value := range values {
+				reviewLiteral(c, value).FontSize(16)
+			}
+		})
+	}, 320, 80)
+	tt.Frame()
+	first, ok := tt.Find(values[0])
+	if !ok || first.W <= 0 {
+		t.Fatal("missing review text", first)
+	}
+	for _, value := range values[1:] {
+		if rect, ok := tt.Find(value); !ok || rect.W != first.W {
+			t.Fatalf("review text %q width %v, want %v", value, rect.W, first.W)
+		}
+	}
 }
 
 func TestApprovalSurfacesHaveOneAllowAndRefuseControl(t *testing.T) {
@@ -69,16 +132,14 @@ func TestApprovalPromptKeepsFourFactsAndDecisionsVisible(t *testing.T) {
 					state := &approvalPromptState{}
 					tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {}) }, width, height)
 					tt.SetDark(dark)
-					for _, label := range []string{approvalQuestion(nil, r, r.Operation.Client), "个人服务器", r.Operation.Endpoint, "最长 2 小时 · 闲置 15 分钟 后失效", r.Operation.Grant.PairingCode(), "拒绝"} {
+					for _, label := range []string{approvalQuestion(nil, r, r.Operation.Client), "个人服务器", r.Operation.Endpoint, "2 小时", "15 分钟", "拒绝"} {
 						bounds, ok := tt.Find(label)
 						if !ok || bounds.X < 0 || bounds.Y < 0 || bounds.X+bounds.W > float32(width)+1 || bounds.Y+bounds.H > float32(height) {
 							t.Fatal("key decision is clipped", permission, width, dark, label, bounds)
 						}
 					}
-					code, _ := tt.Find(r.Operation.Grant.PairingCode())
-					deny, _ := tt.Find("拒绝")
-					if code.H < 16 || code.Y+code.H > deny.Y {
-						t.Fatal("pairing code lost emphasis or overlapped the decision row", code, deny)
+					if tt.HasText(r.Operation.Grant.PairingCode()) {
+						t.Fatal("pairing code visible before opening details")
 					}
 					if _, ok := tt.Find("取消"); ok {
 						t.Fatal("a cancel button duplicated the refusal")
@@ -86,8 +147,8 @@ func TestApprovalPromptKeepsFourFactsAndDecisionsVisible(t *testing.T) {
 					if tt.HasText(r.Operation.HostFingerprint) || tt.HasText(r.ID) {
 						t.Fatal("protocol diagnostics cluttered the initial decision")
 					}
-					if _, ok := tt.Find("名称由申请端提供，请核对配对码"); !ok {
-						t.Fatal("self-reported caller lacked a pairing cue")
+					if _, ok := tt.Find("名称由申请端提供，未经身份验证"); !ok {
+						t.Fatal("self-reported caller was not identified")
 					}
 					if permission == "read" && !tt.HasText("只读访问") || permission == "full" && !tt.HasText("完整控制") {
 						t.Fatal("scope boundary was hidden")
@@ -187,19 +248,17 @@ func TestApprovalPromptSwitchesAuthenticationWithoutRetainingPassword(t *testing
 		if systemAttempts != 0 || passwordAttempts != 0 || !state.passwordMode || state.busy || cancelled != 1 {
 			t.Fatal("default action did not expand password and cancel system attempt", enter, cancelled)
 		}
-		for _, label := range []string{"保险库主密码", "触控 ID", r.Operation.Grant.PairingCode(), "允许「我的 AI 助手」只读访问这台服务器？"} {
+		for _, label := range []string{"保险库主密码", "触控 ID", "允许「我的 AI 助手」只读访问这台服务器？"} {
 			b, ok := tt.Find(label)
 			if !ok || b.Y < 0 || b.Y+b.H > 620 {
-				t.Fatal("fallback hid a decision or pairing code", label, b)
+				t.Fatal("fallback hid a decision control", label, b)
 			}
 		}
 		input, _ := tt.Find("保险库主密码")
 		fingerprint, _ := tt.Find("触控 ID")
-		eye, eyeVisible := tt.Find("保险库主密码明文显示")
-		if !eyeVisible || fingerprint.W != 40 || fingerprint.H != 40 ||
-			input.X+input.W > eye.X+1 || eye.X+eye.W > fingerprint.X ||
-			fingerprint.Y+fingerprint.H/2 < input.Y || fingerprint.Y+fingerprint.H/2 > input.Y+input.H {
-			t.Fatal("the Touch ID button is not at the end of the password field", input, eye, fingerprint)
+		if tt.HasText("保险库主密码明文显示") || fingerprint.W != 40 || fingerprint.H != 40 ||
+			fingerprint.X-(input.X+input.W) != 1 || fingerprint.Y+fingerprint.H/2 < input.Y || fingerprint.Y+fingerprint.H/2 > input.Y+input.H {
+			t.Fatal("expected password, one-point divider and full Touch ID slot", input, fingerprint)
 		}
 		tt.Type("synthetic-fallback-password")
 		tt.Key(0, ui.KeyEnter)
@@ -280,7 +339,7 @@ func TestNarrowApprovalCenterSelectsExactRequestAndClearsPassword(t *testing.T) 
 	if err := tt.Click("选择授权请求"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt.Click("2. 我的 AI 助手 · 服务器操作会话授权"); err != nil {
+	if err := tt.Click("2. 自报 · 我的 AI 助手 · 服务器操作会话授权"); err != nil {
 		t.Fatal(err)
 	}
 	if a.selectedRequest != second.ID || a.ownerPass != "" || !tt.HasText(second.Operation.Endpoint) || tt.HasText(first.Operation.Endpoint) {
@@ -342,7 +401,7 @@ func TestSystemApprovalReasonNamesAccessAndServerWithoutClaimedIdentity(t *testi
 	}
 }
 
-func TestScopedRootsAndReadProtectionAreVisibleInBothReviewSurfaces(t *testing.T) {
+func TestScopedRootsAndReadProtectionAreVisibleInReviewSurfaces(t *testing.T) {
 	a, r := reviewFixture("read")
 	r.Operation.PathProtection = true
 	if _, _, caution := approvalPermission(r); caution != "保护路径不可读取；其余路径仍受账户权限限制" {
@@ -352,39 +411,54 @@ func TestScopedRootsAndReadProtectionAreVisibleInBothReviewSurfaces(t *testing.T
 	if got := approvalAuthReason(r); got != "服务器操作授权 · 允许限定目录访问 · deploy@192.0.2.10:22" {
 		t.Fatal("OS prompt overstated scoped access", got)
 	}
-	for _, compact := range []bool{false, true} {
-		tt := ui.NewTester(func(c *ui.Context) {
-			if compact {
-				a.compactApprovalReview(c, r)
-			} else {
-				requestReview(c, r)
-			}
-		}, 540, 1100)
-		for _, text := range []string{"限定目录访问", "读取根目录", "/srv/project", "写入根目录", "不开放", "不含命令、终端、状态采样或容器日志"} {
+	a.requests = []approval.Request{r}
+	locked, _ := reviewFixture("read")
+	g := pendingLockedFixture()
+	g.Scope = r.Operation.Grant
+	locked.lockedGrant = &initialGrantReview{info: g}
+	state := &approvalPromptState{}
+	for _, surface := range []struct {
+		name  string
+		view  func(*ui.Context)
+		width int
+	}{
+		{"center", a.approvalView, 1000},
+		{"prompt", func(c *ui.Context) { a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {}) }, 420},
+		{"locked", locked.lockedView, 560},
+	} {
+		tt := ui.NewTester(surface.view, surface.width, 1100)
+		expected := []string{"读取根目录", "/srv/project", "写入根目录", "不开放"}
+		if surface.name == "prompt" {
+			expected = append(expected, "仅开放授权目录内的文件操作")
+		} else {
+			expected = append(expected, "限定目录访问")
+		}
+		// The locked vault cannot yet report the server's protection policy.
+		if surface.name != "locked" {
+			expected = append(expected, "不含命令、终端、状态采样或容器日志")
+		}
+		for _, text := range expected {
 			if !tt.HasText(text) {
-				t.Fatal("scope detail missing", compact, text, tt.Texts())
+				t.Fatal("scope detail missing", surface.name, text, tt.Texts())
 			}
 		}
 	}
 }
 
-func TestScopedPromptKeepsRootsPairingAndDecisionVisible(t *testing.T) {
+func TestScopedPromptKeepsRootsVisibleAndDisclosesPairingCode(t *testing.T) {
 	for _, width := range []int{380, 420} {
 		a, r := reviewFixture("full")
 		r.Operation.Grant.ReadRoot, r.Operation.Grant.WriteRoot = "/srv/read", "/srv/write"
 		a.authStatus = systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}
 		tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, &approvalPromptState{}, func(bool, bool) {}, func() {}) }, width, approvalWindowHeight)
-		if err := tt.Click("详情"); err != nil {
-			t.Fatal(err)
-		}
 		footer, ok := tt.Find("拒绝")
 		if !ok {
 			t.Fatal("authentication missing")
 		}
-		for _, label := range []string{"/srv/read", "/srv/write", r.Operation.Grant.PairingCode()} {
+		for _, label := range []string{"/srv/read", "/srv/write"} {
 			b, ok := tt.Find(label)
 			if !ok || b.H < 11 || b.Y < 0 || b.Y+b.H > footer.Y {
-				t.Fatal("scope or pairing clipped by authentication", width, label, b, footer)
+				t.Fatal("scope clipped by authentication", width, label, b, footer)
 			}
 		}
 		for _, label := range []string{"拒绝"} {
@@ -392,6 +466,16 @@ func TestScopedPromptKeepsRootsPairingAndDecisionVisible(t *testing.T) {
 			if !ok || b.Y+b.H > float32(approvalWindowHeight) {
 				t.Fatal("decision clipped", width, label, b)
 			}
+		}
+		code := r.Operation.Grant.PairingCode()
+		if tt.HasText(code) {
+			t.Fatal("pairing code shown before opening details")
+		}
+		if err := tt.Click("详情"); err != nil || !tt.HasText(code) {
+			t.Fatal("details missing reviewed pairing code", err, tt.Texts())
+		}
+		if err := tt.Click("详情"); err != nil || tt.HasText(code) {
+			t.Fatal("closing details did not hide the code", err)
 		}
 	}
 }
@@ -404,12 +488,6 @@ func TestOwnerChoosesSessionDurationInThePrompt(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		a.approvalPrompt(c, r, state, func(bool, bool) {}, func() {})
 	}, 420, 620)
-	if tt.HasText("授权时长") {
-		t.Fatal("duration editor started expanded")
-	}
-	if err := tt.Click("更改"); err != nil {
-		t.Fatal(err)
-	}
 	if _, ok := tt.Find("授权时长"); !ok {
 		t.Fatal("duration choice missing", tt.Texts())
 	}
@@ -420,13 +498,14 @@ func TestOwnerChoosesSessionDurationInThePrompt(t *testing.T) {
 	if state.chosenLifetime(r) != 6*3600 {
 		t.Fatal("a non-standard request should start at six hours", state.chosenLifetime(r))
 	}
-	state.lifetime = 24 * 3600
-	tt.Frame()
-	if err := tt.Click("收起"); err != nil {
+	if err := tt.Click("授权时长"); err != nil {
 		t.Fatal(err)
 	}
-	if tt.HasText("授权时长") || !tt.HasText("最长 24 小时") {
-		t.Fatal("the review did not follow the chosen duration", tt.Texts())
+	if err := tt.Click("24 小时"); err != nil {
+		t.Fatal(err)
+	}
+	if state.chosenLifetime(r) != 24*3600 || !tt.HasText("24 小时") {
+		t.Fatal("selected duration was not applied", tt.Texts())
 	}
 	// The owner's own choice needs no second confirmation.
 	if _, ok := tt.Find("允许超过 6 小时"); ok {
@@ -456,5 +535,33 @@ func TestOneShotRequestsDoNotOfferADuration(t *testing.T) {
 	}, 420, 620)
 	if _, ok := tt.Find("授权时长"); ok {
 		t.Fatal("a one-shot command offered a session duration")
+	}
+}
+
+func TestProcessIdentityAcrossApprovalSurfaces(t *testing.T) {
+	a, r := reviewFixture("guarded")
+	r.Peer = approval.Peer{PID: 42, Path: "/fixture/" + strings.Repeat("directory/", 10) + "smallssh", Bundle: "fixture.cli", CodeID: "cdhash:fixture", Instance: "fixture-instance"}
+	e := auditlog.Event{Client: r.Operation.Client, PeerPID: r.Peer.PID, Executable: r.Peer.Path, ExecutableID: r.Peer.CodeID, Bundle: r.Peer.Bundle, ProcessInstance: r.Peer.Instance}
+	if peerName(r) != "smallssh" || grantApplicant(r) != "smallssh" || historyApplicant(e) != "smallssh" {
+		t.Fatal("conflicting caller names")
+	}
+	center := ui.NewTester(func(c *ui.Context) { requestReview(c, r) }, 800, 1100)
+	if !center.HasText("smallssh") || center.HasText(r.Operation.Client) {
+		t.Fatal(center.Texts())
+	}
+	if err := center.Click("技术详情"); err != nil {
+		t.Fatal(err)
+	}
+	history := ui.NewTester(func(c *ui.Context) { a.approvalHistoryDetail(c, e) }, 800, 1100)
+	for _, view := range []*ui.Tester{center, history} {
+		for _, label := range []string{r.Peer.Path, r.Peer.CodeID, r.Peer.Bundle, "签名指纹", "自报名称", r.Operation.Client} {
+			if !view.HasText(label) {
+				t.Fatal("missing identity field", label, view.Texts())
+			}
+		}
+	}
+	e.Executable = "/usr/bin/ssh\x00/fixture/Launcher"
+	if historyApplicant(e) != e.Bundle {
+		t.Fatal("legacy ancestry displayed as the signing process")
 	}
 }

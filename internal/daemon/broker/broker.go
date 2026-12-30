@@ -18,6 +18,7 @@ import (
 	"sshclient/internal/core/ownercap"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/daemon/system1judge"
 	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/protocol"
@@ -60,6 +61,9 @@ type Server struct {
 
 	identityMu    sync.Mutex
 	identityAgent identityController
+
+	// system1 is the optional local GGUF judge (nil unless explicitly enabled).
+	system1 *system1judge.Adapter
 }
 
 // workspaceStore owns the decrypted vault. mu serializes saved-config writes
@@ -241,6 +245,12 @@ func openSessionWithRelease(dir string, v *vault.Session, now func() time.Time, 
 	// Only an authenticated owner session can publish initial trust. Existing
 	// different anchors remain untouched and require explicit owner repair.
 	_ = localipc.PairBroker(dir, publicKeyPin, false)
+	if adapter, err := system1judge.MountIfEnabled(s, system1judge.ConfigFromEnv(), system1judge.Options{}); err != nil {
+		// Misconfigured enable must not brick unlock; leave judge unset (fail closed to rules).
+		_ = err
+	} else {
+		s.system1 = adapter
+	}
 	s.startPackagedIdentityAgent()
 	s.wg.Add(2)
 	go s.serve()
@@ -333,6 +343,10 @@ func (s *Server) Close() {
 		s.engine.roots.clear()
 		s.cancel()
 		s.closeIdentityAgent()
+		if s.system1 != nil {
+			s.system1.Close()
+			s.system1 = nil
+		}
 		s.listener.Close()
 		if s.auth.registry != nil {
 			s.auth.registry.Close()
@@ -390,7 +404,7 @@ func (s *Server) handleMessage(w *localipc.Wire, q Message, channel *callerChann
 // Authorization state transitions use the transport-free controlMessage path.
 func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) (result Message, resultErr error) {
 	if !s.ownerQuery(q, channel) {
-		return Message{}, s.recordAuthorityFailure(managementAttempt(q), "", "owner_required", approval.ErrDenied)
+		return Message{}, s.ownerRequiredFailure(q, channel)
 	}
 	ctx, cancel := context.WithTimeout(channel.ctx, 8*time.Second)
 	// A disconnect cancels the unauthenticated probe too. The handler loop is
@@ -399,12 +413,16 @@ func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) 
 	watching := make(chan struct{})
 	go func() { defer close(watching); localipc.WatchDisconnect(ctx, channel.conn, cancel) }()
 	defer func() { cancel(); <-watching }()
+	var algorithm string
 	network := connectcfg.Network{}
 	if q.Network != nil {
 		network = *q.Network
 	}
 	if q.ID != "" {
 		if saved, err := s.store.vault.Profile(q.ID); err == nil {
+			if saved.Host == q.Target && saved.Port == q.Port && saved.Fingerprint == q.ExpectedFingerprint {
+				algorithm = saved.HostKeyAlgorithm
+			}
 			if q.Network == nil {
 				network = saved.Network
 			}
@@ -463,6 +481,7 @@ func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) 
 		if q.ExpectedFingerprint == "" {
 			return Message{}, errors.New("请先保存并核对目标主机指纹")
 		}
+		route[0].HostKeyAlgorithm = algorithm
 		route[0].Host, route[0].Port, route[0].Fingerprint = q.Target, q.Port, q.ExpectedFingerprint
 		measured, e := sshconn.MeasureRoutes(ctx, route)
 		return Message{RouteMeasurements: measured}, e

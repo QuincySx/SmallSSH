@@ -138,6 +138,9 @@ func (a *app) approvalAuth(host *mygo.Window) *systemauth.Service {
 			return a.settingsAuth
 		}
 	}
+	if host != nil && (host == a.unlockPanel || host == a.approvalWin) {
+		return systemauth.New(host.NativeHandle())
+	}
 	return a.auth
 }
 

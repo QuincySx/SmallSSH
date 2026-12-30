@@ -105,7 +105,7 @@
                   <p data-name="时间" class="type-native-hint text-muted">11-19 13:36:58</p>
                 </div>
                 <div data-name="服务器与申请方" class="flex flex-row items-center gap-field-inline w-full">
-                  <p data-name="服务器" class="flex-1 min-w-0 type-native-small text-text">SHA256:abcdefghijklm…</p>
+                  <p data-name="服务器" class="flex-1 min-w-0 type-path text-text">SHA256:abcdefghijklm…</p>
                   <p data-name="申请方" class="flex-1 min-w-0 type-native-small text-muted">ssh</p>
                 </div>
                 <div data-name="内容与结果" class="flex flex-row items-center gap-field-inline w-full">
@@ -162,32 +162,32 @@
                 <div data-name="命令内容" class="flex flex-row items-center gap-space-sm w-full h-fit p-field-inline bg-canvas rounded-segment">
                   <p data-name="命令" class="w-full type-audit-command text-text">uname -a</p>
                 </div>
-                <div data-name="调用应用" class="flex flex-row items-start gap-space-md w-full">
-                  <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">调用应用</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">/Applications/Offline QA.app/Contents/MacOS/Offline QA</p>
+                <div data-name="进程路径" class="flex flex-row items-start gap-space-md w-full">
+                  <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">进程路径</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">/Applications/Offline QA.app/Contents/MacOS/Offline QA</p>
                 </div>
-                <div data-name="映像标识" class="flex flex-row items-start gap-space-md w-full">
-                  <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">映像标识</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">synthetic-image</p>
+                <div data-name="签名指纹" class="flex flex-row items-start gap-space-md w-full">
+                  <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">签名指纹</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">cdhash:00112233445566778899aabbccddeeff00112233</p>
                 </div>
                 <div data-name="进程" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">进程</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">1234 · synthetic-instance</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">1234 · synthetic-instance</p>
                 </div>
                 <div data-name="连接地址" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">连接地址</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">ops@192.0.2.10:22</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">ops@192.0.2.10:22</p>
                 </div>
                 <div data-name="关联授权" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">关联授权</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">offline-grant</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">offline-grant</p>
                 </div>
                 <div data-name="查看关联记录" class="flex flex-row items-center gap-space-sm  h-control justify-center px-native-button-inline rounded-control bg-native-quiet w-full">
                   <p data-name="文字" class="type-native-copy text-text">查看关联记录</p>
                 </div>
                 <div data-name="记录摘要" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">记录摘要</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">synthetic-record-hash</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">synthetic-record-hash</p>
                 </div>
                 <div data-name="授权来源" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">授权来源</p>
@@ -195,11 +195,11 @@
                 </div>
                 <div data-name="请求 ID" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">请求 ID</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">offline-operation</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">offline-operation</p>
                 </div>
                 <div data-name="操作摘要" class="flex flex-row items-start gap-space-md w-full">
                   <p data-name="名称" class="w-audit-fact-label shrink-0 type-native-small text-muted">操作摘要</p>
-                  <p data-name="值" class="flex-1 min-w-0 type-native-copy text-text">synthetic-operation-hash</p>
+                  <p data-name="值" class="flex-1 min-w-0 type-review-value text-text">synthetic-operation-hash</p>
                 </div>
               </div>
             </div>

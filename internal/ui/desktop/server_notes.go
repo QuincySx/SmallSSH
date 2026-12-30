@@ -77,6 +77,12 @@ func (a *app) openServerNotes(id string) {
 		a.status = tr(nil, "请先选择服务器")
 		return
 	}
+	if pending := a.backgroundNotes[id]; pending != nil {
+		delete(a.backgroundNotes, id)
+		pending.detached = a.toolsWindowFocused()
+		a.serverNotes = pending
+		return
+	}
 	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), target.ID, connectcfg.RouteSelection{}))
 	s := &serverNotesState{target: target, ctx: ctx, cancel: cancel, generation: a.epoch.Load(), loading: true, detached: a.toolsWindowFocused()}
 	a.serverNotes = s
@@ -119,13 +125,17 @@ func (a *app) retryServerNotes(s *serverNotesState) {
 	a.loadServerNotes(s, owner, s.target.ID)
 }
 
+func (s *serverNotesState) discardDraft() {
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.draft, s.original = vault.ServerNote{}, vault.ServerNote{}
+	s.summarySource, s.detailsSource, s.summary, s.details = "", "", "", ""
+}
+
 func (a *app) closeServerNotes() {
 	if s := a.serverNotes; s != nil {
-		if s.cancel != nil {
-			s.cancel()
-		}
-		s.draft, s.original = vault.ServerNote{}, vault.ServerNote{}
-		s.summarySource, s.detailsSource, s.summary, s.details = "", "", "", ""
+		s.discardDraft()
 		a.serverNotes = nil
 	}
 }
@@ -145,7 +155,15 @@ func (a *app) cancelNotesScan(s *serverNotesState) {
 }
 
 func (a *app) requestCloseNotes(s *serverNotesState) {
+	if a.serverNotes != s {
+		return
+	}
 	if s.saving {
+		if a.backgroundNotes == nil {
+			a.backgroundNotes = make(map[string]*serverNotesState)
+		}
+		a.backgroundNotes[s.target.ID] = s
+		a.serverNotes = nil
 		return
 	}
 	if s.scanCancel != nil {
@@ -178,7 +196,7 @@ func (a *app) serverNotesDialog(c *ui.Context) {
 		height = 480
 	}
 	components.Dialog(c, &open, components.DialogOptions{Title: title, Target: s.target.Name, Width: 560, Height: height,
-		Close: func() { a.requestCloseNotes(s) }, CloseDisabled: s.saving}, func() {
+		Close: func() { a.requestCloseNotes(s) }}, func() {
 		if s.discard {
 			ui.Text(c, tr(c, "手写备注和新生成的概览尚未保存。")).FillWidth()
 			return
@@ -229,7 +247,7 @@ func (a *app) serverNotesDialog(c *ui.Context) {
 			}
 			return
 		}
-		if components.Button(c, tr(c, "关闭")).Disabled(s.saving).Clicked() {
+		if components.Button(c, tr(c, "关闭")).Clicked() {
 			a.requestCloseNotes(s)
 		}
 		if s.loadError != "" && components.Button(c, tr(c, "重试读取"), components.ButtonOptions{Variant: components.Quiet}).Clicked() {
@@ -260,15 +278,24 @@ func (a *app) saveServerNotes(s *serverNotesState) {
 		defer cancel()
 		err := cli.SaveServerNote(ctx, targetID, note, owner)
 		a.postUI(func() {
-			if !a.notesCurrent(s) {
+			hidden := a.backgroundNotes[targetID] == s
+			if !a.notesCurrent(s) && !hidden {
 				return
 			}
 			s.saving = false
 			if err != nil {
 				s.error = err.Error()
+				if hidden {
+					a.status = reviewText(s.target.Name) + " · " + tr(nil, "保存备注") + " · " + reviewText(s.error)
+				}
 				return
 			}
-			a.closeServerNotes()
+			if hidden {
+				delete(a.backgroundNotes, targetID)
+				s.cancel()
+			} else {
+				a.closeServerNotes()
+			}
 		})
 	}()
 }

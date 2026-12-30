@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
+	"sshclient/docs/design"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/operationrisk"
 	"sshclient/internal/ui/desktop/components"
@@ -12,12 +14,28 @@ import (
 // Keep the decision separate from protocol diagnostics. Caller labels remain
 // visibly self-reported; only the pairing fingerprint identifies a grant key.
 func reviewRow(c *ui.Context, label, value string) {
+	reviewValueRow(c, label, value, ui.Text)
+}
+
+func reviewLiteral(c *ui.Context, value string) ui.Element {
+	return styleReviewLiteral(ui.Text(c, value))
+}
+
+func styleReviewLiteral(text ui.Element) ui.Element {
+	return text.Font("JetBrains Mono, monospace").FontFeatures("liga=0", "calt=0")
+}
+
+func reviewLiteralRow(c *ui.Context, label, value string) {
+	reviewValueRow(c, label, value, reviewLiteral)
+}
+
+func reviewValueRow(c *ui.Context, label, value string, text func(*ui.Context, string) ui.Element) {
 	if value == "" {
 		return
 	}
 	ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, label).Width(76).Shrink(0).FontSize(12).TextColor(c.Theme().TextMuted)
-		ui.Text(c, reviewText(value)).Grow(1).MinWidth(0).Selectable().FontSize(13)
+		text(c, reviewText(value)).Grow(1).MinWidth(0).Selectable().FontSize(13)
 	})
 }
 
@@ -146,7 +164,7 @@ func requestReview(c *ui.Context, r approval.Request, serverNames ...string) {
 // requestReviewWithLifetime shows the duration the owner is about to grant,
 // rather than the one the caller suggested.
 func requestReviewWithLifetime(c *ui.Context, r approval.Request, lifetime int, serverNames ...string) {
-	requestReviewWithTerms(c, r, lifetime, 0, true, serverNames...)
+	requestReviewWithTerms(c, r, lifetime, 0, serverNames...)
 }
 
 func grantTermsText(c *ui.Context, lifetime, idle int) string {
@@ -156,30 +174,22 @@ func grantTermsText(c *ui.Context, lifetime, idle int) string {
 	return fmt.Sprintf(tr(c, "最长 %s · 闲置 %s 后失效"), grantDuration(lifetime), grantDuration(idle))
 }
 
-func requestReviewWithTerms(c *ui.Context, r approval.Request, lifetime, idle int, showPairing bool, serverNames ...string) {
+func requestReviewWithTerms(c *ui.Context, r approval.Request, lifetime, idle int, serverNames ...string) {
 	op := r.Operation
-	panel := ui.Column(c).Key(r.ID).FillWidth().MinWidth(0).Gap(16)
+	panel := ui.Column(c).Key(r.ID).FillWidth().MinWidth(0).Gap(12)
 	details := ui.Local(panel, "details", func() bool { return false })
 	panel.Children(func() {
-		ui.Text(c, approvalHeading(r)).FontSize(22).Bold().FillWidth()
-		ui.Column(c).FillWidth().MinWidth(0).Gap(14).Children(func() {
-			caller := op.Client
-			if r.OwnerIssued {
-				caller = tr(c, "本机所有者")
-			}
+		ui.Text(c, approvalHeading(r)).FontSize(design.TypeSize("type-approval-review-title")).Bold().FillWidth()
+		ui.Column(c).FillWidth().MinWidth(0).Padding(12).Gap(12).Radius(12).Background(c.Theme().Surface).Border(1, c.Theme().Border).Children(func() {
 			ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tr(c, "申请方")).Width(76).Shrink(0).FontSize(12).TextColor(c.Theme().TextMuted)
 				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					ui.Text(c, reviewText(caller)).FillWidth().Selectable().FontSize(15).Bold()
+					ui.Text(c, peerName(r)).FillWidth().Selectable().FontSize(15).Bold()
 					if r.Peer.Bundle != "" {
-						ui.Text(c, reviewText(r.Peer.Bundle)).FillWidth().Selectable().FontSize(12)
+						reviewLiteral(c, reviewText(r.Peer.Bundle)).FillWidth().Selectable().FontSize(12)
 					}
-					if !r.OwnerIssued {
-						note := tr(c, "自报名称 · 未验证软件身份")
-						if op.Kind == "grant" {
-							note = tr(c, "自报名称 · 用配对码核对申请端")
-						}
-						ui.Text(c, note).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+					if !r.OwnerIssued && r.Peer == (approval.Peer{}) {
+						ui.Text(c, tr(c, "自报名称 · 未验证软件身份")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
 					}
 				})
 			})
@@ -193,9 +203,13 @@ func requestReviewWithTerms(c *ui.Context, r approval.Request, lifetime, idle in
 					if len(serverNames) > 0 && serverNames[0] != "" && serverNames[0] != target {
 						ui.Text(c, reviewText(serverNames[0])).FillWidth().FontSize(14).Bold()
 					}
-					ui.Text(c, reviewText(target)).FillWidth().Selectable().FontSize(13)
+					reviewLiteral(c, reviewText(target)).FillWidth().Selectable().FontSize(13)
 				})
 			})
+			if followsUnlock(r) {
+				reviewTargetFingerprint(c, r)
+			}
+			ui.Box(c).FillWidth().Height(1).Background(c.Theme().Border)
 			permission, actions, caution := approvalPermission(r)
 			ui.Row(c).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start).Children(func() {
 				ui.Text(c, tr(c, "授权范围")).Width(76).Shrink(0).FontSize(12).TextColor(c.Theme().TextMuted)
@@ -233,9 +247,6 @@ func requestReviewWithTerms(c *ui.Context, r approval.Request, lifetime, idle in
 					}
 				}
 				reviewRow(c, tr(c, "授权期限"), term)
-				if showPairing {
-					operationPairingCode(c, r, false)
-				}
 				ui.Text(c, tr(c, "锁定、退出或撤销后失效")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
 			} else {
 				lifetime := tr(c, "本次操作 · 有效至 ") + r.Expires.Local().Format("01-02 15:04:05")
@@ -254,7 +265,7 @@ func requestReviewWithTerms(c *ui.Context, r approval.Request, lifetime, idle in
 
 func requestGrantRoots(c *ui.Context, scope approval.GrantScope) {
 	if scope.Permission == approval.MaintenancePermission {
-		reviewRow(c, tr(c, "备份来源"), scope.ReadRoot)
+		reviewLiteralRow(c, tr(c, "备份来源"), scope.ReadRoot)
 		return
 	}
 	if scope.ReadRoot == "" && scope.WriteRoot == "" {
@@ -267,11 +278,25 @@ func requestGrantRoots(c *ui.Context, scope approval.GrantScope) {
 	if writeRoot == "" {
 		writeRoot = tr(c, "不开放")
 	}
-	reviewRow(c, tr(c, "读取根目录"), readRoot)
-	reviewRow(c, tr(c, "写入根目录"), writeRoot)
+	reviewLiteralRow(c, tr(c, "读取根目录"), readRoot)
+	reviewLiteralRow(c, tr(c, "写入根目录"), writeRoot)
+}
+
+func reviewTargetFingerprint(c *ui.Context, r approval.Request) {
+	if r.Operation.HostFingerprint == "" {
+		ui.Text(c, tr(c, "尚未验证主机指纹")).FillWidth().FontSize(12).TextColor(c.Theme().Warning)
+		return
+	}
+	ui.Column(c).FillWidth().Gap(2).Children(func() {
+		ui.Text(c, tr(c, "主机指纹")).FontSize(11).TextColor(c.Theme().TextMuted)
+		reviewLiteral(c, reviewText(r.Operation.HostFingerprint)).FillWidth().Selectable().FontSize(11)
+	})
 }
 
 func (a *app) approvalServerName(r approval.Request) string {
+	if g := a.reviewAfterUnlock; g != nil && g.requestKey == approvalRequestKey(r) {
+		return g.serverName
+	}
 	for _, connection := range a.connections {
 		if connection.ID == r.Operation.Host {
 			return connection.Name
@@ -294,56 +319,77 @@ func requestOperationReview(c *ui.Context, r approval.Request, showHashes bool) 
 	op := r.Operation
 	if operationReview(r) {
 		assessment := operationrisk.Assess(op.Kind, op.Command, op.Path, op.Destination)
-		ui.Text(c, tr(c, "本次操作确认")+" · "+tr(c, assessment.Reason)).FillWidth().FontSize(12).Bold().TextColor(c.Theme().Warning)
-		ui.Text(c, tr(c, "仅本次，不扩大或续期会话权限")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+		reason := assessment.Reason
+		if r.ContextRisk != nil && r.ContextRisk.Reason != "" {
+			reason = r.ContextRisk.Reason
+		}
+		ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, tr(c, reason)).FillWidth().FontSize(design.TypeSize("type-native-label")).Bold().TextColor(c.Theme().Warning)
+			requestContextRiskReview(c, r.ContextRisk)
+			ui.Text(c, tr(c, "仅本次，不扩大或续期会话权限")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+		})
 	}
 	if op.Kind == "tunnel" {
-		reviewRow(c, tr(c, "隧道方向"), op.Tunnel.Kind)
-		reviewRow(c, tr(c, "监听地址"), op.Tunnel.Listen)
+		reviewLiteralRow(c, tr(c, "隧道方向"), op.Tunnel.Kind)
+		reviewLiteralRow(c, tr(c, "监听地址"), op.Tunnel.Listen)
 		target := op.Tunnel.Target
 		if target == "" {
 			target = tr(c, "任意 TCP 目标（SOCKS5）")
 		}
-		reviewRow(c, tr(c, "转发目标"), target)
+		reviewLiteralRow(c, tr(c, "转发目标"), target)
 	}
 	if op.Command != "" {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
+		ui.Column(c).FillWidth().MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, tr(c, "完整命令")).FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Scroll(c).FillWidth().MaxHeight(144).Children(func() {
-				ui.Text(c, reviewText(op.Command)).FillWidth().Padding(10).Radius(6).Background(c.Theme().Surface).Font("monospace").FontSize(12).Selectable()
+				reviewLiteral(c, reviewText(op.Command)).FillWidth().Padding(8, 12).Radius(8).
+					Background(c.Theme().Surface).Border(1, c.Theme().Border).FontSize(12).Selectable()
 			})
 		})
 	}
-	reviewRow(c, tr(c, "路径"), op.Path)
-	reviewRow(c, tr(c, "目标路径"), op.Destination)
+	reviewLiteralRow(c, tr(c, "路径"), op.Path)
+	reviewLiteralRow(c, tr(c, "目标路径"), op.Destination)
+	// Keep the exact operation above secondary diagnostic metadata.
+	if risk := r.ContextRisk; operationReview(r) && risk != nil {
+		steps, tags := contextRelatedStepsLabel(c, risk.RelatedSteps), contextRiskTagLine(c, risk)
+		if steps != "" || tags != "" {
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				for _, label := range []string{steps, tags} {
+					if label != "" {
+						ui.Text(c, label).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+					}
+				}
+			})
+		}
+	}
 	if showHashes && operationReview(r) {
-		reviewRow(c, tr(c, "内容摘要"), op.ContentHash)
-		reviewRow(c, tr(c, "原内容摘要"), op.OriginalHash)
+		reviewLiteralRow(c, tr(c, "内容摘要"), op.ContentHash)
+		reviewLiteralRow(c, tr(c, "原内容摘要"), op.OriginalHash)
 	}
 	if op.Kind == "docker-logs" || op.Kind == "docker-terminal" {
-		reviewRow(c, tr(c, "容器 ID"), op.Docker.Target.ID)
+		reviewLiteralRow(c, tr(c, "容器 ID"), op.Docker.Target.ID)
 		if op.Kind == "docker-terminal" {
-			reviewRow(c, tr(c, "容器 Shell"), op.Docker.Shell)
+			reviewLiteralRow(c, tr(c, "容器 Shell"), op.Docker.Shell)
 		} else {
-			reviewRow(c, tr(c, "日志行数"), fmt.Sprint(op.Docker.Tail))
+			reviewLiteralRow(c, tr(c, "日志行数"), fmt.Sprint(op.Docker.Tail))
 		}
 	}
 	if op.Kind == "compose-plan" || op.Kind == "compose-update" {
-		reviewRow(c, tr(c, "项目"), op.Compose.Project)
-		reviewRow(c, tr(c, "服务"), op.Compose.Services)
+		reviewLiteralRow(c, tr(c, "项目"), op.Compose.Project)
+		reviewLiteralRow(c, tr(c, "服务"), op.Compose.Services)
 	}
 	if op.Kind == "chmod" {
-		reviewRow(c, tr(c, "权限"), fmt.Sprintf("%03o", op.Mode))
+		reviewLiteralRow(c, tr(c, "权限"), fmt.Sprintf("%03o", op.Mode))
 	}
 	if op.Kind == "file-attributes" {
 		if op.Attributes.SetMode {
-			reviewRow(c, tr(c, "权限"), fmt.Sprintf("%03o → %03o", op.Attributes.Expected.Mode&0777, op.Attributes.Mode))
+			reviewLiteralRow(c, tr(c, "权限"), fmt.Sprintf("%03o → %03o", op.Attributes.Expected.Mode&0777, op.Attributes.Mode))
 		}
 		if op.Attributes.SetUID {
-			reviewRow(c, tr(c, "用户 UID"), fmt.Sprintf("%d → %d", op.Attributes.Expected.UID, op.Attributes.UID))
+			reviewLiteralRow(c, tr(c, "用户 UID"), fmt.Sprintf("%d → %d", op.Attributes.Expected.UID, op.Attributes.UID))
 		}
 		if op.Attributes.SetGID {
-			reviewRow(c, tr(c, "组 GID"), fmt.Sprintf("%d → %d", op.Attributes.Expected.GID, op.Attributes.GID))
+			reviewLiteralRow(c, tr(c, "组 GID"), fmt.Sprintf("%d → %d", op.Attributes.Expected.GID, op.Attributes.GID))
 		}
 	}
 	if op.ServerStatus {
@@ -351,45 +397,125 @@ func requestOperationReview(c *ui.Context, r approval.Request, showHashes bool) 
 	}
 }
 
-func requestTechnicalReview(c *ui.Context, r approval.Request) {
-	op := r.Operation
-	if r.Peer.PID > 0 {
-		reviewRow(c, tr(c, "进程 ID"), fmt.Sprint(r.Peer.PID))
+// requestContextRiskReview surfaces multi-step taint / correctness hints without
+// replacing the original command text shown below.
+func requestContextRiskReview(c *ui.Context, risk *approval.ContextRiskSummary) {
+	if risk == nil {
+		return
 	}
-	reviewRow(c, tr(c, "进程路径"), pathTail(r.Peer.Path, 72))
-	reviewRow(c, tr(c, "应用 ID"), r.Peer.Bundle)
-	reviewRow(c, tr(c, "进程实例"), r.Peer.Instance)
-	reviewRow(c, tr(c, "程序摘要"), r.Peer.CodeID)
-	reviewRow(c, tr(c, "操作类型"), operationTitle(op.Kind))
-	reviewRow(c, tr(c, "连接目标"), op.Endpoint)
-	reviewRow(c, tr(c, "命令"), boundedExcerpt(op.Command, 512))
-	reviewRow(c, tr(c, "路径"), op.Path)
-	reviewRow(c, tr(c, "目标路径"), op.Destination)
-	reviewRow(c, tr(c, "主机指纹"), op.HostFingerprint)
-	reviewRow(c, tr(c, "内容摘要"), op.ContentHash)
-	reviewRow(c, tr(c, "原内容摘要"), op.OriginalHash)
-	if op.Docker.Target.Engine != "" {
-		reviewRow(c, tr(c, "Docker 实例"), op.Docker.Target.Engine)
+	if risk.JudgeDegraded {
+		// One soft-fail line only; do not stack Brief + degraded notice.
+		ui.Text(c, tr(c, "智能核查未就绪，请核对完整命令")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+	} else if risk.Brief != "" && risk.Brief != risk.Reason {
+		ui.Text(c, tr(c, risk.Brief)).FillWidth().FontSize(12)
 	}
-	if op.Compose.Project != "" {
-		reviewRow(c, tr(c, "工作目录"), op.Compose.Directory)
-		reviewRow(c, tr(c, "配置文件"), op.Compose.Files)
-		reviewRow(c, tr(c, "计划摘要"), op.Compose.ConfigHash)
-	}
-	if op.TransferID != "" {
-		reviewRow(c, tr(c, "续传"), fmt.Sprintf(tr(c, "%s · %d / %d 字节"), op.TransferID, op.Offset, op.Size))
-	}
-	reviewRow(c, tr(c, "请求 ID"), r.ID)
-	reviewRow(c, tr(c, "父授权 ID"), r.ParentID)
 }
 
-// pathTail keeps the end of a long executable path, where the app name is.
-func pathTail(path string, limit int) string {
-	runes := []rune(reviewText(path))
-	if len(runes) <= limit {
-		return string(runes)
+func contextRelatedStepsLabel(c *ui.Context, steps []int) string {
+	if len(steps) == 0 {
+		return ""
 	}
-	return "…" + string(runes[len(runes)-limit:])
+	parts := make([]string, 0, len(steps))
+	for _, step := range steps {
+		if step > 0 {
+			parts = append(parts, fmt.Sprint(step))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(tr(c, "关联第 %s 步"), strings.Join(parts, tr(c, "、")))
+}
+
+func contextRiskTagLine(c *ui.Context, risk *approval.ContextRiskSummary) string {
+	var tags []string
+	for _, pattern := range risk.Patterns {
+		if label := contextRiskPatternLabel(pattern); label != "" {
+			tags = append(tags, tr(c, label))
+		}
+	}
+	for _, item := range risk.Correctness {
+		if label := contextRiskCorrectnessLabel(item); label != "" {
+			tags = append(tags, tr(c, label))
+		}
+	}
+	if len(tags) == 0 {
+		return ""
+	}
+	return strings.Join(tags, " · ")
+}
+
+func contextRiskPatternLabel(pattern string) string {
+	switch pattern {
+	case "exfiltration_chain":
+		return "模式 · 外泄链"
+	case "staged_execution":
+		return "模式 · 落地执行"
+	case "cwd_path_bypass":
+		return "模式 · 相对路径绕过"
+	case "obfuscated_exec":
+		return "模式 · 混淆执行"
+	case "dynamic_exec":
+		return "模式 · 动态执行"
+	case "blind_retry_loop":
+		return "模式 · 盲目重试"
+	default:
+		return ""
+	}
+}
+
+func contextRiskCorrectnessLabel(item string) string {
+	switch item {
+	case "missing_precheck":
+		return "正确性 · 缺少配置校验"
+	default:
+		return ""
+	}
+}
+
+func requestTechnicalReview(c *ui.Context, r approval.Request) {
+	op := r.Operation
+	if op.Kind == "grant" && op.Grant.PublicKey != "" {
+		reviewLiteralRow(c, tr(c, "配对码"), op.Grant.PairingCode())
+	}
+	if r.Peer.PID > 0 {
+		reviewLiteralRow(c, tr(c, "进程 ID"), fmt.Sprint(r.Peer.PID))
+	}
+	reviewLiteralRow(c, tr(c, "进程路径"), r.Peer.Path)
+	reviewLiteralRow(c, tr(c, "签名标识"), r.Peer.Bundle)
+	reviewLiteralRow(c, tr(c, "进程实例"), r.Peer.Instance)
+	reviewLiteralRow(c, tr(c, executableDigestLabel(r.Peer.CodeID)), r.Peer.CodeID)
+	if r.Peer != (approval.Peer{}) && op.Client != "" {
+		reviewRow(c, tr(c, "自报名称"), op.Client)
+	}
+	reviewRow(c, tr(c, "操作类型"), operationTitle(op.Kind))
+	reviewLiteralRow(c, tr(c, "连接目标"), op.Endpoint)
+	reviewLiteralRow(c, tr(c, "命令"), boundedExcerpt(op.Command, 512))
+	reviewLiteralRow(c, tr(c, "路径"), op.Path)
+	reviewLiteralRow(c, tr(c, "目标路径"), op.Destination)
+	reviewLiteralRow(c, tr(c, "主机指纹"), op.HostFingerprint)
+	reviewLiteralRow(c, tr(c, "内容摘要"), op.ContentHash)
+	reviewLiteralRow(c, tr(c, "原内容摘要"), op.OriginalHash)
+	if op.Docker.Target.Engine != "" {
+		reviewLiteralRow(c, tr(c, "Docker 实例"), op.Docker.Target.Engine)
+	}
+	if op.Compose.Project != "" {
+		reviewLiteralRow(c, tr(c, "工作目录"), op.Compose.Directory)
+		reviewLiteralRow(c, tr(c, "配置文件"), op.Compose.Files)
+		reviewLiteralRow(c, tr(c, "计划摘要"), op.Compose.ConfigHash)
+	}
+	if op.TransferID != "" {
+		reviewLiteralRow(c, tr(c, "续传"), fmt.Sprintf(tr(c, "%s · %d / %d 字节"), op.TransferID, op.Offset, op.Size))
+	}
+	reviewLiteralRow(c, tr(c, "请求 ID"), r.ID)
+	reviewLiteralRow(c, tr(c, "父授权 ID"), r.ParentID)
+}
+
+func executableDigestLabel(codeID string) string {
+	if strings.HasPrefix(codeID, "cdhash:") {
+		return "签名指纹"
+	}
+	return "程序摘要"
 }
 
 // boundedExcerpt keeps one row readable; the full value stays in the request.

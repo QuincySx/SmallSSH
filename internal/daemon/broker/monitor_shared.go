@@ -245,7 +245,7 @@ func monitorDelay(ctx context.Context, delay time.Duration) bool {
 
 func (c *monitorCollector) runCounters() {
 	var previous *monitor.Stats
-	retryDelay := 10 * time.Second
+	retryDelay := monitorCounterRetryDelay
 	for c.probes.Err() == nil {
 		if !c.awaitActive(c.probes) {
 			return
@@ -302,7 +302,7 @@ func (c *monitorCollector) runCounters() {
 		c.mu.Unlock()
 		c.publish(monitorUpdate{stats: &stats})
 		previous = &stats
-		retryDelay = 10 * time.Second
+		retryDelay = monitorCounterRetryDelay
 		if !c.platform.delay(c.probes, interval, windows) {
 			return
 		}

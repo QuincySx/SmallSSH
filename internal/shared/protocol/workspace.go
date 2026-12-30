@@ -24,6 +24,7 @@ type WorkspaceQuery struct {
 // no authority by itself; the broker binds every field to a one-use owner
 // challenge before touching the vault.
 type WorkspaceChange struct {
+	SetName           string                      `json:"setName,omitempty"`
 	HostTrust         *vaultmodel.HostTrustChange `json:"hostTrust,omitempty"`
 	GrantPolicy       *approval.GrantPolicyChange `json:"grantPolicy,omitempty"`
 	ConnectionOrder   *vaultmodel.ConnectionOrder `json:"connectionOrder,omitempty"`
@@ -44,11 +45,12 @@ type WorkspaceChange struct {
 
 // WorkspaceResult returns only the data selected by a WorkspaceQuery.
 type WorkspaceResult struct {
-	Identities *identitymodel.State      `json:"identities,omitempty"`
-	VNC        *vaultmodel.VNCSettings   `json:"vnc,omitempty"`
-	Routes     []vaultmodel.RouteSummary `json:"routes,omitempty"`
-	Commands   []snippet.Command         `json:"commands,omitempty"`
-	Note       *vaultmodel.ServerNote    `json:"note,omitempty"`
-	History    []string                  `json:"history,omitempty"`
-	Next       string                    `json:"next,omitempty"`
+	ParameterSets []snippet.ParameterSet    `json:"parameterSets,omitempty"`
+	Identities    *identitymodel.State      `json:"identities,omitempty"`
+	VNC           *vaultmodel.VNCSettings   `json:"vnc,omitempty"`
+	Routes        []vaultmodel.RouteSummary `json:"routes,omitempty"`
+	Commands      []snippet.Command         `json:"commands,omitempty"`
+	Note          *vaultmodel.ServerNote    `json:"note,omitempty"`
+	History       []string                  `json:"history,omitempty"`
+	Next          string                    `json:"next,omitempty"`
 }

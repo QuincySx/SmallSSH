@@ -30,6 +30,9 @@ func (c Client) SaveConnection(ctx context.Context, change vault.ProfileChange, 
 	if err != nil {
 		return err
 	}
+	if challenge.Version == 0 {
+		change.Profile.HostKeyAlgorithm = ""
+	}
 	proof, err := protocol.ProfileChangeProof(challenge.ID, change, owner.Proof)
 	if err != nil {
 		return err

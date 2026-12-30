@@ -76,6 +76,26 @@ private func trustedParent() -> Bool {
     return actualHash == expectedHash && location.resolvingSymlinksInPath() == expected.resolvingSymlinksInPath()
 }
 
+// Borderless windows need to opt into focus so the card can handle Escape,
+// keyboard navigation and the embedded Touch ID control.
+@MainActor private final class IdentityAuthorizationWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+
+    convenience init<Content: View>(card: Content) {
+        self.init(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400),
+                  styleMask: [.borderless, .closable, .resizable], backing: .buffered, defer: false)
+        title = "SSH 密钥使用授权"
+        isReleasedWhenClosed = false
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovableByWindowBackground = true
+        contentView = NSHostingView(rootView: card)
+        contentMinSize = NSSize(width: 420, height: 240)
+    }
+}
+
 @MainActor private final class IdentityRuntime: NSObject, ObservableObject, UNUserNotificationCenterDelegate, NSWindowDelegate {
     @Published var rows: [PendingRow] = []
     @Published private(set) var reviewIDs: Set<UInt64> = []
@@ -202,10 +222,11 @@ private func trustedParent() -> Bool {
             case "sign":
                 guard let encoded = message["data"] as? String, let data = Data(base64Encoded: encoded), data.count <= 256*1024,
                       let keyID = message["key"] as? String, let pid = message["pid"] as? Int32, pid > 0, work.count < 64 else { throw failure("签名请求无效") }
-                let origin = provenance(pid)
+                let path = message["executable"] as? String ?? ""
+                let origin = path.isEmpty ? "PID \(pid)" : URL(fileURLWithPath: path).lastPathComponent
                 let identity = try key(keyID)
                 fingerprints[keyID] = identity.fingerprint
-                let item = SigningWork(id: id, identity: identity, data: data, origin: origin.0, originPath: origin.1, pid: pid,
+                let item = SigningWork(id: id, identity: identity, data: data, origin: origin, originPath: path, pid: pid,
                                        processInstance: message["processInstance"] as? String ?? "", executableID: message["executableId"] as? String ?? "",
                                        appID: message["appId"] as? String ?? "",
                                        target: message["target"] as? String ?? "未知签名用途",
@@ -256,7 +277,7 @@ private func trustedParent() -> Bool {
         if let previous { value["previousIdle"] = previous }
         // Attribution is the verified process instance and image; the PID and
         // path are display context looked up when the request arrived.
-        if let work { value["peerPid"]=work.pid; value["executable"]=work.originPath; value["processInstance"]=work.processInstance; value["executableId"]=work.executableID }
+        if let work { value["peerPid"]=work.pid; value["executable"]=work.originPath; value["processInstance"]=work.processInstance; value["executableId"]=work.executableID; value["appId"]=work.appID }
         respond(0, ["audit": value])
     }
     private func expireLeases() {
@@ -446,10 +467,8 @@ private func trustedParent() -> Bool {
     private func showPending() {
         guard !rows.isEmpty else { return }
         if batchWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 400), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-            window.title = "SSH 密钥使用授权"
-            window.contentView = NSHostingView(rootView: PendingIdentityView(runtime: self))
-            window.contentMinSize = NSSize(width: 420, height: 240); window.isReleasedWhenClosed = false; window.delegate = self
+            let window = IdentityAuthorizationWindow(card: PendingIdentityView(runtime: self))
+            window.delegate = self
             window.center(); batchWindow = window
         }
         if rows.count > 1 && automaticReview {
@@ -474,6 +493,10 @@ private func trustedParent() -> Bool {
         let target = min(ceil(height), screen.visibleFrame.height - 72)
         if abs(content.bounds.height - target) > 1 { window.setContentSize(NSSize(width: content.bounds.width, height: target)) }
     }
+    func closeQueue() {
+        guard reviewIDs.isEmpty else { return }
+        batchWindow?.close()
+    }
     func windowWillClose(_ notification: Notification) {
         if reviewAuthentication != nil { cancelPrompt() }
         reviewIDs = []
@@ -486,38 +509,24 @@ private struct PendingIdentityView: View {
     @ObservedObject var runtime: IdentityRuntime
     var body: some View {
         IdentityAuthorizationView(rows: runtime.rows, reviewIDs: runtime.reviewIDs, context: runtime.reviewAuthentication,
-                                  review: runtime.review, deny: runtime.denyReview, authenticate: runtime.authenticateReview,
+                                  review: runtime.review, closeQueue: runtime.closeQueue, deny: runtime.denyReview, authenticate: runtime.authenticateReview,
                                   evaluate: runtime.evaluateReview, fit: runtime.fitReview)
     }
-}
-
-// Labels come from the kernel-derived caller PID, never SSH agent input.
-private func provenance(_ pid: Int32) -> (String, String) {
-    var current = pid
-    var visited = Set<Int32>()
-    var paths: [String] = []
-    var fallback = "SSH 客户端 (\(pid))", firstPath = "pid:\(pid)"
-    while current > 1, visited.insert(current).inserted, visited.count < 32 {
-        var bytes = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        if proc_pidpath(current, &bytes, UInt32(bytes.count)) > 0 {
-            let path = String(cString: bytes)
-            paths.append(path)
-            if current == pid { firstPath = path; fallback = URL(fileURLWithPath: path).lastPathComponent }
-        }
-        if let app = NSRunningApplication(processIdentifier: current), let name = app.localizedName { return (name, paths.joined(separator: "\0")) }
-        var info = kinfo_proc(); var length = MemoryLayout<kinfo_proc>.size
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, current]
-        guard sysctl(&mib, UInt32(mib.count), &info, &length, nil, 0) == 0, length == MemoryLayout<kinfo_proc>.size else { break }
-        current = info.kp_eproc.e_ppid
-    }
-    return (fallback, paths.isEmpty ? firstPath : paths.joined(separator: "\0"))
 }
 
 @main struct SSHIdentityMain {
     static func main() {
         #if IDENTITY_QA
-        if CommandLine.arguments.count == 2 { identitySnapshots(CommandLine.arguments[1]) }
-        else { sshIdentitySelfTest() }
+        if CommandLine.arguments.count == 2 {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            let window = IdentityAuthorizationWindow(card: Color.clear)
+            precondition(!window.isVisible && !window.isKeyWindow && window.canBecomeKey)
+            precondition(!window.styleMask.contains(.titled) && !window.isOpaque && window.isMovableByWindowBackground)
+            precondition(window.contentRect(forFrameRect: window.frame) == window.frame)
+            window.close()
+            identitySnapshots(CommandLine.arguments[1])
+        } else { sshIdentitySelfTest() }
         #else
         guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--namespace",
               CommandLine.arguments[2].count == 64, CommandLine.arguments[2].allSatisfy({ $0.isHexDigit }), trustedParent() else { exit(1) }

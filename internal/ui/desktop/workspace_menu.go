@@ -5,6 +5,8 @@ import (
 	"sshclient/internal/ui/desktop/components"
 )
 
+const workspaceTopTabHeight float32 = 30
+
 func (a *app) workspaceNavigationPage() int {
 	page := a.page
 	if page == 0 {
@@ -24,7 +26,7 @@ func (a *app) workspaceHeader(c *ui.Context) {
 	// Keep the first tab inside the content edge. The single-group strip
 	// already adds its own header inset; canvas strips start at their edge.
 	// Native controls take precedence when the sidebar is collapsed.
-	tabStart := components.WorkspaceInset + sidebarWidth + components.WorkspaceInset + components.WorkspaceInset
+	tabStart := components.WorkspaceInset + sidebarWidth + components.WorkspaceGap
 	if !a.workspaceCanvas && len(a.terminalGroups()) == 1 {
 		tabStart -= components.PanelInset
 	}
@@ -44,9 +46,9 @@ func (a *app) workspaceHeader(c *ui.Context) {
 		})
 		ui.Spacer(c).Width(spacerWidth).Height(height).Grow(0).Shrink(0).DragWindow()
 		c.Key("workspace-terminal-tabs")
-		ui.Row(c).Height(32).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Height(workspaceTopTabHeight).Grow(1).MinWidth(0).AlignItems(ui.Center).Children(func() {
 			a.workspaceTerminalTabs(c)
-			ui.Spacer(c).Width(32).Height(32).Grow(0).Shrink(0).DragWindow().Label(tr(c, "窗口拖动区域"))
+			ui.Spacer(c).Width(32).Height(workspaceTopTabHeight).Grow(0).Shrink(0).DragWindow().Label(tr(c, "窗口拖动区域"))
 		})
 		c.Key("workspace-tunnel-control")
 		headerControl(c, height, 32, func() { a.tunnelActivity(c) })
@@ -78,21 +80,22 @@ func (a *app) workspaceTerminalTabs(c *ui.Context) {
 	groups := a.terminalGroups()
 	if len(groups) == 1 && !a.workspaceCanvas {
 		g := groups[0]
-		ui.Column(c).Key(g.id).Grow(1).MinWidth(0).Height(32).Children(func() { a.terminalGroupHeader(c, g, true, true, 0) })
+		ui.Column(c).Key(g.id).Grow(1).MinWidth(0).Height(workspaceTopTabHeight).Children(func() { a.terminalGroupHeader(c, g, true, true, 0) })
 	} else {
 		var entries []workspaceTab
 		for _, group := range groups {
 			entries = append(entries, a.workspaceTabs(group)...)
 		}
 		selected := a.selectedWorkspaceTab(a.activeTerminalGroup)
-		header := ui.Row(c).Grow(1).MinWidth(0).Height(32).Label(tr(c, "顶部工作区选项卡"))
+		id := selected.id()
+		header := ui.Row(c).Grow(1).MinWidth(0).Height(workspaceTopTabHeight).Label(tr(c, "顶部工作区选项卡"))
 		header.Children(func() {
 			width := header.Bounds().W
-			reveal := selected != a.revealedWorkspaceTab || width != a.workspaceHeaderTabsWidth
-			a.workspaceTabStrip(c, nil, entries, selected, workspaceTabWidth(width-34, len(entries)), 32, reveal)
+			reveal := id != a.revealedWorkspaceTab || width != a.workspaceHeaderTabsWidth
+			a.workspaceTabStrip(c, nil, entries, selected, workspaceTabWidth(width-34, len(entries)), workspaceTopTabHeight, reveal)
 			a.workspaceHeaderTabsWidth = width
 		})
-		a.revealedWorkspaceTab = selected
+		a.revealedWorkspaceTab = id
 		if selected != a.selectedWorkspaceTab(a.activeTerminalGroup) {
 			c.AnimationFrame()
 		}

@@ -270,6 +270,9 @@ func TestProtectedSFTPRejectsAliasesButPermitsSafeTypedWrite(t *testing.T) {
 	found := false
 	for _, e := range page.Events {
 		if e.Reason == "protected_path" && e.Kind == "remove" {
+			if e.PeerPID != os.Getpid() || e.Executable == "" || e.ExecutableID == "" || e.ProcessInstance == "" {
+				t.Fatal("path refusal lost the calling process", e)
+			}
 			found = true
 		}
 	}
@@ -301,6 +304,9 @@ func TestDelegatedScopeAndCrossHostRefusalsAreAudited(t *testing.T) {
 	seen := map[string]bool{}
 	for _, e := range page.Events {
 		if e.Reason == "scope_denied" {
+			if e.PeerPID != os.Getpid() || e.Executable == "" || e.ExecutableID == "" || e.ProcessInstance == "" {
+				t.Fatal("scope refusal lost the calling process", e)
+			}
 			seen[e.Host] = true
 		}
 	}

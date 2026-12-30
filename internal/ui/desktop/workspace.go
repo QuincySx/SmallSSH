@@ -2,13 +2,10 @@ package desktop
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"path"
-	"slices"
-	"sshclient/internal/model/sshdata"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/transfer"
 	"sshclient/internal/ui/desktop/components"
@@ -39,65 +36,6 @@ func (a *app) refreshAuth() {
 func (a *app) connectionTree(c *ui.Context) { a.connectionSidebar(c, false) }
 func size(n uint64) string                  { return components.Bytes(n) }
 
-func (a *app) addTransfer(direction, local, remote string) {
-	host := a.selected
-	a.work(func() (func(), error) {
-		j, e := a.transfers.Add(host, direction, local, remote)
-		return func() { a.jobs = a.transfers.List(); a.runTransfer(j.ID) }, e
-	})
-}
-func (a *app) runTransfer(id string) {
-	a.runFileTransfer(id, nil)
-}
-
-func (a *app) runFileTransfer(id string, confirmed *uploadConflict) {
-	owner, err := a.unlockedOwner()
-	if err != nil {
-		a.status = err.Error()
-		return
-	}
-	a.status = ""
-	gen, manager, ctx := a.epoch.Load(), a.transfers, a.operationContext()
-	cli, dialog := a.client, a.currentDialogHost()
-	go func() {
-		var e error
-		if confirmed != nil {
-			e = manager.ReplaceUploadWithOwner(ctx, confirmed.job, confirmed.originalHash, tr(nil, "桌面文件传输"), owner)
-		} else {
-			e = manager.RunWithOwner(ctx, id, tr(nil, "桌面文件传输"), owner)
-		}
-		var conflict uploadConflict
-		if errors.Is(e, sshdata.ErrUploadTargetExists) {
-			for _, job := range manager.List() {
-				if job.ID == id && job.State == "error" {
-					conflict, e = inspectUploadConflict(ctx, cli, owner, job, dialog)
-					break
-				}
-			}
-		}
-		a.postUI(func() {
-			if gen != a.epoch.Load() {
-				return
-			}
-			a.jobs = a.transfers.List()
-			// A pause or cancel the user asked for is not an error to report.
-			stopped := a.transferCancelling[id] || slices.ContainsFunc(a.jobs, func(j transfer.Job) bool { return j.ID == id && j.State == "paused" })
-			if conflict.originalHash != "" && !stopped {
-				a.uploadConflicts = append(a.uploadConflicts, conflict)
-				a.showNextUploadConflict()
-			} else if e != nil && !stopped {
-				a.status = reviewText(tr(nil, e.Error()))
-			} else if e == nil && !stopped {
-				a.status = tr(nil, "传输完成")
-				for _, j := range a.jobs {
-					if j.ID == id && j.State == "done" {
-						a.transferArrived(j)
-					}
-				}
-			}
-		})
-	}()
-}
 func (a *app) transferView(c *ui.Context) {
 	a.activityContent(c, &a.transferTable)
 }
@@ -195,7 +133,7 @@ func (a *app) visibleTransferJobs(history bool) []transfer.Job {
 func (a *app) securityView(c *ui.Context) {
 	a.idleSettings(c)
 	name := a.systemAuthenticationMethod(c).Label
-	ui.Column(c).FillWidth().Padding(16).Radius(8).Gap(14).Background(c.Theme().Surface).Label(tr(c, "安全与解锁设置")).Children(func() {
+	settingsGroup(c).Padding(16).Gap(12).Label(tr(c, "安全与解锁设置")).Children(func() {
 		preferred := a.quickUnlockPreferred()
 		ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, fmt.Sprintf(tr(c, "用 %s 快速解锁"), name)).FontSize(15).Bold().Grow(1).MinWidth(0)
@@ -223,12 +161,12 @@ func (a *app) securityView(c *ui.Context) {
 			})
 		}
 		components.ActionGroup(c, ui.Start, func() {
-			if components.Button(c, tr(c, "重新检测")).Height(36).Disabled(a.busy).Clicked() {
+			if components.Button(c, tr(c, "重新检测")).Height(36).Disabled(a.quickUnlockBusy).Clicked() {
 				a.refreshAuth()
 			}
 			ui.Spacer(c).Grow(1).MinWidth(0)
 			if preferred && a.authStatus.Available {
-				if components.Button(c, tr(c, "关闭快速解锁")).Height(36).Disabled(a.busy).Clicked() {
+				if components.Button(c, tr(c, "关闭快速解锁")).Height(36).Disabled(a.quickUnlockBusy).Clicked() {
 					a.setQuickUnlock(false)
 				}
 			}
@@ -237,7 +175,7 @@ func (a *app) securityView(c *ui.Context) {
 				if preferred {
 					label = tr(c, "立即启用")
 				}
-				if components.PrimaryButton(c, label).Height(36).Disabled(a.busy || a.ownerPass == "").Clicked() {
+				if components.PrimaryButton(c, label).Height(36).Disabled(a.quickUnlockBusy || a.ownerPass == "").Clicked() {
 					a.setQuickUnlock(true)
 				}
 			}
@@ -253,13 +191,13 @@ func (a *app) securityView(c *ui.Context) {
 	})
 	if a.server != nil {
 		pin := a.server.PublicKeyPin()
-		ui.Column(c).FillWidth().Padding(16).Radius(8).Gap(10).Background(c.Theme().Surface).Label(tr(c, "本次代理身份")).Children(func() {
+		settingsGroup(c).Padding(16).Gap(12).Label(tr(c, "本次代理身份")).Children(func() {
 			ui.Text(c, tr(c, "本机代理身份与 CLI 配对")).FontSize(15).Bold()
 			ui.Text(c, pin).FillWidth().Selectable().SingleLine().Ellipsis("…").Tooltip(pin).FontSize(12).Label(tr(c, "代理公钥指纹"))
-			if components.Button(c, tr(c, "配对 / 修复本机 CLI")).Disabled(a.busy).Clicked() {
+			if components.Button(c, tr(c, "配对 / 修复本机 CLI")).Disabled(a.pairingCLI).Clicked() {
 				server, dir := a.server, a.dir
-				a.ask(tr(nil, "信任此本机代理？"), pin, tr(nil, "只更新当前用户的代理身份信任，不授予服务器访问权限。已有不同身份的配对会被替换。"), "", "", tr(nil, "确认配对"), func(string) {
-					a.work(func() (func(), error) {
+				a.showBrokerPairingPrompt(pin, func(string) {
+					a.work(&a.pairingCLI, func() (func(), error) {
 						current, err := server.BrokerPublicKeyPin()
 						if err != nil {
 							return nil, err

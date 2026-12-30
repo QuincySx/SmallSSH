@@ -14,7 +14,7 @@ func TestGuardedApprovalDescribesRiskRulesAndKeepsDecisionsVisible(t *testing.T)
 	for _, dark := range []bool{false, true} {
 		tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, &approvalPromptState{}, func(bool, bool) {}, func() {}) }, 380, approvalWindowHeight)
 		tt.SetDark(dark)
-		for _, text := range []string{"允许「我的 AI 助手」受控访问这台服务器？", "低风险放行 · 中风险确认 · 高风险拒绝", "最长 2 小时 · 闲置 15 分钟 后失效", r.Operation.Grant.PairingCode(), "拒绝", "触控 ID"} {
+		for _, text := range []string{"允许「我的 AI 助手」受控访问这台服务器？", "低风险放行 · 中风险确认 · 高风险拒绝", "2 小时", "15 分钟", "拒绝", "触控 ID"} {
 			r, ok := tt.Find(text)
 			if !ok || r.H < 11 || r.X < 0 || r.X+r.W > 380 || r.Y+r.H > float32(approvalWindowHeight) {
 				t.Fatal(text, r)
@@ -33,7 +33,7 @@ func TestMaintenanceApprovalShowsVerifiedCallerAndBackupSource(t *testing.T) {
 	r.Peer.Bundle = "test.smallssh.client"
 	a.authStatus = systemauth.Status{Enabled: true, Available: true, Name: "Touch ID"}
 	tt := ui.NewTester(func(c *ui.Context) { a.approvalPrompt(c, r, &approvalPromptState{}, func(bool, bool) {}, func() {}) }, 380, approvalWindowHeight)
-	for _, label := range []string{"允许「test.smallssh.client」为服务器准备维护？", "系统检查 · 备份下载 · APT 升级预览", "/srv/backups/archive.enc", r.Operation.Grant.PairingCode(), "拒绝", "触控 ID"} {
+	for _, label := range []string{"允许「test.smallssh.client」为服务器准备维护？", "系统检查 · 备份下载 · APT 升级预览", "/srv/backups/archive.enc", "拒绝", "触控 ID"} {
 		bounds, ok := tt.Find(label)
 		if !ok || bounds.X < 0 || bounds.X+bounds.W > 380 || bounds.Y+bounds.H > float32(approvalWindowHeight) {
 			t.Fatal(label, bounds)

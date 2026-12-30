@@ -17,7 +17,7 @@ func TestFileListKeepsOpenFeedbackBesideOriginAndCanShowExistingWindow(t *testin
 	a.applyDirectory(b, false, "/srv", []sshconn.File{{Name: "settings.conf"}}, b.seq, true)
 	windows := fakeEditorFactory(a)
 	a.installEditor("web", "/srv/settings.conf", "", "")
-	a.editorRead = &fileReadState{endpoint: "web", name: a.editPath, loading: true, cancel: func() {}, editor: a.edit}
+	a.editorRead = &fileReadState{target: fileTarget{host: "web"}, name: a.editPath, loading: true, cancel: func() {}, editor: a.edit}
 	tt := ui.NewTester(func(c *ui.Context) { a.browserPane(c, p) }, 800, 400)
 	if !tt.HasText("正在打开 · settings.conf") {
 		t.Fatal("the originating list has no immediate feedback", tt.Texts())

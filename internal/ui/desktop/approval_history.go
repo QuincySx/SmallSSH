@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -126,6 +127,9 @@ func historyValue(value string) string {
 func historyApplicant(event auditlog.Event) string {
 	if event.Executable != "" || event.Bundle != "" || event.ExecutableID != "" {
 		return reviewText(auditlog.ApplicationName(event))
+	}
+	if event.PeerPID > 0 {
+		return fmt.Sprintf("PID %d", event.PeerPID)
 	}
 	if event.OwnerIssued {
 		return tr(nil, "本机所有者")
@@ -394,11 +398,14 @@ func (a *app) approvalHistoryRecords(c *ui.Context, width float32) {
 					ui.Text(c, e.Time.Local().Format("01-02 15:04:05")).Shrink(0).FontSize(11).TextColor(c.Theme().TextMuted)
 				})
 				ui.Row(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
-					ui.Text(c, historyServer(e)).Grow(1).MinWidth(0).SingleLine().FontSize(12)
+					server := ui.Text(c, historyServer(e)).Grow(1).MinWidth(0).SingleLine().FontSize(12)
+					if e.KeyName == "" && e.KeyFingerprint != "" {
+						styleReviewLiteral(server)
+					}
 					ui.Text(c, historyApplicant(e)).Grow(1).MinWidth(0).SingleLine().FontSize(12).TextColor(c.Theme().TextMuted)
 				})
 				ui.Row(c).FillWidth().MinWidth(0).Gap(10).Children(func() {
-					ui.Text(c, historyDetail(e)).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(historyDetail(e))
+					reviewLiteral(c, historyDetail(e)).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(historyDetail(e))
 					ui.Text(c, historyResult(e)).Width(design.Length("size-audit-compact-result")).Shrink(0).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted).Tooltip(historyResult(e))
 				})
 			})
@@ -415,7 +422,10 @@ func (a *app) approvalHistoryRecords(c *ui.Context, width float32) {
 	}, len(state.events), func(row, col int) {
 		e := state.events[row]
 		values := []string{e.Time.Local().Format("01-02 15:04:05"), historyServer(e), historyApplicant(e), historyOperation(e), historyDetail(e), historyResult(e)}
-		components.CellText(c, values[col])
+		cell := components.CellText(c, values[col])
+		if col == 4 || (col == 1 && e.KeyName == "" && e.KeyFingerprint != "") {
+			styleReviewLiteral(cell)
+		}
 	}).Fill().MinWidth(0).Label(tr(c, "访问历史表格"))
 }
 
@@ -428,7 +438,11 @@ func (a *app) approvalHistoryDetail(c *ui.Context, e auditlog.Event) {
 		ui.Text(c, historyOperation(e)).FillWidth().FontSize(14).Bold()
 		ui.Text(c, historyResult(e)).FillWidth().FontSize(12).TextColor(c.Theme().TextMuted)
 		ui.Text(c, e.Time.Local().Format("2006-01-02 15:04:05 -0700")).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
-		reviewRow(c, tr(c, "服务器"), historyServer(e))
+		if e.KeyName == "" && e.KeyFingerprint != "" {
+			reviewLiteralRow(c, tr(c, "服务器"), historyServer(e))
+		} else {
+			reviewRow(c, tr(c, "服务器"), historyServer(e))
+		}
 		reviewRow(c, tr(c, "申请方"), historyApplicant(e))
 		if e.MediumReview != nil || e.Permission == "guarded" {
 			confirm := !e.SkipMediumReview
@@ -451,30 +465,32 @@ func (a *app) approvalHistoryDetail(c *ui.Context, e auditlog.Event) {
 		if e.Command != "" {
 			ui.Text(c, tr(c, "命令")).FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Scroll(c).FillWidth().MaxHeight(120).Children(func() {
-				ui.Text(c, reviewText(e.Command)).FillWidth().Padding(10).Radius(6).
-					Background(c.Theme().Background).Font("monospace").FontSize(12).Selectable()
+				reviewLiteral(c, reviewText(e.Command)).FillWidth().Padding(10).Radius(6).
+					Background(c.Theme().Background).FontSize(12).Selectable()
 			})
 		}
-		reviewRow(c, tr(c, "路径"), e.Path)
-		reviewRow(c, tr(c, "目标路径"), e.Destination)
-		reviewRow(c, tr(c, "容器 / 项目"), e.Object)
-		reviewRow(c, tr(c, "操作发起进程"), e.ActorExecutable)
+		reviewLiteralRow(c, tr(c, "路径"), e.Path)
+		reviewLiteralRow(c, tr(c, "目标路径"), e.Destination)
+		reviewLiteralRow(c, tr(c, "容器 / 项目"), e.Object)
+		reviewLiteralRow(c, tr(c, "操作发起进程"), e.ActorExecutable)
 		if e.ActorPID > 0 {
-			reviewRow(c, tr(c, "操作发起实例"), fmt.Sprintf("%d · %s", e.ActorPID, e.ActorInstance))
-			reviewRow(c, tr(c, "操作发起映像"), e.ActorCodeID)
+			reviewLiteralRow(c, tr(c, "操作发起实例"), fmt.Sprintf("%d · %s", e.ActorPID, e.ActorInstance))
+			reviewLiteralRow(c, tr(c, "操作发起映像"), e.ActorCodeID)
 		}
-		reviewRow(c, tr(c, "调用应用"), e.Executable)
-		reviewRow(c, tr(c, "应用标识"), e.Bundle)
-		reviewRow(c, tr(c, "映像标识"), e.ExecutableID)
+		if !strings.ContainsRune(e.Executable, 0) {
+			reviewLiteralRow(c, tr(c, "进程路径"), e.Executable)
+		}
+		reviewLiteralRow(c, tr(c, "签名标识"), e.Bundle)
+		reviewLiteralRow(c, tr(c, executableDigestLabel(e.ExecutableID)), e.ExecutableID)
 		if e.PeerPID > 0 {
-			reviewRow(c, tr(c, "进程"), fmt.Sprintf("%d · %s", e.PeerPID, e.ProcessInstance))
+			reviewLiteralRow(c, tr(c, "进程"), fmt.Sprintf("%d · %s", e.PeerPID, e.ProcessInstance))
 		}
 		if e.Client != "" {
 			reviewRow(c, tr(c, "自报名称"), e.Client)
 		}
-		reviewRow(c, tr(c, "连接地址"), e.Endpoint)
-		reviewRow(c, tr(c, "服务器指纹"), e.HostFingerprint)
-		reviewRow(c, tr(c, "密钥指纹"), e.KeyFingerprint)
+		reviewLiteralRow(c, tr(c, "连接地址"), e.Endpoint)
+		reviewLiteralRow(c, tr(c, "服务器指纹"), e.HostFingerprint)
+		reviewLiteralRow(c, tr(c, "密钥指纹"), e.KeyFingerprint)
 		reviewRow(c, tr(c, "签名验证方式"), signingAuditAuthorization(e.Authorization))
 		reviewRow(c, tr(c, "授权范围"), grantAuditPermission(e.Permission))
 		if !e.Expires.IsZero() {
@@ -487,17 +503,19 @@ func (a *app) approvalHistoryDetail(c *ui.Context, e auditlog.Event) {
 		if e.ExcerptTruncated {
 			ui.Text(c, tr(c, "内容超过记录上限；操作摘要可用于核对原始请求")).FontSize(11).TextColor(c.Theme().TextMuted)
 		}
-		reviewRow(c, tr(c, "关联授权"), e.ParentID)
+		reviewLiteralRow(c, tr(c, "关联授权"), e.ParentID)
 		if e.ParentID != "" {
-			if components.Button(c, tr(c, "查看关联记录")).Clicked() {
-				a.showRelatedAudit(e.ParentID, "")
-			}
+			ui.Row(c).FillWidth().Children(func() {
+				if components.Button(c, tr(c, "查看关联记录")).Clicked() {
+					a.showRelatedAudit(e.ParentID, "")
+				}
+			})
 		}
-		reviewRow(c, tr(c, "记录摘要"), e.RecordHash)
-		reviewRow(c, tr(c, "授权世代"), e.Generation)
+		reviewLiteralRow(c, tr(c, "记录摘要"), e.RecordHash)
+		reviewLiteralRow(c, tr(c, "授权世代"), e.Generation)
 		reviewRow(c, tr(c, "授权来源"), historyAuthority(e))
-		reviewRow(c, tr(c, "请求 ID"), e.RequestID)
-		reviewRow(c, tr(c, "操作摘要"), e.OperationHash)
+		reviewLiteralRow(c, tr(c, "请求 ID"), e.RequestID)
+		reviewLiteralRow(c, tr(c, "操作摘要"), e.OperationHash)
 	})
 }
 

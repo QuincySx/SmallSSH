@@ -8,6 +8,7 @@ import (
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
+	"sshclient/internal/shared/protocol"
 )
 
 func (s *Server) ctlAgentIdentities(q Message, channel *callerChannel) (Message, error) {
@@ -50,12 +51,11 @@ func (s *Server) ctlProfileChange(q Message, channel *callerChannel) (Message, e
 			}
 		}
 		return s.store.vault.SaveProfile(VaultPath(s.dir), profile)
+	}, func() error {
+		s.invalidateProfile(previous, previousErr == nil, profile)
+		return s.auditPolicyChange(previous.Policy, previousErr == nil, profile)
 	})
 	if e != nil {
-		return Message{}, e
-	}
-	s.invalidateProfile(previous, previousErr == nil, profile)
-	if e = s.auditPolicyChange(previous.Policy, previousErr == nil, profile); e != nil {
 		return Message{}, e
 	}
 	return Message{Action: "ok"}, nil
@@ -74,7 +74,7 @@ func (s *Server) ctlProfileChallenge(q Message, channel *callerChannel) (Message
 	}
 	id := vault.ShortID()
 	s.auth.challenges[id] = time.Now().Add(time.Minute)
-	return Message{ID: id}, nil
+	return Message{ID: id, Version: protocol.Version}, nil
 }
 
 func (s *Server) ctlAuditHistory(q Message, channel *callerChannel) (Message, error) {
@@ -111,14 +111,13 @@ func (s *Server) ctlProfilePut(q Message, channel *callerChannel) (Message, erro
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	previous, previousErr := s.store.vault.Profile(q.Profile.ID)
-	e := error(nil)
-	if e = s.auditedOwnerChange(ownerProfileRequest(q.ID, q.Action, q.Profile.ID, peer), func() error {
+	e := s.auditedOwnerChange(ownerProfileRequest(q.ID, q.Action, q.Profile.ID, peer), func() error {
 		return s.store.vault.SaveProfile(VaultPath(s.dir), *q.Profile)
-	}); e != nil {
-		return Message{}, e
-	}
-	s.invalidateProfile(previous, previousErr == nil, *q.Profile)
-	if e = s.auditPolicyChange(previous.Policy, previousErr == nil, *q.Profile); e != nil {
+	}, func() error {
+		s.invalidateProfile(previous, previousErr == nil, *q.Profile)
+		return s.auditPolicyChange(previous.Policy, previousErr == nil, *q.Profile)
+	})
+	if e != nil {
 		return Message{}, e
 	}
 	return Message{Action: "ok"}, nil
@@ -143,18 +142,17 @@ func (s *Server) ctlProfileDetails(q Message, channel *callerChannel) (Message, 
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	previous, previousErr := s.store.vault.Profile(q.Details.ID)
-	e := error(nil)
-	if e = s.auditedOwnerChange(ownerProfileRequest(q.ID, q.Action, q.Details.ID, peer), func() error {
+	e := s.auditedOwnerChange(ownerProfileRequest(q.ID, q.Action, q.Details.ID, peer), func() error {
 		return s.store.vault.SaveDetails(VaultPath(s.dir), *q.Details)
-	}); e != nil {
-		return Message{}, e
-	}
-	updated, e := s.store.vault.Profile(q.Details.ID)
+	}, func() error {
+		updated, e := s.store.vault.Profile(q.Details.ID)
+		if e != nil {
+			return e
+		}
+		s.invalidateProfile(previous, previousErr == nil, updated)
+		return s.auditPolicyChange(previous.Policy, previousErr == nil, updated)
+	})
 	if e != nil {
-		return Message{}, e
-	}
-	s.invalidateProfile(previous, previousErr == nil, updated)
-	if e = s.auditPolicyChange(previous.Policy, previousErr == nil, updated); e != nil {
 		return Message{}, e
 	}
 	return Message{Action: "ok"}, nil
@@ -174,16 +172,18 @@ func (s *Server) ctlProfileDelete(q Message, channel *callerChannel) (Message, e
 	}
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
-	e := error(nil)
-	if e = s.auditedOwnerChange(ownerProfileRequest(q.ID, q.Action, q.Target, peer), func() error {
+	e := s.auditedOwnerChange(ownerProfileRequest(q.ID, q.Action, q.Target, peer), func() error {
 		return s.store.vault.DeleteProfile(VaultPath(s.dir), q.Target)
-	}); e != nil {
+	}, func() error {
+		s.engine.roots.clear()
+		s.engine.conns.clear()
+		s.auth.approvals.InvalidateHost(q.Target)
+		s.invalidateRelayDependents(q.Target)
+		return nil
+	})
+	if e != nil {
 		return Message{}, e
 	}
-	s.engine.roots.clear()
-	s.engine.conns.clear()
-	s.auth.approvals.InvalidateHost(q.Target)
-	s.invalidateRelayDependents(q.Target)
 	return Message{Action: "ok"}, nil
 }
 

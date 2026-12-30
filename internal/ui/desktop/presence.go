@@ -18,9 +18,10 @@ type presenceEffects struct {
 	setDock                      func(bool)
 	hide                         func()
 	mainNeedsRestore             func() bool
+	showUnlockPanel              func()
 	show                         func()
 	focus                        func()
-	post                         func(func())
+	quit                         func()
 	save                         func(behaviorPreferences) error
 	dockSupported, traySupported bool
 }
@@ -35,7 +36,6 @@ type presenceState struct {
 	warning       string
 	saveError     string
 	hiddenWindows []toolsWindow
-	quitAttempt   uint64
 }
 
 type nativePresenceTray struct {
@@ -70,6 +70,7 @@ func (a *app) installPresence() {
 				mygo.App.Hide()
 			}
 		},
+		showUnlockPanel:  a.showGlobalUnlock,
 		mainNeedsRestore: func() bool { return !a.win.IsVisible() || a.win.IsMinimized() },
 		show: func() {
 			if runtime.GOOS == "darwin" {
@@ -80,10 +81,10 @@ func (a *app) installPresence() {
 			}
 			a.win.Show()
 		}, focus: func() { a.win.Focus() },
-		post: a.postUI, save: a.applyBehaviorPreferences,
+		quit: mygo.App.Quit, save: a.applyBehaviorPreferences,
 		createTray: func() (presenceTray, error) {
 			show := &mygo.MenuItem{Label: tr(nil, "显示窗口"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showFromPresence() }}
-			lock := &mygo.MenuItem{Label: tr(nil, "立即锁定"), Click: func(*mygo.MenuItem, *mygo.Window) { a.lock() }}
+			lock := &mygo.MenuItem{Label: tr(nil, "立即锁定"), Click: func(*mygo.MenuItem, *mygo.Window) { a.confirmLock() }}
 			quit := &mygo.MenuItem{Label: tr(nil, "退出应用"), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}
 			opts, err := trayOptions(mygo.NewMenu([]*mygo.MenuItem{show, lock, quit}))
 			if err != nil {
@@ -205,19 +206,6 @@ func (a *app) presenceClose(prevent func()) bool {
 	a.presence.effects.hide()
 	a.syncPresenceDock()
 	return true
-}
-
-func (a *app) beginPresenceQuit() {
-	a.presence.quitAttempt++
-	attempt := a.presence.quitAttempt
-	a.presence.quitting = true
-	if a.presence.effects != nil {
-		a.presence.effects.post(func() {
-			if a.presence.quitAttempt == attempt {
-				a.presence.quitting = false
-			}
-		})
-	}
 }
 
 func (a *app) showFromPresence() {

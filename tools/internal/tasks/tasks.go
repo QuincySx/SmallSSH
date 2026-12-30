@@ -25,7 +25,7 @@ type task struct {
 // tasks is the whole list, in the order `go run ./tools` shows it.
 var tasks = []task{
 	{"archive", "将已打包产物归档到 build/dist，保留权限与符号链接（-platform）", runArchive},
-	{"build", "编译原生组件与各平台 CLI 并打包桌面应用（-platform、-check）", runBuild},
+	{"build", "打包桌面应用（-platform、-check）；可用 go run -tags with_proxy_core ./tools build 编入代理内核", runBuild},
 	{"check", "格式检查、go vet 与测试一次跑完（CI 与本机同一批命令）", runCheck},
 	{"compile", "只编译 Go 代码与 CLI，不启动桌面（-platform、-pkg）", runCompile},
 	{"dev", "静默开发进程：run / status / show / stop（-data-dir）", runDev},
@@ -35,8 +35,9 @@ var tasks = []task{
 	{"proxy-probe", "隔离编译代理出站探针，记录耗时与体积，不启动产物（-platform）", runProxyProbe},
 	{"security", "使用固定 govulncheck 检查可达漏洞（-pkg、-binary）", runSecurity},
 	{"service", "只读核验本机后台身份与状态，不解锁（-executable、-data-dir）", runService},
-	{"test", "只跑 go vet 与测试（-race、-short、-pkg、-run、-timeout）", runTest},
-	{"ui-review", "将离线 PNG 或 SmallPen view JSON 汇成带索引的评审联系表，不打开窗口", runUIReview},
+	{"system1", "System 1 离线数据/评测/本机训练/导出：export / golden / distill-prep / eval / train / holdout / export-gguf（权重不入 vendor）", runSystem1},
+	{"test", "只跑 go vet 与测试（-race、-short、-nocache、-failfast、-prod-kdf、-pkg、-run、-timeout）", runTest},
+	{"ui-review", "汇总离线预览联系表，或对比 -baseline/-current 离线截图生成三联像素 Diff 报告，不打开窗口", runUIReview},
 }
 
 // Main runs the task this command owns. A tool with no fixed name is the front
@@ -72,7 +73,7 @@ func list() {
 	fmt.Println("用法：go run ./tools <任务> [参数]")
 	fmt.Println()
 	for _, t := range tasks {
-		fmt.Printf("  %-6s %s\n", t.name, t.summary)
+		fmt.Printf("  %-12s %s\n", t.name, t.summary)
 	}
 	fmt.Println()
 	fmt.Println("每个任务同时也是独立命令，例如 go run ./tools/build -platform darwin/arm64")

@@ -45,10 +45,11 @@ func (c ServiceClient) RequestUnlock(ctx context.Context) (bool, error) {
 // ServiceStatusReader reuses one verified connection for serial status queries.
 // Close it after an error or when the caller no longer needs status updates.
 type ServiceStatusReader struct {
-	wire       *localipc.Wire
-	epoch      string
-	minor      int
-	generation uint64
+	lockedGrant *protocol.LockedGrant
+	wire        *localipc.Wire
+	epoch       string
+	minor       int
+	generation  uint64
 }
 
 func (c ServiceClient) OpenStatusReader(ctx context.Context) (*ServiceStatusReader, error) {
@@ -133,6 +134,7 @@ func (r *ServiceStatusReader) status(ctx context.Context, action string) (protoc
 	if status.ProtocolMajor != protocol.ServiceProtocolMajor || status.ProtocolMinor != r.minor {
 		return protocol.ServiceStatus{}, errors.New("本地服务状态版本不一致")
 	}
+	r.lockedGrant = response.LockedGrant
 	return status, nil
 }
 

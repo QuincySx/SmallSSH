@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"sshclient/internal/core/approval"
@@ -83,5 +84,35 @@ func TestAuditHistoryProofBindsChallengeLimitAndCursor(t *testing.T) {
 		if bytes.Equal(p, other) {
 			t.Fatal("proof failed to bind query")
 		}
+	}
+}
+
+func TestAuditKeepsRequestProcessForApprovalAndRefusal(t *testing.T) {
+	a, err := openAudit(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.close()
+	peer := approval.Peer{PID: 45, Path: "/fixture/" + strings.Repeat("directory/", 130) + "smallssh", Bundle: "fixture.cli", Instance: "cli-instance", CodeID: "cdhash:fixture"}
+	desktop := approval.Peer{PID: 71, Path: "/fixture/SmallSSH", Instance: "desktop-instance", CodeID: "cdhash:desktop"}
+	op := approval.Operation{Client: "caller-supplied label", Kind: "exec"}
+	r := approval.Request{ID: "synthetic-request", Peer: peer, Operation: op}
+	if err := a.writeHost("approved", &r, "fixture", desktop); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.reject(op, "", "protected_path", "fixture", peer); err != nil {
+		t.Fatal(err)
+	}
+	page, err := a.history(auditlog.Query{Application: peer.CodeID})
+	if err != nil || len(page.Events) != 2 {
+		t.Fatal(page, err)
+	}
+	for _, event := range page.Events {
+		if event.Executable != peer.Path || event.ExecutableID != peer.CodeID || event.ProcessInstance != peer.Instance || event.Bundle != peer.Bundle || event.PeerPID != peer.PID || event.Client != op.Client {
+			t.Fatal("request attributed to another identity", event)
+		}
+	}
+	if page.Events[1].ActorExecutable != desktop.Path || page.Events[1].ActorCodeID != desktop.CodeID {
+		t.Fatal("approval lost desktop actor", page.Events[1])
 	}
 }
