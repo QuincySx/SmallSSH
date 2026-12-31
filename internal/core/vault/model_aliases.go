@@ -17,3 +17,10 @@ type (
 	ConnectionOrder     = vaultmodel.ConnectionOrder
 	HostTrustChange     = vaultmodel.HostTrustChange
 )
+
+var (
+	EffectiveProtocol      = vaultmodel.EffectiveProtocol
+	ValidProtocol          = vaultmodel.ValidProtocol
+	IsFTPProtocol          = vaultmodel.IsFTPProtocol
+	DefaultPortForProtocol = vaultmodel.DefaultPortForProtocol
+)

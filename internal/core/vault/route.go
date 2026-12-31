@@ -72,6 +72,9 @@ func resolveRoute(target Profile, profiles []Profile, saved []SavedRoute) ([]Pro
 				if err != nil {
 					return nil, err
 				}
+				if hop.IsFTP() {
+					return nil, errors.New("FTP/FTPS 连接不能作为 SSH 中转服务器")
+				}
 				route = append(route, hop)
 				found = true
 				break

@@ -26,10 +26,12 @@ import (
 	"sshclient/internal/model/connectcfg"
 	"sshclient/internal/platform/hardware"
 	"sshclient/internal/platform/localipc"
+	"sshclient/pkg/ftp"
 )
 
 type Client struct {
 	SSH      *ssh.Client
+	FTP      *ftp.Client
 	cancel   func() bool
 	upstream *Client
 	terminal connectcfg.Terminal
@@ -72,6 +74,9 @@ var (
 func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, error) {
 	if err := vault.Validate(p); err != nil {
 		return nil, err
+	}
+	if p.IsFTP() {
+		return dialFTP(ctx, p, upstream)
 	}
 	handshakeTimeout := defaultHandshakeTimeout
 	if p.Auth == "managed" {
@@ -195,10 +200,16 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 	return client, nil
 }
 
-// Alive reports whether the SSH transport is still open. It is safe to call
-// concurrently with any other method.
+// Alive reports whether the SSH or FTP transport is still open. It is safe to
+// call concurrently with any other method.
 func (c *Client) Alive() bool {
-	if c == nil || c.SSH == nil {
+	if c == nil {
+		return false
+	}
+	if c.FTP != nil {
+		return !c.FTP.Closed()
+	}
+	if c.SSH == nil {
 		return false
 	}
 	select {
@@ -231,6 +242,9 @@ func (c *Client) Bind(ctx context.Context) {
 func (c *Client) closeTransport() {
 	if c.SSH != nil {
 		c.SSH.Close()
+	}
+	if c.FTP != nil {
+		c.FTP.Close()
 	}
 	if c.upstream != nil {
 		c.upstream.closeTransport()
@@ -342,6 +356,9 @@ func (b *bounded) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 func (c *Client) Exec(ctx context.Context, command string) (Result, error) {
+	if c.FTP != nil {
+		return Result{}, errFTPNotSupported
+	}
 	s, err := c.SSH.NewSession()
 	if err != nil {
 		return Result{}, err
@@ -386,6 +403,9 @@ func (c *Client) Shell(ctx context.Context, cols, rows int) (*Shell, error) {
 // ShellCommand uses the same PTY, resize and cancellation lifecycle for a
 // broker-constructed container exec. An empty command opens the host shell.
 func (c *Client) ShellCommand(ctx context.Context, cols, rows int, command string) (*Shell, error) {
+	if c.FTP != nil {
+		return nil, errFTPNotSupported
+	}
 	if cols > 1000 || rows > 1000 || cols < 0 || rows < 0 {
 		return nil, errors.New("终端大小应在 1 到 1000 之间")
 	}
@@ -468,6 +488,9 @@ func (c *Client) List(ctx context.Context, p string) ([]File, error) {
 	if err := remotePath(p); err != nil {
 		return nil, err
 	}
+	if c.FTP != nil {
+		return c.ftpList(ctx, p)
+	}
 	s, err := sftp.NewClient(c.SSH)
 	if err != nil {
 		return nil, err
@@ -488,6 +511,9 @@ func (c *Client) List(ctx context.Context, p string) ([]File, error) {
 func (c *Client) Download(ctx context.Context, p string, w io.Writer) error {
 	if err := remotePath(p); err != nil {
 		return err
+	}
+	if c.FTP != nil {
+		return c.ftpDownload(ctx, p, w)
 	}
 	s, err := sftp.NewClient(c.SSH)
 	if err != nil {
@@ -520,6 +546,9 @@ func (c *Client) Download(ctx context.Context, p string, w io.Writer) error {
 func (c *Client) Upload(ctx context.Context, p string, r io.Reader, expectedHash string) error {
 	if err := remotePath(p); err != nil {
 		return err
+	}
+	if c.FTP != nil {
+		return c.ftpUpload(ctx, p, r, expectedHash)
 	}
 	s, err := sftp.NewClient(c.SSH)
 	if err != nil {

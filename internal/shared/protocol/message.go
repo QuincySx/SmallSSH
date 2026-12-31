@@ -54,6 +54,7 @@ type Message struct {
 	HostIdentity  *sshdata.HostIdentity         `json:"hostIdentity,omitempty"`
 	Identities    []sshdata.KeyInfo             `json:"identities,omitempty"`
 	ProfileChange *vaultmodel.ProfileChange     `json:"profileChange,omitempty"`
+	Protocol      string                        `json:"protocol,omitempty"`
 	Port          int                           `json:"port,omitempty"`
 	MonitorError  string                        `json:"monitorError,omitempty"`
 	// MonitorActive is whether the client still shows this session's server

@@ -27,6 +27,9 @@ func (c *Client) Mutate(ctx context.Context, kind, p, destination string, mode u
 			return errors.New("目标不能为根目录")
 		}
 	}
+	if c.FTP != nil {
+		return c.ftpMutate(ctx, kind, p, destination, mode)
+	}
 	s, e := sftp.NewClient(c.SSH)
 	if e != nil {
 		return e

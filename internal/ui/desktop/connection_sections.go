@@ -35,23 +35,44 @@ func connectionSectionIndex(id string) int {
 	return 0
 }
 
+func (a *app) activeConnectionSections() []connectionSection {
+	if !a.form.IsFTP() {
+		return connectionSections
+	}
+	out := make([]connectionSection, 0, len(connectionSections)-1)
+	for _, s := range connectionSections {
+		if s.id == connectionTerminal {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 // Navigation and actions stay fixed; each category owns its scroll position.
 // Selecting a category only changes presentation, never connection settings.
 func (a *app) connectionForm(c *ui.Context) {
+	sections := a.activeConnectionSections()
 	if a.connection.focusPolicy {
 		a.connection.section, a.connection.focusName = connectionAccess, false
 	}
-	index := connectionSectionIndex(a.connection.section)
-	a.connection.section = connectionSections[index].id
+	index := 0
+	for i, section := range sections {
+		if section.id == a.connection.section {
+			index = i
+			break
+		}
+	}
+	a.connection.section = sections[index].id
 	sidebarWidth := design.Length("size-dialog-sidebar")
-	for _, section := range connectionSections {
+	for _, section := range sections {
 		textWidth, _ := c.MeasureText(0, ui.Span{Text: tr(c, section.title), Size: 13})
 		// Sidebar padding, icon slot, text margins.
 		sidebarWidth = max(sidebarWidth, textWidth+2*(components.DialogSidebarInset+1)+components.NavigationIconSlotSize+components.NavigationTextGap+8)
 	}
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Gap(components.SectionGap).Label(tr(c, "连接分类布局")).Children(func() {
 		components.DialogSidebar(c, "connection-sections", tr(c, "连接分类"), sidebarWidth, func() {
-			for i, section := range connectionSections {
+			for i, section := range sections {
 				if components.NavigationIcon(c, "connection-section:"+section.id, tr(c, section.title), section.icon, i == index, false, "").
 					Description(tr(c, section.description)).Label(tr(c, "连接分类：") + tr(c, section.title)).Disabled(a.connection.phase != "").Clicked() {
 					index = i
@@ -59,9 +80,10 @@ func (a *app) connectionForm(c *ui.Context) {
 				}
 			}
 		})
-		section := connectionSections[index]
+		section := sections[index]
+		scrollIdx := connectionSectionIndex(section.id)
 		c.Key("connection-content:" + section.id)
-		ui.Scroll(c).Grow(1).FillHeight().MinWidth(0).MinHeight(0).TrackScroll(&a.connection.sectionScrolls[index]).Label(tr(c, "连接分类内容")).Children(func() {
+		ui.Scroll(c).Grow(1).FillHeight().MinWidth(0).MinHeight(0).TrackScroll(&a.connection.sectionScrolls[scrollIdx]).Label(tr(c, "连接分类内容")).Children(func() {
 			ui.Column(c).FillWidth().Padding(0, 8, 8, 0).Gap(components.FormGap).Children(func() {
 				ui.Column(c).FillWidth().Disabled(a.connection.phase != "" || (a.connection.pendingNote != nil && section.id != connectionGeneral)).Children(func() { section.render(a, c) })
 			})

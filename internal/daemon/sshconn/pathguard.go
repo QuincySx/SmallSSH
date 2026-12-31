@@ -33,6 +33,9 @@ func (c *Client) ResolveProtectedRoots(ctx context.Context, roots []string) ([]s
 	if err := ctx.Err(); err != nil {
 		return nil, pathGuardError(err)
 	}
+	if c.FTP != nil {
+		return append([]string(nil), roots...), nil
+	}
 	s, err := sftp.NewClient(c.SSH)
 	if err != nil {
 		return nil, pathGuardError(err)
@@ -75,6 +78,9 @@ func (c *Client) CheckProtectedReadPathsCanonical(ctx context.Context, paths, pr
 func (c *Client) checkProtectedPaths(ctx context.Context, paths, protected []string, mutation bool, canonicalRoots []string) error {
 	if len(paths) == 0 {
 		return nil
+	}
+	if c.FTP != nil {
+		return c.ftpCheckProtectedPaths(paths, protected, mutation)
 	}
 	if len(protected) == 0 {
 		protected = (accesspolicy.Policy{}).Paths()
@@ -126,6 +132,9 @@ func (c *Client) checkProtectedPaths(ctx context.Context, paths, protected []str
 func (c *Client) CheckAllowedPaths(ctx context.Context, paths []string, root string) error {
 	if len(paths) == 0 {
 		return nil
+	}
+	if c.FTP != nil {
+		return c.ftpCheckAllowedPaths(paths, root)
 	}
 	if root == "" {
 		return approval.ErrDenied

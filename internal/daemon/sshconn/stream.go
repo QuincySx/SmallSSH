@@ -11,6 +11,9 @@ import (
 // ExecStream forwards output as it arrives. Cancellation closes the channel,
 // without claiming that a remote mutation was rolled back.
 func (c *Client) ExecStream(ctx context.Context, command string, stdout, stderr io.Writer) (int, error) {
+	if c.FTP != nil {
+		return -1, errFTPNotSupported
+	}
 	s, err := c.SSH.NewSession()
 	if err != nil {
 		return 0, err

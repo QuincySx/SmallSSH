@@ -75,6 +75,7 @@ type appConnections struct {
 	serverNotes            *serverNotesState
 	notesDNS               servernotes.Lookup
 	notesScannedAt         map[string]time.Time
+	ftpPlainConfirmed      map[string]bool
 }
 
 // appDiagnostics holds remote tools that follow a connection: tunnels, VNC, server status and diagnostics tables.

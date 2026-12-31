@@ -190,9 +190,16 @@ func (a *app) emptyTerminalGroup(c *ui.Context) {
 			}
 			name = reviewText(name)
 			ui.Text(c, name).FontSize(18).Bold().TextAlign(ui.Center).FillWidth().SingleLine().Tooltip(name)
-			ui.Text(c, tr(c, "连接此服务器以打开终端。")).FontSize(12).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
-			if components.PrimaryButton(c, tr(c, "连接终端")).Clicked() {
-				a.openShell()
+			if server.IsFTP() {
+				ui.Text(c, tr(c, "连接此 FTP 服务器以浏览和管理文件。")).FontSize(12).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
+				if components.PrimaryButton(c, tr(c, "打开文件管理")).Clicked() {
+					a.openFTPFiles(server.ID)
+				}
+			} else {
+				ui.Text(c, tr(c, "连接此服务器以打开终端。")).FontSize(12).TextColor(c.Theme().TextMuted).TextAlign(ui.Center)
+				if components.PrimaryButton(c, tr(c, "连接终端")).Clicked() {
+					a.openShell()
+				}
 			}
 		})
 	})

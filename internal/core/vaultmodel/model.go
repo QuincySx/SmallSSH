@@ -18,6 +18,7 @@ type Profile struct {
 	Network     connectcfg.Network  `json:"network,omitzero"`
 	Hardware    connectcfg.Hardware `json:"hardware,omitzero"`
 	Policy      accesspolicy.Policy `json:"automationPolicy,omitempty"`
+	Protocol    string              `json:"protocol,omitempty"` // "", "ssh", "ftp", "ftpes", "ftps"
 	Group       string              `json:"group,omitempty"`
 	ID          string              `json:"id"`
 	Name        string              `json:"name"`
@@ -49,6 +50,7 @@ type Summary struct {
 	Network          connectcfg.Network  `json:"network,omitzero"`
 	Hardware         connectcfg.Hardware `json:"hardware,omitzero"`
 	Policy           accesspolicy.Policy `json:"automationPolicy,omitempty"`
+	Protocol         string              `json:"protocol,omitempty"`
 	ID               string              `json:"id"`
 	Name             string              `json:"name"`
 	Group            string              `json:"group"`
@@ -62,3 +64,48 @@ type Summary struct {
 }
 
 func (p Profile) String() string { return fmt.Sprintf("%s (%s@%s:%d)", p.Name, p.User, p.Host, p.Port) }
+
+// EffectiveProtocol normalizes an empty protocol to "ssh".
+func EffectiveProtocol(proto string) string {
+	if proto == "" {
+		return "ssh"
+	}
+	return proto
+}
+
+// ValidProtocol reports whether proto is a supported connection protocol.
+func ValidProtocol(proto string) bool {
+	switch proto {
+	case "", "ssh", "ftp", "ftpes", "ftps":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsFTPProtocol reports whether proto uses FTP or FTPS transport.
+func IsFTPProtocol(proto string) bool {
+	return proto == "ftp" || proto == "ftpes" || proto == "ftps"
+}
+
+// DefaultPortForProtocol returns the standard TCP port for proto.
+func DefaultPortForProtocol(proto string) int {
+	switch proto {
+	case "ftp", "ftpes":
+		return 21
+	case "ftps":
+		return 990
+	default:
+		return 22
+	}
+}
+
+func (p Profile) EffectiveProtocol() string { return EffectiveProtocol(p.Protocol) }
+func (p Profile) IsFTP() bool               { return IsFTPProtocol(p.Protocol) }
+func (p Profile) UsesFTPTLS() bool          { return p.Protocol == "ftpes" || p.Protocol == "ftps" }
+func (p Profile) NeedsFingerprint() bool    { return p.Protocol != "ftp" }
+
+func (s Summary) EffectiveProtocol() string { return EffectiveProtocol(s.Protocol) }
+func (s Summary) IsFTP() bool               { return IsFTPProtocol(s.Protocol) }
+func (s Summary) UsesFTPTLS() bool          { return s.Protocol == "ftpes" || s.Protocol == "ftps" }
+func (s Summary) NeedsFingerprint() bool    { return s.Protocol != "ftp" }

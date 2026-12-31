@@ -45,7 +45,7 @@ func (a *app) focusConnectionSearch(c *ui.Context) {
 // while equal refreshes, sidebar mode changes and ordinary renders reuse them.
 func (m *connectionRailModel) rowsFor(connections []vault.Summary, search string, groups map[string]*bool) []connectionRailRow {
 	sameSource := slices.EqualFunc(m.source, connections, func(a, b vault.Summary) bool {
-		return a.ID == b.ID && a.Name == b.Name && a.Group == b.Group && a.Host == b.Host && a.Port == b.Port &&
+		return a.ID == b.ID && a.Name == b.Name && a.Group == b.Group && a.Protocol == b.Protocol && a.Host == b.Host && a.Port == b.Port &&
 			a.User == b.User && a.Auth == b.Auth && a.Fingerprint == b.Fingerprint && a.AgentFingerprint == b.AgentFingerprint &&
 			a.Policy.Disabled == b.Policy.Disabled && a.Policy.Unrestricted == b.Policy.Unrestricted && slices.Equal(a.Policy.ProtectedPaths, b.Policy.ProtectedPaths)
 	})
@@ -116,6 +116,13 @@ func connectionRailRows(connections []vault.Summary, search string, closed map[s
 }
 
 func connectionRailTooltip(d vault.Summary) string {
+	if d.IsFTP() {
+		user := d.User
+		if user == "" && d.Auth == "anonymous" {
+			user = "anonymous"
+		}
+		return d.Name + "\n" + protocolShortTag(d.Protocol) + " · " + user + "@" + d.Host
+	}
 	return d.Name + "\n" + d.User + "@" + d.Host
 }
 
@@ -290,7 +297,7 @@ func (a *app) connectionSidebar(c *ui.Context, compact bool) {
 			a.connectionDropTarget(c, item, r)
 			if item.DoubleClicked() {
 				a.selected = previous
-				a.navigate(func() { a.switchHost(d.ID); a.openShellMode(true) })
+				a.navigate(func() { a.switchHost(d.ID); a.openHostConnection(d.ID, true) })
 			} else if item.Clicked() {
 				a.selected = d.ID
 				a.connectionRailList.Focus(c)
@@ -304,11 +311,11 @@ func (a *app) connectionSidebar(c *ui.Context, compact bool) {
 		up := list.Shortcut(0, ui.KeyUp)
 		home := list.Shortcut(0, ui.KeyHome)
 		end := list.Shortcut(0, ui.KeyEnd)
-		// Enter opens a new terminal for the selected server, as a double
-		// click does, through the same unsaved-connection guard.
+		// Enter opens a new terminal (or file manager for FTP/FTPS) for the
+		// selected server, as a double click does, through the same guard.
 		if list.Shortcut(0, ui.KeyEnter) {
 			if id := a.selected; slices.ContainsFunc(rows, func(r connectionRailRow) bool { return !r.header && r.connection.ID == id }) {
-				a.navigate(func() { a.switchHost(id); a.openShellMode(true) })
+				a.navigate(func() { a.switchHost(id); a.openHostConnection(id, true) })
 			}
 		}
 		if down || up || home || end {
@@ -342,56 +349,91 @@ func (a *app) connectionContextMenu(m *ui.Menu, d vault.Summary, previous string
 			cancel()
 		}
 	}
-	if m.Item(tr(nil, "新建终端标签")).Chosen() {
-		a.selected = previous
-		a.navigate(func() { a.switchHost(d.ID); a.openShellMode(true) })
-	}
-	m.Submenu(tr(nil, "终端连接"), func(menu *ui.Menu) {
-		connect := func(route connectcfg.RouteSelection) {
+	if d.IsFTP() {
+		if m.Item(tr(nil, "打开文件管理")).Chosen() {
 			a.selected = previous
-			a.navigate(func() {
-				a.switchHost(d.ID)
-				a.openShellForHostAfter(d.ID, true, nil, route)
-			})
+			a.navigate(func() { a.switchHost(d.ID); a.openFTPFiles(d.ID) })
 		}
-		if menu.Item(tr(nil, "使用默认线路")).Chosen() {
-			connect(connectcfg.RouteSelection{})
-		}
-		if menu.Item(tr(nil, "本次直连")).Chosen() {
-			connect(connectcfg.RouteSelection{Mode: "direct"})
-		}
-		live := a.liveConnectionRoutes(d.ID)
-		if len(live) > 0 {
-			menu.Separator()
-		}
-		for _, choice := range live {
-			if menu.Item(choice.label).ID(choice.route.Key()).Chosen() {
-				connect(choice.route)
+		m.Submenu(tr(nil, "连接线路"), func(menu *ui.Menu) {
+			connect := func(route connectcfg.RouteSelection) {
+				a.selected = previous
+				a.navigate(func() {
+					a.switchHost(d.ID)
+					a.openFTPFiles(d.ID, route)
+				})
 			}
-		}
-		relays := a.relayServerOptions(d.ID)
-		saved := a.selectableSavedRoutes("")
-		if len(saved) > 0 || len(relays) > 0 {
-			menu.Separator()
-		}
-		if len(relays) > 0 {
-			relayServerMenu(nil, menu, relays, connect)
-		}
-		for _, route := range saved {
-			label := route.Name
-			if route.Relay != "" {
-				label += " · " + tr(nil, "SSH 跳板机")
+			if menu.Item(tr(nil, "使用默认线路")).Chosen() {
+				connect(connectcfg.RouteSelection{})
 			}
-			if menu.Item(label).Chosen() {
-				connect(connectcfg.RouteSelection{Mode: "saved", ID: route.ID})
+			if menu.Item(tr(nil, "本次直连")).Chosen() {
+				connect(connectcfg.RouteSelection{Mode: "direct"})
 			}
+			saved := a.selectableSavedRoutes("")
+			if len(saved) > 0 {
+				menu.Separator()
+			}
+			for _, route := range saved {
+				label := route.Name
+				if route.Relay != "" {
+					label += " · " + tr(nil, "SSH 跳板机")
+				}
+				if menu.Item(label).Chosen() {
+					connect(connectcfg.RouteSelection{Mode: "saved", ID: route.ID})
+				}
+			}
+		})
+	} else {
+		if m.Item(tr(nil, "新建终端标签")).Chosen() {
+			a.selected = previous
+			a.navigate(func() { a.switchHost(d.ID); a.openShellMode(true) })
 		}
-	})
-	if m.Item(tr(nil, "新建端口转发…")).Chosen() {
-		a.openTunnels(d.ID)
-	}
-	if m.Item(tr(nil, "VNC 远程桌面…")).Chosen() {
-		a.openVNC(d.ID)
+		m.Submenu(tr(nil, "终端连接"), func(menu *ui.Menu) {
+			connect := func(route connectcfg.RouteSelection) {
+				a.selected = previous
+				a.navigate(func() {
+					a.switchHost(d.ID)
+					a.openShellForHostAfter(d.ID, true, nil, route)
+				})
+			}
+			if menu.Item(tr(nil, "使用默认线路")).Chosen() {
+				connect(connectcfg.RouteSelection{})
+			}
+			if menu.Item(tr(nil, "本次直连")).Chosen() {
+				connect(connectcfg.RouteSelection{Mode: "direct"})
+			}
+			live := a.liveConnectionRoutes(d.ID)
+			if len(live) > 0 {
+				menu.Separator()
+			}
+			for _, choice := range live {
+				if menu.Item(choice.label).ID(choice.route.Key()).Chosen() {
+					connect(choice.route)
+				}
+			}
+			relays := a.relayServerOptions(d.ID)
+			saved := a.selectableSavedRoutes("")
+			if len(saved) > 0 || len(relays) > 0 {
+				menu.Separator()
+			}
+			if len(relays) > 0 {
+				relayServerMenu(nil, menu, relays, connect)
+			}
+			for _, route := range saved {
+				label := route.Name
+				if route.Relay != "" {
+					label += " · " + tr(nil, "SSH 跳板机")
+				}
+				if menu.Item(label).Chosen() {
+					connect(connectcfg.RouteSelection{Mode: "saved", ID: route.ID})
+				}
+			}
+		})
+		if m.Item(tr(nil, "新建端口转发…")).Chosen() {
+			a.openTunnels(d.ID)
+		}
+		if m.Item(tr(nil, "VNC 远程桌面…")).Chosen() {
+			a.openVNC(d.ID)
+		}
 	}
 	if m.Item(tr(nil, "编辑连接")).Chosen() {
 		a.selected = previous

@@ -228,7 +228,10 @@ func (s *Session) Seal() ([]byte, error) {
 
 // Validate is the connection boundary: an unverified saved profile must not dial.
 func Validate(p Profile) error {
-	if p.Fingerprint == "" {
+	if p.NeedsFingerprint() && p.Fingerprint == "" {
+		if p.UsesFTPTLS() {
+			return errors.New("必须先核对并保存 FTPS 服务器 SHA256 证书指纹")
+		}
 		return errors.New("必须先核对并保存服务器SHA256主机指纹")
 	}
 	return ValidateStored(p)
@@ -237,6 +240,9 @@ func Validate(p Profile) error {
 // ValidateStored checks local configuration only. Saving is allowed offline,
 // before the first explicitly requested connection confirms a host key.
 func ValidateStored(p Profile) error {
+	if !ValidProtocol(p.Protocol) {
+		return errors.New("不支持的连接协议")
+	}
 	if e := p.Terminal.Validate(); e != nil {
 		return e
 	}
@@ -261,11 +267,25 @@ func ValidateStored(p Profile) error {
 	if len(p.ID) > 128 || len(p.Name) > 256 || len(p.Host) > 255 || len(p.User) > 128 || len(p.Password) > 1<<20 || len(p.PrivateKey) > 1<<20 || len(p.KeyPassphrase) > 1<<20 {
 		return errors.New("连接字段过长")
 	}
-	if p.ID == "" || p.Name == "" || p.Host == "" || p.User == "" || p.Port < 1 || p.Port > 65535 {
+	if p.ID == "" || p.Name == "" || p.Host == "" || p.Port < 1 || p.Port > 65535 {
+		return errors.New("连接名称、地址、用户和端口不完整")
+	}
+	if !p.IsFTP() && p.User == "" {
+		return errors.New("连接名称、地址、用户和端口不完整")
+	}
+	if p.IsFTP() && p.Auth != "anonymous" && p.User == "" {
 		return errors.New("连接名称、地址、用户和端口不完整")
 	}
 	if bytes.ContainsAny([]byte(p.Host), "\x00\r\n") || bytes.ContainsAny([]byte(p.User), "\x00\r\n") {
 		return errors.New("连接字段格式错误")
+	}
+	if p.IsFTP() {
+		switch p.Auth {
+		case "password", "anonymous":
+		default:
+			return errors.New("FTP/FTPS 仅支持密码登录或匿名登录")
+		}
+		return nil
 	}
 	switch p.Auth {
 	case "password":
@@ -297,7 +317,7 @@ func (s *Session) Summaries() []Summary {
 	}
 	out := make([]Summary, 0, len(s.profiles))
 	for _, p := range s.profiles {
-		out = append(out, Summary{ID: p.ID, Name: p.Name, Group: p.Group, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, HostKeyAlgorithm: p.HostKeyAlgorithm, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy.Clone(), Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()})
+		out = append(out, Summary{ID: p.ID, Name: p.Name, Group: p.Group, Protocol: p.Protocol, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, HostKeyAlgorithm: p.HostKeyAlgorithm, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy.Clone(), Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()})
 	}
 	return out
 }
@@ -335,6 +355,7 @@ func (s *Session) SaveDetails(file string, d Summary) error {
 	}
 	p.Name = d.Name
 	p.Group = d.Group
+	p.Protocol = d.Protocol
 	p.Host = d.Host
 	p.Port = d.Port
 	p.User = d.User

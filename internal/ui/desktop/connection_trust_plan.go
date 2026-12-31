@@ -54,7 +54,8 @@ func (a *app) connectionTrustPlan(host string, route connectcfg.RouteSelection) 
 		} else if err := visitSavedRelay(target, selection, depth, visit, a.routes); err != nil {
 			return err
 		}
-		if target.Fingerprint == "" {
+		needsProbe := target.Fingerprint == "" && (!target.IsFTP() || target.UsesFTPTLS() || !a.ftpPlainConfirmed[target.ID])
+		if needsProbe {
 			steps = append(steps, connectionTrustStep{target, selection})
 		}
 		return nil
@@ -167,6 +168,14 @@ func (a *app) ensureConnectionTrusted(ctx context.Context, host string, route co
 					return
 				}
 				identity := *result.HostIdentity
+				if identity.Fingerprint == "" && step.target.IsFTP() && !step.target.UsesFTPTLS() {
+					if a.ftpPlainConfirmed == nil {
+						a.ftpPlainConfirmed = map[string]bool{}
+					}
+					a.ftpPlainConfirmed[step.target.ID] = true
+					next(index + 1)
+					return
+				}
 				a.showHostIdentityPrompt(step.target, identity, func() {
 					if finished || gen != a.epoch.Load() || !a.online {
 						return

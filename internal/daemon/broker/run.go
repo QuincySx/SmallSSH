@@ -207,6 +207,10 @@ func (x *execution) dispatch() {
 	case "mkdir", "rename", "remove", "chmod":
 		x.serveMutate()
 	case "monitor":
+		if x.p.IsFTP() {
+			x.fail(errors.New("FTP/FTPS 连接仅支持文件管理，不支持服务器状态监控"))
+			return
+		}
 		if e := x.s.streamSharedMonitor(x.ctx, x.c, x.p.ID, x.p.Fingerprint, x.w, x.lease); e != nil && x.ctx.Err() == nil {
 			x.fail(e)
 		}

@@ -412,7 +412,7 @@ func (a *app) editConnection() {
 		if d.ID == a.selected {
 			copy := d
 			a.details = &copy
-			a.form = vault.Profile{ID: d.ID, Name: d.Name, Group: d.Group, Host: d.Host, Port: d.Port, User: d.User, Fingerprint: d.Fingerprint, HostKeyAlgorithm: d.HostKeyAlgorithm, Auth: d.Auth, AgentFingerprint: d.AgentFingerprint, Policy: d.Policy, Terminal: d.Terminal, Network: d.Network, Hardware: d.Hardware}
+			a.form = vault.Profile{ID: d.ID, Name: d.Name, Group: d.Group, Protocol: d.Protocol, Host: d.Host, Port: d.Port, User: d.User, Fingerprint: d.Fingerprint, HostKeyAlgorithm: d.HostKeyAlgorithm, Auth: d.Auth, AgentFingerprint: d.AgentFingerprint, Policy: d.Policy, Terminal: d.Terminal, Network: d.Network, Hardware: d.Hardware}
 			a.form.Policy.ProtectedPaths = append([]string(nil), d.Policy.ProtectedPaths...)
 			a.formNote, a.formNoteOriginal = vault.ServerNote{}, vault.ServerNote{}
 			a.port = fmt.Sprint(d.Port)

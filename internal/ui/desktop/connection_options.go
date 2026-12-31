@@ -150,7 +150,7 @@ func (a *app) connectionCustomNetwork(c *ui.Context) {
 	}
 	options := []connectionOption{{"", "直达目标（不经 SSH 跳板机）"}}
 	for _, profile := range a.connections {
-		if profile.ID != a.form.ID {
+		if profile.ID != a.form.ID && !profile.IsFTP() {
 			options = append(options, connectionOption{profile.ID, profile.Name + " · " + profile.ID})
 		}
 	}
@@ -166,6 +166,9 @@ func (a *app) routeMeasurementKey() string {
 	return string(b)
 }
 func (a *app) routeMeasurementsView(c *ui.Context) {
+	if a.form.IsFTP() {
+		return
+	}
 	ui.Field(c, tr(c, "路径实测"), func() {
 		ui.Row(c).FillWidth().Children(func() {
 			if a.connection.phase == "route-measure" {

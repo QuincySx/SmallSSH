@@ -41,8 +41,12 @@ func (p *promptState) fingerprintReview(c *ui.Context) {
 }
 
 func (a *app) showHostIdentityPrompt(target vault.Summary, identity sshdata.HostIdentity, accept func(), canceled ...func()) {
+	label := "服务器指纹"
+	if target.IsFTP() {
+		label = "FTPS 证书指纹"
+	}
 	a.ask(tr(nil, "首次连接"), target.User+"@"+targetID(target.Host, target.Port), "", "", "", tr(nil, "信任指纹并连接"), func(string) { accept() })
-	a.prompt.fingerprints = []identityFingerprint{{"服务器指纹", identity.Fingerprint}}
+	a.prompt.fingerprints = []identityFingerprint{{label, identity.Fingerprint}}
 	a.prompt.size = components.DialogSmall
 	if len(canceled) > 0 {
 		a.prompt.cancel = canceled[0]
@@ -63,7 +67,7 @@ func (a *app) showBrokerPairingPrompt(pin string, confirm func(string)) {
 }
 
 func hostIdentityQuery(target vault.Summary, route connectcfg.RouteSelection) protocol.Message {
-	query := protocol.Message{Action: "probeHost", ID: target.ID, Target: target.Host, Port: target.Port}
+	query := protocol.Message{Action: "probeHost", ID: target.ID, Target: target.Host, Port: target.Port, Protocol: target.Protocol}
 	if route.Mode == "session" || route.Mode == "tunnel" {
 		query.ConnectionRoute = &route
 	} else if route.Temporary() {

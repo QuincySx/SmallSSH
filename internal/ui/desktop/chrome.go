@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo"
 	"runtime"
 	"slices"
+	"sshclient/internal/core/vault"
 	"sshclient/internal/model/connectcfg"
 )
 
@@ -58,7 +59,7 @@ func (a *app) menuGroups() []menuGroup {
 	return []menuGroup{
 		{"connection", "连接", []menuAction{
 			{label: "新建连接", shortcut: "CmdOrCtrl+Shift+N", run: a.newConnection},
-			{label: "连接终端", shortcut: "CmdOrCtrl+Shift+O", run: a.openShell},
+			{label: "连接终端", shortcut: "CmdOrCtrl+Shift+O", run: func() { a.openHostConnection(a.selected, false) }},
 			{label: "新建终端标签", shortcut: newTabKey, run: func() {
 				if source := a.currentTerminal(); source != nil {
 					a.newTerminalTab(source)
@@ -185,13 +186,14 @@ func (a *app) connectionHasChanges() bool {
 	}
 	if a.details == nil {
 		// An unopened editor has neither a port field nor a profile ID.
-		portChanged := a.port != "22" && (a.port != "" || p.ID != "")
-		return p.Name != "" || p.Host != "" || p.User != "" || p.Group != "" || portChanged ||
+		defaultPort := fmt.Sprint(vault.DefaultPortForProtocol(p.Protocol))
+		portChanged := a.port != defaultPort && (a.port != "" || p.ID != "")
+		return p.Protocol != "" || p.Name != "" || p.Host != "" || p.User != "" || p.Group != "" || portChanged ||
 			p.Policy.Disabled || p.Policy.Unrestricted || len(p.Policy.ProtectedPaths) > 0 || a.formNote.Manual != "" ||
 			p.Terminal != (connectcfg.Terminal{}) || p.Network != (connectcfg.Network{}) || p.Hardware != (connectcfg.Hardware{})
 	}
 	d := a.details
-	return p.Name != d.Name || p.Host != d.Host || p.User != d.User || p.Group != d.Group || p.Auth != d.Auth || p.Fingerprint != d.Fingerprint || a.port != fmt.Sprint(d.Port) || a.connection.replace || p.Policy.Disabled != d.Policy.Disabled || p.Policy.Unrestricted != d.Policy.Unrestricted || !slices.Equal(p.Policy.ProtectedPaths, d.Policy.ProtectedPaths) || a.formNote.Manual != a.formNoteOriginal.Manual || p.Terminal != d.Terminal || p.Network != d.Network || p.Hardware != d.Hardware || a.connection.replaceProxy
+	return p.Protocol != d.Protocol || p.Name != d.Name || p.Host != d.Host || p.User != d.User || p.Group != d.Group || p.Auth != d.Auth || p.Fingerprint != d.Fingerprint || a.port != fmt.Sprint(d.Port) || a.connection.replace || p.Policy.Disabled != d.Policy.Disabled || p.Policy.Unrestricted != d.Policy.Unrestricted || !slices.Equal(p.Policy.ProtectedPaths, d.Policy.ProtectedPaths) || a.formNote.Manual != a.formNoteOriginal.Manual || p.Terminal != d.Terminal || p.Network != d.Network || p.Hardware != d.Hardware || a.connection.replaceProxy
 }
 
 func (a *app) installMenu() {

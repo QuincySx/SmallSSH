@@ -365,6 +365,11 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 				b.showDirectory(local, dir)
 			}
 			a.status = b.loadError[dir]
+			if !local && isHostKeyMismatch(e) {
+				a.offerHostKeyUpdate(endpoint, p.route, func() {
+					a.loadDirectory(p, dir, navigate)
+				})
+			}
 			return
 		}
 		if target.host != "" && b.target != target {
@@ -398,15 +403,22 @@ func (a *app) loadDirectory(p *filePane, dir string, navigate bool) {
 		}()
 		return
 	}
-	a.beginContext(ctx, approval.Operation{Host: endpoint, Kind: "list", Path: dir}, func(s *client.Stream) (func(), error) {
-		defer s.Close()
-		_, fs, e := s.Copy(io.Discard, io.Discard)
-		if e == nil {
-			fs = sortedFiles(fs)
-		}
-		target := fileTargetFromOperation(s.Operation)
-		return func() { finish(fs, target, nil) }, e
-	}, func(e error) { finish(nil, fileTarget{}, e) })
+	runList := func() {
+		a.beginContext(ctx, approval.Operation{Host: endpoint, Kind: "list", Path: dir}, func(s *client.Stream) (func(), error) {
+			defer s.Close()
+			_, fs, e := s.Copy(io.Discard, io.Discard)
+			if e == nil {
+				fs = sortedFiles(fs)
+			}
+			target := fileTargetFromOperation(s.Operation)
+			return func() { finish(fs, target, nil) }, e
+		}, func(e error) { finish(nil, fileTarget{}, e) })
+	}
+	if summary, ok := a.summaryByID(endpoint); ok && summary.Fingerprint == "" && (!summary.IsFTP() || summary.UsesFTPTLS() || !a.ftpPlainConfirmed[summary.ID]) {
+		a.ensureConnectionTrusted(ctx, endpoint, p.route, runList, func(e error) { finish(nil, fileTarget{}, e) })
+		return
+	}
+	runList()
 }
 
 func (a *app) navigateDirectory(p *filePane, dir string) {

@@ -31,6 +31,9 @@ func (c *Client) fileInfo(ctx context.Context, p string, accounts bool) (fileatt
 	if err := remotePath(p); err != nil {
 		return fileattrs.Info{}, err
 	}
+	if c.FTP != nil {
+		return c.ftpFileInfo(ctx, p)
+	}
 	s, err := sftp.NewClient(c.SSH)
 	if err != nil {
 		return fileattrs.Info{}, err
@@ -70,6 +73,9 @@ func (c *Client) fileInfo(ctx context.Context, p string, accounts bool) (fileatt
 func (c *Client) SetFileAttributes(ctx context.Context, p string, change fileattrs.Change) (fileattrs.Info, error) {
 	if err := remotePath(p); err != nil {
 		return fileattrs.Info{}, err
+	}
+	if c.FTP != nil {
+		return c.ftpSetFileAttributes(ctx, p, change)
 	}
 	if p == "/" {
 		return fileattrs.Info{}, errors.New("不能修改根目录属性")

@@ -48,6 +48,7 @@ func TestMessageJSONFieldContract(t *testing.T) {
 		{"HostIdentity", "*sshdata.HostIdentity", `json:"hostIdentity,omitempty"`},
 		{"Identities", "[]sshdata.KeyInfo", `json:"identities,omitempty"`},
 		{"ProfileChange", "*vaultmodel.ProfileChange", `json:"profileChange,omitempty"`},
+		{"Protocol", "string", `json:"protocol,omitempty"`},
 		{"Port", "int", `json:"port,omitempty"`},
 		{"MonitorError", "string", `json:"monitorError,omitempty"`},
 		{"MonitorActive", "bool", `json:"monitorActive,omitempty"`},

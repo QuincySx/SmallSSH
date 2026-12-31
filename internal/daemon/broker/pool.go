@@ -45,9 +45,9 @@ type pooledConn struct {
 // Only public connection identity is a cache key. Credential changes are
 // fenced by the generation advanced whenever configuration invalidates a pool.
 type poolKey struct {
-	profile, host, user, fingerprint, auth, agent string
-	options                                       string
-	port                                          int
+	profile, protocol, host, user, fingerprint, auth, agent string
+	options                                                 string
+	port                                                    int
 }
 
 type poolLease struct {
@@ -110,6 +110,9 @@ func (p *connPool) takeIdle(ctx context.Context, lease poolLease) (*sshconn.Clie
 // pooledAlive treats a client without a transport as alive: only a transport
 // that was open and has since ended is known to be dead.
 func pooledAlive(c *sshconn.Client) bool {
+	if c.FTP != nil {
+		return c.Alive()
+	}
 	return c.SSH == nil || c.Alive()
 }
 
@@ -199,6 +202,9 @@ func (s *Server) connect(ctx context.Context, route []vault.Profile, reused *ssh
 func probePooled(ctx context.Context, c *sshconn.Client) bool {
 	probe, cancel := context.WithTimeout(ctx, pooledProbeTimeout)
 	defer cancel()
+	if c.FTP != nil {
+		return c.FTP.NoOp(probe) == nil
+	}
 	reply := make(chan error, 1)
 	go func() {
 		_, _, err := c.SSH.SendRequest("keepalive@openssh.com", true, nil)
@@ -218,5 +224,5 @@ func pooledKey(profile vault.Profile) poolKey {
 		Hardware any
 		Terminal any
 	}{profile.Network.Public(), profile.Hardware.Public(), profile.Terminal})
-	return poolKey{profile: profile.ID, host: profile.Host, port: profile.Port, user: profile.User, fingerprint: profile.Fingerprint, auth: profile.Auth, agent: profile.AgentFingerprint, options: string(b)}
+	return poolKey{profile: profile.ID, protocol: profile.EffectiveProtocol(), host: profile.Host, port: profile.Port, user: profile.User, fingerprint: profile.Fingerprint, auth: profile.Auth, agent: profile.AgentFingerprint, options: string(b)}
 }

@@ -22,6 +22,7 @@ var frontendTargets = []target{{"darwin", "arm64"}, {"linux", "amd64"}, {"window
 var forbiddenFrontendPackages = []string{
 	"sshclient/internal/daemon",
 	"sshclient/internal/testkit",
+	"sshclient/pkg/ftp",
 	"github.com/pkg/sftp",
 	"google.golang.org/grpc",
 	"github.com/refraction-networking/utls",
@@ -114,9 +115,9 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 	}()
 	go func() {
 		defer wg.Done()
-		graphs, err := listPackageGraphs(tags, nil, "./pkg/rfb/...", "./pkg/rfbui")
+		graphs, err := listPackageGraphs(tags, nil, "./pkg/rfb/...", "./pkg/rfbui", "./pkg/ftp/...")
 		if err != nil {
-			rfbErr = fmt.Errorf("pkg/rfb 与 pkg/rfbui 独立依赖图检查: %w", err)
+			rfbErr = fmt.Errorf("pkg/rfb、pkg/rfbui 与 pkg/ftp 独立依赖图检查: %w", err)
 			return
 		}
 		rfbErr = validateStandaloneVNCGraphs(graphs)
@@ -136,7 +137,7 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 	if rfbErr != nil {
 		return rfbErr
 	}
-	fmt.Fprintln(out, "== pkg/rfb/...（纯标准库）与 pkg/rfbui（仅 pkg/rfb + mygo/ui，零 internal）独立依赖图通过")
+	fmt.Fprintln(out, "== pkg/rfb/...、pkg/ftp/...（纯标准库）与 pkg/rfbui（仅 pkg/rfb + mygo/ui，零 internal）独立依赖图通过")
 	for i, t := range frontendTargets {
 		if layerErrs[i] != nil {
 			return layerErrs[i]
@@ -293,10 +294,10 @@ func matchesLayerPrefix(pkg string, prefixes ...string) bool {
 }
 
 func validateStandaloneVNCGraphs(graphs map[string][]string) error {
-	for _, stdlibPkg := range []string{"sshclient/pkg/rfb", "sshclient/pkg/rfb/linuxassist"} {
+	for _, stdlibPkg := range []string{"sshclient/pkg/rfb", "sshclient/pkg/rfb/linuxassist", "sshclient/pkg/ftp"} {
 		deps, ok := graphs[stdlibPkg]
 		if !ok {
-			return fmt.Errorf("独立 RFB 依赖图缺少入口包 %s", stdlibPkg)
+			return fmt.Errorf("独立协议包依赖图缺少入口包 %s", stdlibPkg)
 		}
 		for _, path := range deps {
 			if path == stdlibPkg || strings.HasPrefix(path, "sshclient/pkg/rfb/") && path == stdlibPkg {

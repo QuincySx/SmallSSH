@@ -28,6 +28,9 @@ type Forward struct {
 }
 
 func (c *Client) Forward(parent context.Context, spec connectcfg.Tunnel) (*Forward, error) {
+	if c.FTP != nil {
+		return nil, errFTPNotSupported
+	}
 	if e := spec.Validate(); e != nil {
 		return nil, e
 	}

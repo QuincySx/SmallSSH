@@ -21,6 +21,9 @@ func (c *Client) Replace(ctx context.Context, p string, r io.Reader, newHash, ol
 	if e := remotePath(p); e != nil {
 		return "", e
 	}
+	if c.FTP != nil {
+		return c.ftpReplace(ctx, p, r, newHash, oldHash)
+	}
 	s, e := sftp.NewClient(c.SSH)
 	if e != nil {
 		return "", e

@@ -414,12 +414,16 @@ func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) 
 	go func() { defer close(watching); localipc.WatchDisconnect(ctx, channel.conn, cancel) }()
 	defer func() { cancel(); <-watching }()
 	var algorithm string
+	proto := q.Protocol
 	network := connectcfg.Network{}
 	if q.Network != nil {
 		network = *q.Network
 	}
 	if q.ID != "" {
 		if saved, err := s.store.vault.Profile(q.ID); err == nil {
+			if proto == "" {
+				proto = saved.Protocol
+			}
 			if saved.Host == q.Target && saved.Port == q.Port && saved.Fingerprint == q.ExpectedFingerprint {
 				algorithm = saved.HostKeyAlgorithm
 			}
@@ -486,7 +490,7 @@ func (s *Server) probeHost(w *localipc.Wire, q Message, channel *callerChannel) 
 		measured, e := sshconn.MeasureRoutes(ctx, route)
 		return Message{RouteMeasurements: measured}, e
 	}
-	identity, e := sshconn.ProbeRoute(ctx, q.Target, q.Port, route[0].Network, route[1:])
+	identity, e := sshconn.ProbeRouteForProtocol(ctx, proto, q.Target, q.Port, route[0].Network, route[1:])
 	if e != nil {
 		return Message{}, e
 	}

@@ -13,6 +13,7 @@ import (
 	"path"
 	"regexp"
 	"sshclient/internal/model/sshdata"
+	"sshclient/pkg/ftp"
 )
 
 type TransferMeta = sshdata.TransferMeta
@@ -23,6 +24,8 @@ type UploadSession struct {
 	Meta         TransferMeta
 	s            *sftp.Client
 	file         *sftp.File
+	ftpClient    *ftp.Client
+	ftpCtx       context.Context
 	part, target string
 	hash         hash.Hash
 	complete     bool
@@ -38,6 +41,9 @@ func (c *Client) PrepareNewUpload(ctx context.Context, p, id, expected string, s
 }
 
 func (c *Client) prepareUpload(ctx context.Context, p, id, expected string, size int64, createOnly bool) (*UploadSession, error) {
+	if c.FTP != nil {
+		return c.ftpPrepareUpload(ctx, p, id, expected, size, createOnly)
+	}
 	if e := remotePath(p); e != nil {
 		return nil, e
 	}
@@ -126,6 +132,9 @@ func validHash(s string) bool {
 	return e == nil && len(b) == 32 && hex.EncodeToString(b) == s
 }
 func (u *UploadSession) Finish(r io.Reader) error {
+	if u.ftpClient != nil {
+		return u.finishFTP(r)
+	}
 	if u.complete {
 		var b [1]byte
 		n, e := r.Read(b[:])
@@ -174,10 +183,13 @@ func (u *UploadSession) Close() {
 }
 
 type DownloadSession struct {
-	Meta TransferMeta
-	s    *sftp.Client
-	file *sftp.File
-	stop func() bool
+	Meta      TransferMeta
+	s         *sftp.Client
+	file      *sftp.File
+	ftpClient *ftp.Client
+	ftpCtx    context.Context
+	ftpPath   string
+	stop      func() bool
 	// hash continues over the streamed remainder when no full hash was known.
 	hash hash.Hash
 }
@@ -188,6 +200,9 @@ type DownloadSession struct {
 // hashFirst keeps the older two-pass behaviour for a caller that only reads
 // the hash from the first reply and never from "done".
 func (c *Client) PrepareDownload(ctx context.Context, p string, offset int64, prefix, expected string, hashFirst bool) (*DownloadSession, error) {
+	if c.FTP != nil {
+		return c.ftpPrepareDownload(ctx, p, offset, prefix, expected, hashFirst)
+	}
 	if e := remotePath(p); e != nil {
 		return nil, e
 	}
@@ -251,6 +266,9 @@ func (c *Client) PrepareDownload(ctx context.Context, p string, offset int64, pr
 
 // Copy fills Meta.Hash on success when PrepareDownload could not.
 func (d *DownloadSession) Copy(w io.Writer) error {
+	if d.ftpClient != nil {
+		return d.copyFTP(w)
+	}
 	remaining := d.Meta.Size - d.Meta.Offset
 	var source io.Reader = io.LimitReader(d.file, remaining)
 	if d.hash != nil {

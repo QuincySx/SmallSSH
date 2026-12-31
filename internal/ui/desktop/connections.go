@@ -119,6 +119,8 @@ func authLabel(kind string) string {
 		return "SSH 密钥代理"
 	case "managed":
 		return "SmallSSH 密钥"
+	case "anonymous":
+		return "匿名登录"
 	}
 	return "服务器密码"
 }
@@ -132,6 +134,8 @@ func authKind(label string) string {
 		return "agent"
 	case "SmallSSH 密钥":
 		return "managed"
+	case "匿名登录":
+		return "anonymous"
 	}
 	return "password"
 }
@@ -214,8 +218,41 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 			ui.Text(c, tr(c, "测试保险库：只使用本机测试凭据")).FontSize(12)
 		}
 		fields := func() {
-			beforeHost, beforePort := a.form.Host, a.port
+			beforeHost, beforePort, beforeProto := a.form.Host, a.port, a.form.Protocol
 			components.FormSection(c, tr(c, "连接信息"), func() {
+				protoVal := a.form.Protocol
+				if protoVal == "ssh" {
+					protoVal = ""
+				} else if protoVal == "ftpes" || protoVal == "ftps" {
+					protoVal = "ftp"
+				}
+				if optionSelect(c, "协议", &protoVal, []connectionOption{
+					{"", "SSH"},
+					{"ftp", "FTP / FTPS"},
+				}) {
+					oldDefault := strconv.Itoa(vault.DefaultPortForProtocol(a.form.Protocol))
+					a.form.Protocol = protoVal
+					if strings.TrimSpace(a.port) == "" || a.port == oldDefault {
+						a.port = strconv.Itoa(vault.DefaultPortForProtocol(protoVal))
+					}
+					if a.form.IsFTP() {
+						if a.form.Auth != "password" && a.form.Auth != "anonymous" {
+							a.form.Auth = "password"
+							e.authLabel = authLabel("password")
+							e.replace = true
+						}
+					} else if a.form.Auth == "anonymous" {
+						a.form.Auth = "password"
+						e.authLabel = authLabel("password")
+						e.replace = true
+					}
+					a.invalidateHostIdentity()
+					delete(e.errors, "form")
+					delete(e.errors, "user")
+				}
+				if a.form.IsFTP() {
+					ui.Text(c, tr(c, "自动识别 FTPS 加密或明文 FTP，端口 990 自动走隐式 TLS。")).FontSize(11).TextColor(c.Theme().TextMuted).FillWidth().Wrap()
+				}
 				a.connectionField(c, "name", tr(c, "名称"), &a.form.Name, false, "")
 				ui.Field(c, tr(c, "服务器地址"), func() {
 					ui.Row(c).FillWidth().Gap(components.FormGap).AlignItems(ui.Center).Children(func() {
@@ -231,9 +268,17 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 				a.connectionGroupField(c)
 			})
 			components.FormSection(c, tr(c, "登录身份"), func() {
-				a.connectionField(c, "user", tr(c, "用户名"), &a.form.User, false, "")
+				userDesc := ""
+				if a.form.IsFTP() && a.form.Auth == "anonymous" {
+					userDesc = tr(c, "留空默认使用 anonymous 匿名登录")
+				}
+				a.connectionField(c, "user", tr(c, "用户名"), &a.form.User, false, userDesc)
+				authChoices := []string{"服务器密码", "已有私钥", "SmallSSH 密钥", "SSH 密钥代理", "硬件密钥"}
+				if a.form.IsFTP() {
+					authChoices = []string{"服务器密码", "匿名登录"}
+				}
 				ui.Field(c, tr(c, "登录方式"), func() {
-					if sourceSelect(c, &e.authLabel, []string{"服务器密码", "已有私钥", "SmallSSH 密钥", "SSH 密钥代理", "硬件密钥"}).FillWidth().Height(components.FormHeight).Label(tr(c, "登录方式选择")).Changed() {
+					if sourceSelect(c, &e.authLabel, authChoices).FillWidth().Height(components.FormHeight).Label(tr(c, "登录方式选择")).Changed() {
 						a.form.Auth = authKind(e.authLabel)
 						a.form.Password = ""
 						a.form.PrivateKey = ""
@@ -245,6 +290,7 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 						a.keyFile = ""
 						e.keyInfo = nil
 						e.replace = true
+						delete(e.errors, "user")
 						if a.form.Auth == "managed" && runtime.GOOS != "darwin" {
 							a.readManagedConnectionKeys(nil)
 						}
@@ -254,8 +300,8 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 				// locale. Keep their alignment local so switching methods does not
 				// resize the common connection fields above them.
 				ui.Form(c, func() {
-					keep := a.details != nil && !e.replace && a.form.Auth == a.details.Auth
-					if a.details != nil && a.form.Auth == a.details.Auth {
+					keep := a.details != nil && !e.replace && a.form.Auth == a.details.Auth && a.form.Auth != "anonymous"
+					if a.details != nil && a.form.Auth == a.details.Auth && a.form.Auth != "anonymous" {
 						ui.Field(c, tr(c, "已保存的登录信息"), func() {
 							if ui.Checkbox(c, &e.replace, tr(c, "更换登录凭据")).Tooltip(tr(c, "未更换时保留已保存的密码或私钥")).Changed() && !e.replace {
 								a.form.Password = ""
@@ -269,6 +315,8 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 					}
 					if !keep {
 						switch a.form.Auth {
+						case "anonymous":
+							// Anonymous FTP needs no password field.
 						case "key":
 							ui.Field(c, tr(c, "私钥"), func() {
 								placeholder := "选择文件，或粘贴本机完整路径"
@@ -335,7 +383,7 @@ func (a *app) connectionGeneralForm(c *ui.Context) {
 					}
 				}).FillWidth().Gap(components.FormGap)
 			})
-			if beforeHost != a.form.Host || beforePort != a.port {
+			if beforeHost != a.form.Host || beforePort != a.port || beforeProto != a.form.Protocol {
 				a.invalidateHostIdentity()
 			}
 			if a.form.Fingerprint != "" {
@@ -698,6 +746,9 @@ func (a *app) connectionDraft() (vault.ProfileChange, bool) {
 		p.ID = vault.ShortID()
 		a.form.ID = p.ID
 	}
+	if p.IsFTP() && p.Auth == "anonymous" && p.User == "" {
+		p.User = "anonymous"
+	}
 	if p.Name == "" && (p.Host != "" || p.User != "") {
 		p.Name = strings.Trim(strings.TrimSpace(p.User)+"@"+strings.TrimSpace(p.Host), "@")
 		a.form.Name = p.Name
@@ -708,8 +759,12 @@ func (a *app) connectionDraft() (vault.ProfileChange, bool) {
 	if p.Name == "" {
 		errs["name"] = tr(nil, "请填写连接名称")
 	}
-	if p.User == "" {
-		errs["user"] = tr(nil, "请填写 SSH 用户名")
+	if p.User == "" && !(p.IsFTP() && p.Auth == "anonymous") {
+		if p.IsFTP() {
+			errs["user"] = tr(nil, "请填写用户名")
+		} else {
+			errs["user"] = tr(nil, "请填写 SSH 用户名")
+		}
 	}
 	if err != nil || port < 1 || port > 65535 {
 		errs["port"] = tr(nil, "端口应为 1–65535 之间的数字")
@@ -741,8 +796,8 @@ func (a *app) connectionDraft() (vault.ProfileChange, bool) {
 			if e := p.Hardware.Validate(); e != nil {
 				errs["form"] = e.Error()
 			}
-		case "password":
-			// Blank means an explicit empty password, not "keep the old password".
+		case "password", "anonymous":
+			// Blank password is explicit; anonymous uses no password.
 		default:
 			errs["form"] = tr(nil, "不支持的登录方式")
 		}
@@ -769,10 +824,11 @@ func (a *app) connectionDraft() (vault.ProfileChange, bool) {
 }
 
 func connectionSummary(p vault.Profile) vault.Summary {
-	return vault.Summary{ID: p.ID, Name: p.Name, Group: p.Group, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, HostKeyAlgorithm: p.HostKeyAlgorithm, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy, Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()}
+	return vault.Summary{ID: p.ID, Name: p.Name, Group: p.Group, Protocol: p.Protocol, Host: p.Host, Port: p.Port, User: p.User, Auth: p.Auth, Fingerprint: p.Fingerprint, HostKeyAlgorithm: p.HostKeyAlgorithm, AgentFingerprint: p.AgentFingerprint, Policy: p.Policy, Terminal: p.Terminal, Network: p.Network.Public(), Hardware: p.Hardware.Public()}
 }
 
 func (a *app) rememberConnection(summary vault.Summary) {
+	delete(a.ftpPlainConfirmed, summary.ID)
 	found := false
 	for i, d := range a.connections {
 		if d.ID == summary.ID {
