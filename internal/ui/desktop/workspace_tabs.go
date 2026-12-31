@@ -344,8 +344,8 @@ func (a *app) workspaceTabMenu(m *ui.Menu, tab workspaceTab) {
 
 func (a *app) renderWorkspaceTool(c *ui.Context, tool *workspaceToolTab) {
 	if tool.vnc != nil {
-		if tool.vnc.view != nil {
-			ui.WebView(c, tool.vnc.view).Fill().Label(tr(c, "VNC 远程桌面内容"))
+		if tool.vnc.native != nil {
+			tool.vnc.native.View(c)
 		}
 		return
 	}

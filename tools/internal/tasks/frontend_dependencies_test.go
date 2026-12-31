@@ -9,18 +9,18 @@ import (
 	"sshclient/tools/internal/project"
 )
 
-func TestFrontendExcludesConnectionRuntimesWhileAllowingWebSocketCodec(t *testing.T) {
+func TestFrontendExcludesConnectionRuntimesWhileAllowingNativeRFB(t *testing.T) {
 	if !forbiddenFrontendDependency("sshclient/internal/daemon/identityagent") {
 		t.Fatal("native signing runtime may be linked into a frontend")
 	}
-	for _, path := range []string{"sshclient/internal/daemon/broker", "sshclient/internal/daemon/service", "sshclient/internal/daemon/sshconn", "sshclient/internal/daemon/netroute", "github.com/sagernet/sing", "github.com/sagernet/sing-box/outbound", "github.com/anytls/sing-anytls", "github.com/sagernet/ws/unknown"} {
+	for _, path := range []string{"sshclient/internal/daemon/broker", "sshclient/internal/daemon/service", "sshclient/internal/daemon/sshconn", "sshclient/internal/daemon/netroute", "github.com/sagernet/sing", "github.com/sagernet/sing-box/outbound", "github.com/anytls/sing-anytls", "github.com/sagernet/ws", "github.com/sagernet/ws/wsutil"} {
 		if !forbiddenFrontendDependency(path) {
 			t.Errorf("frontend may link backend runtime %s", path)
 		}
 	}
-	for _, path := range []string{"github.com/sagernet/ws", "github.com/sagernet/ws/wsutil", "sshclient/internal/ui/vncview"} {
+	for _, path := range []string{"sshclient/pkg/rfb", "sshclient/pkg/rfb/linuxassist", "sshclient/pkg/rfbui"} {
 		if forbiddenFrontendDependency(path) {
-			t.Errorf("standalone viewer dependency rejected: %s", path)
+			t.Errorf("standalone VNC package rejected: %s", path)
 		}
 	}
 }
@@ -146,5 +146,36 @@ func TestLayerGatesCoverWholeLayers(t *testing.T) {
 	}
 	if layerViolation("sshclient/internal/model/connectcfg", uiLayer, daemonLayer, coreLayer, platformLayer, sharedLayer, testkitLayer) {
 		t.Error("the model layer must be allowed to link itself")
+	}
+}
+
+func TestStandaloneVNCGraphsEnforceBoundaries(t *testing.T) {
+	okGraph := map[string][]string{
+		"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "bufio", "compress/zlib", "crypto/des", "crypto/tls", "image/jpeg", "net"},
+		"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt", "strings"},
+		"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui", "net", "sync"},
+	}
+	if err := validateStandaloneVNCGraphs(okGraph); err != nil {
+		t.Fatalf("valid standalone VNC graph rejected: %v", err)
+	}
+	for _, bad := range []string{"sshclient/internal/core/vault", "sshclient/internal/ui/desktop", "golang.org/x/crypto/ssh", "github.com/egoist/mygo/ui"} {
+		badGraph := map[string][]string{
+			"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "net", bad},
+			"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt"},
+			"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui"},
+		}
+		if err := validateStandaloneVNCGraphs(badGraph); err == nil {
+			t.Errorf("pkg/rfb accepted disallowed dependency %s", bad)
+		}
+	}
+	for _, bad := range []string{"sshclient/internal/core/vault", "sshclient/internal/ui/desktop", "sshclient/internal/ui/localize", "sshclient/internal/daemon/broker", "github.com/sagernet/ws"} {
+		badGraph := map[string][]string{
+			"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "net"},
+			"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt"},
+			"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui", bad},
+		}
+		if err := validateStandaloneVNCGraphs(badGraph); err == nil {
+			t.Errorf("pkg/rfbui accepted disallowed dependency %s", bad)
+		}
 	}
 }

@@ -151,8 +151,10 @@ func RunWithOptions(dir string, opts Options) error {
 		a.win.OnClosed(func() { a.shutdown() })
 		a.win.OnReadyToShow(func() { a.mainWindowReady = true; a.queueInlineApproval(); a.queueUnlockAuthentication() })
 		a.win.OnFocus(func() { a.queueInlineApproval(); a.queueUnlockAuthentication() })
+		a.win.OnBlur(func() { setNativeCursorHidden(false) })
 		a.win.OnShow(func() { a.queueInlineApproval(); a.queueUnlockAuthentication(); a.syncMonitorVisibility() })
 		a.win.OnHide(func() {
+			setNativeCursorHidden(false)
 			a.clearInlineApproval()
 			if a.unlockPanel == nil {
 				a.cancelUnlockAttempt()
@@ -217,6 +219,7 @@ func (a *app) refreshLanguage() {
 }
 
 func (a *app) shutdown() {
+	setNativeCursorHidden(false)
 	a.closeVNCs()
 	a.closeTunnels()
 	a.destroyPresence()
@@ -609,9 +612,17 @@ func (a *app) view(c *ui.Context) {
 	defer a.queueUnlockAuthentication()
 	defer a.queueInlineApproval()
 	defer a.publishToolsState()
+	a.vnc.hideNativeCursor = false
+	defer func() {
+		if a.win != nil {
+			setNativeCursorHidden(a.vnc.hideNativeCursor)
+		}
+	}()
 	components.ApplyTheme(c, !a.online)
-	if a.online && a.vnc.fullscreen != nil && a.vnc.fullscreen.view != nil {
-		ui.WebView(c, a.vnc.fullscreen.view).Fill().Label(tr(c, "VNC 远程桌面内容"))
+	if a.online && a.vnc.fullscreen != nil && a.vnc.fullscreen.native != nil {
+		a.vnc.fullscreen.native.View(c)
+		a.vncDialog(c)
+		a.vncAssistDialog(c)
 		return
 	}
 	t := c.Theme()
@@ -668,6 +679,7 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.tunnelsView(c)
 		a.vncDialog(c)
+		a.vncAssistDialog(c)
 		a.serverNotesDialog(c)
 		a.promptForHost(c, dialogHostMain)
 	})

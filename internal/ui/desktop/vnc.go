@@ -7,26 +7,26 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"sshclient/internal/shared/client"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
 	"sshclient/internal/core/vault"
 	"sshclient/internal/model/connectcfg"
+	"sshclient/internal/shared/client"
 	"sshclient/internal/ui/desktop/components"
-	"sshclient/internal/ui/vncview"
+	"sshclient/pkg/rfbui"
 )
 
 type vncRun struct {
 	name          string
 	host          string
-	view          vncEmbeddedView
+	native        *rfbui.Viewer
 	tab           *workspaceToolTab
+	ctx           context.Context
 	cancel        context.CancelFunc
 	window        toolsWindow
 	fullscreenOff func()
@@ -45,6 +45,9 @@ type vncManager struct {
 	viewOnly                           bool
 	pending                            *vncRun
 	runs                               []*vncRun
+	assist                             vncAssistState
+	writeClipboard                     func(string)
+	hideNativeCursor                   bool
 }
 
 func (a *app) openVNC(host string) {
@@ -71,6 +74,19 @@ func (a *app) openVNC(host string) {
 	}
 	if fresh {
 		a.loadVNCSettings(host)
+	}
+}
+
+func (a *app) openVNCWithPreset(host, address, port, mode string) {
+	if !a.online || host == "" {
+		return
+	}
+	a.closeVNCDialog()
+	state := &a.vnc
+	state.host, state.address, state.port, state.mode = host, address, port, mode
+	state.open, state.message = true, ""
+	if state.presentation == "" {
+		state.presentation = "tab"
 	}
 }
 
@@ -151,6 +167,14 @@ func (a *app) vncDialog(c *ui.Context) {
 			}
 		})
 	}, func() {
+		if state.host != "" {
+			if components.Button(c, tr(c, "配置远端 TigerVNC…"), components.ButtonOptions{Variant: components.Quiet}).Disabled(state.pending != nil || state.loading).Clicked() {
+				host := state.host
+				a.closeVNCDialog()
+				a.openVNCTigerSetup(host)
+			}
+			ui.Spacer(c).Grow(1)
+		}
 		if components.Button(c, tr(c, "取消")).Clicked() {
 			a.closeVNCDialog()
 		}
@@ -167,10 +191,6 @@ func (a *app) startVNC() {
 	}
 	if len(state.runs) >= 8 {
 		state.message = tr(nil, "最多打开 8 个远程桌面，请先关闭已有标签或窗口")
-		return
-	}
-	if a.newVNCWindow == nil && a.newVNCView == nil && a.win != nil && !mygo.WebViewAvailable() {
-		state.message = tr(nil, "系统没有可用的 WebView，暂时无法打开 VNC 远程桌面")
 		return
 	}
 	target, err := vncTarget(state.address, state.port)
@@ -196,7 +216,7 @@ func (a *app) startVNC() {
 		}
 	}
 	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), state.host, connectcfg.RouteSelection{}))
-	run := &vncRun{cancel: cancel, host: state.host}
+	run := &vncRun{ctx: ctx, cancel: cancel, host: state.host}
 	state.pending, state.message = run, ""
 	gen, cli, host, viewOnly, mode := a.epoch.Load(), a.client, state.host, state.viewOnly, state.mode
 	presentation := state.presentation
@@ -206,85 +226,64 @@ func (a *app) startVNC() {
 	go func() {
 		defer cancel()
 		var stream *client.Stream
-		var viewer *vncview.Session
+		dialAddr := target
 		var err error
 		if mode == "ssh" {
 			stream, err = cli.StartWithOwner(ctx, approval.Operation{Host: host, Kind: "tunnel", Tunnel: spec}, owner)
-			if err == nil {
-				defer stream.Close()
-				viewer, err = vncview.Start(ctx, stream.ListenAddress, name, viewOnly)
+			if err != nil {
+				a.finishVNC(run, gen, ctx, err)
+				return
 			}
-		} else {
-			viewer, err = vncview.StartDirect(ctx, target, name, viewOnly)
+			defer stream.Close()
+			dialAddr = stream.ListenAddress
 		}
-		if err != nil {
-			a.finishVNC(run, gen, ctx, err)
-			return
-		}
-		defer viewer.Close()
+
+		var saved vault.VNCSettings
 		if credentialErr == nil {
 			lookupCtx, lookupCancel := context.WithTimeout(ctx, 2*time.Second)
 			settings, _ := cli.VNCSettings(lookupCtx, host, credentialOwner)
 			lookupCancel()
-			value := vncview.Credentials{Remember: true}
 			if settings.Address == target && settings.Mode == mode {
-				value.Username, value.Password = settings.Username, settings.Password
+				saved = settings
 			}
-			viewer.ConfigureCredentials(value, func(saveCtx context.Context, value vncview.Credentials) error {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				settings := vault.VNCSettings{Address: target, Mode: mode}
-				if value.Remember {
-					settings.Username, settings.Password = value.Username, value.Password
-				}
-				return cli.SaveVNCSettings(saveCtx, host, settings, credentialOwner)
-			})
 		}
-		viewer.ConfigureFullscreen(func(requestCtx context.Context) error {
-			_, err := a.vncControl(requestCtx, ctx, run, gen, func() (string, error) {
-				a.toggleVNCFullscreen(run)
-				return "", nil
-			})
-			return err
-		})
-		if a.win != nil {
-			viewer.ConfigureClipboard(func(requestCtx context.Context, write bool, text string) (string, error) {
-				return a.vncControl(requestCtx, ctx, run, gen, func() (string, error) {
-					if write {
-						return "", mygo.Clipboard.Write(transfer.TextData(text))
-					}
-					return mygo.Clipboard.ReadText(), nil
-				})
-			})
-		}
+
+		viewer := a.newDesktopVNCViewer(run, host, dialAddr, target, mode, mode == "ssh", viewOnly, saved)
 		a.postUI(func() {
 			if gen != a.epoch.Load() || ctx.Err() != nil || !a.online || a.vnc.pending != run {
+				viewer.Close()
 				cancel()
 				return
 			}
+			run.native = viewer
 			factory := a.newVNCWindow
 			if factory == nil && a.win != nil {
 				factory = newNativeVNCWindow
 			}
 			if presentation != "window" {
-				if err := a.attachVNCTab(run, viewer.URL()); err != nil {
+				if err := a.attachVNCTab(run); err != nil {
 					a.vnc.pending = nil
 					a.vnc.message = err.Error()
+					viewer.Close()
 					cancel()
 					return
 				}
 			} else if factory != nil {
-				run.window = factory(mygo.WindowOptions{Title: name, Parent: a.win, URL: viewer.URL(), Width: 1100, Height: 760, MinWidth: 640, MinHeight: 360, Hidden: true}, func() { a.stopVNC(run) })
+				run.window = factory(mygo.WindowOptions{
+					Title: name, Parent: a.win, Content: ui.View(viewer.View),
+					Width: 1100, Height: 760, MinWidth: 640, MinHeight: 360, Hidden: true,
+				}, func() { a.stopVNC(run) })
 			}
 			a.vnc.pending = nil
-			if run.window == nil && run.view == nil {
+			if run.window == nil && run.tab == nil {
 				a.vnc.message = tr(nil, "无法打开远程桌面窗口")
+				viewer.Close()
 				cancel()
 				return
 			}
 			a.vnc.open = false
 			a.vnc.runs = append(a.vnc.runs, run)
+			viewer.Start()
 			if run.window != nil {
 				a.showPresenceWindow(run.window)
 			}
@@ -351,8 +350,6 @@ func (a *app) finishVNC(run *vncRun, generation uint64, ctx context.Context, err
 		if !slices.Contains(a.vnc.runs, run) {
 			return
 		}
-		// A disconnected viewer has no live transport to reconnect. Release its
-		// window slot; the existing connection entry retains the chosen target.
 		a.stopVNC(run)
 		if !wasCanceled && a.online {
 			a.status = fmt.Sprintf(tr(nil, "远程桌面 SSH 通道已断开：%s"), err)
@@ -361,21 +358,17 @@ func (a *app) finishVNC(run *vncRun, generation uint64, ctx context.Context, err
 }
 
 func newNativeVNCWindow(options mygo.WindowOptions, closed func()) toolsWindow {
-	// No extra trusted origin is granted. Release builds keep this page
-	// outside Go RPC; MyGo development builds trust loopback origins.
-	// Only our bundled page may navigate this viewer window.
 	w := mygo.NewWindow(options)
 	w.OnClosed(closed)
-	restrictVNCPage(w.Page(), options.URL)
 	return w
 }
 
 func (a *app) stopVNC(run *vncRun) {
 	a.leaveVNCFullscreen(run)
 	run.cancel()
-	if run.view != nil {
-		run.view.Destroy()
-		run.view = nil
+	if run.native != nil {
+		run.native.Close()
+		run.native = nil
 	}
 	if run.tab != nil {
 		tab := run.tab
@@ -393,6 +386,7 @@ func (a *app) stopVNC(run *vncRun) {
 
 func (a *app) closeVNCs() {
 	a.closeVNCDialog()
+	a.closeVNCAssist()
 	for _, run := range slices.Clone(a.vnc.runs) {
 		a.stopVNC(run)
 	}

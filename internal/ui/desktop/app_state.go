@@ -84,7 +84,6 @@ type appDiagnostics struct {
 	tunnels            tunnelManager
 	vnc                vncManager
 	newVNCWindow       toolsWindowFactory
-	newVNCView         func(mygo.WebViewOptions) (vncEmbeddedView, error)
 	diagnosticTab      int
 	statusMetric       string
 	statusRange        string

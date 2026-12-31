@@ -56,7 +56,7 @@ cmd/ssh-client ─┴──────────────────┘  
 
 ## VNC 与 SSH 签名
 
-VNC 默认使用工作区标签，WebView 中运行内置 noVNC。桌面运行固定目标的本机 WebSocket/TCP 适配，连接可直达 VNC 服务或使用经 `smallsshd` 授权的 SSH 回环隧道。关闭视图、取消连接和锁定都会清理它持有的通道。
+VNC 默认使用工作区标签，采用三层解耦结构：独立纯 Go 标准库 RFB 协议引擎（`pkg/rfb`）与 Linux 桌面诊断/TigerVNC 命令包（`pkg/rfb/linuxassist`）、独立 MyGo GPU 原生画布控件（`pkg/rfbui`，零 `internal/` 依赖），以及桌面工作台薄适配层（`internal/ui/desktop/vnc*.go`），无需 WebView 或本机 WebSocket 桥接。连接可直达 VNC 服务或使用经 `smallsshd` 授权的 SSH 回环隧道，并支持黑屏诊断唤醒与远端 TigerVNC 一键配置。关闭视图、取消连接和锁定都会清理它持有的通道。
 
 macOS Secure Enclave 签名由包内原生辅助应用处理。签名调用方、密钥使用许可和服务器操作许可分别核验。SSH Agent 只返回签名，本地服务器操作审计由后台记录。
 

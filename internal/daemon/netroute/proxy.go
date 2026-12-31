@@ -30,7 +30,11 @@ func Dial(ctx context.Context, target string, p connectcfg.Proxy) (net.Conn, err
 	}
 	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
 	if p.Mode == "" || p.Mode == "none" {
-		return dialer.DialContext(ctx, "tcp", target)
+		conn, err := dialer.DialContext(ctx, "tcp", target)
+		if err != nil {
+			return nil, annotateLocalNetworkError(target, err)
+		}
+		return conn, nil
 	}
 	if p.Mode == "socks5" {
 		return dialSOCKS(ctx, target, p, dialer)

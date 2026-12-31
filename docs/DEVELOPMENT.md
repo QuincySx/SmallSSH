@@ -138,15 +138,21 @@ SSH_CLIENT_PREVIEW_QA=1 SSH_CLIENT_UI_SNAPSHOT_DIR="$PWD/build/snapshots/managem
   go run ./tools test -tags preview_qa,terminal_integration -pkg ./internal/ui/desktop -run TestManagementResourceSnapshotsWithoutWindows
 ```
 
-### noVNC 客户端与无窗口浏览器回归
+### 原生 VNC 客户端（RFB 引擎与无窗口回归）
 
-noVNC 源码随 `internal/ui/vncview/web/novnc/` 保存，版本、官方 commit、归档哈希及逐文件哈希在 `ORIGIN.json`；上游源码保持未修改，测试复核哈希，构建生成许可文本。无需 npm 安装、打包或运行时 CDN。Go 复用已固定的独立 WebSocket 编解码库；前端仍不得引入 SSH 或代理内核。
+VNC 客户端按三层解耦实现，无 WebView、无本机 WebSocket 桥接，前端仍不得引入 SSH 或代理内核：
+
+- `pkg/rfb` 与 `pkg/rfb/linuxassist`：纯 Go 标准库（零外部依赖、零 `internal/` 耦合），可供其他 Go 软件直接复用；
+- `pkg/rfbui`：独立 MyGo GPU 原生 VNC 查看器控件（仅依赖 `pkg/rfb` 与 `github.com/egoist/mygo/ui`，零 `internal/` 耦合），可供其他 MyGo 应用直接复用；
+- `internal/ui/desktop/vnc*.go`：SmallSSH 工作台薄适配层（标签页、全屏、保险库凭据、SSH 隧道与审批诊断弹窗）。
 
 ```sh
-SMALLSSH_BROWSER_TEST=1 go run ./tools test -pkg ./internal/ui/vncview -tags browser_integration -run TestNoVNCBrowser -race
+go run ./tools test -pkg ./pkg/rfb/... -race -v
+go run ./tools test -pkg ./pkg/rfbui -race -v
+go run ./tools test -pkg ./internal/ui/desktop -run TestVNC -race -v
 ```
 
-默认查找本机 Chrome，也可用 `SMALLSSH_BROWSER_PATH` 指定 Chromium。测试使用 build/test-fixtures 下的临时独立配置、headless 模式、合成 RFB 服务器及凭据，覆盖密码成功 / 失败、原始像素、组合键、只读和断开，不使用个人浏览器配置或系统窗口。默认输出截图在 build/snapshots/novnc，可用 SSH_CLIENT_UI_SNAPSHOT_DIR 指定 build 内的绝对路径；这不替代各平台 WebView 的实机验收。无浏览器时不能把跳过当作通过。
+测试使用合成 RFB 3.8 服务器、临时独立目录与合成凭据，覆盖 `VNCAuth` / `VeNCrypt` TLS 指纹核验、`Raw`/`CopyRect`/`RRE`/`Hextile`/`Zlib`/`ZRLE`/`Tight` 编解码、动态分辨率（`ExtendedDesktopSize`）、UTF-8 双向剪贴板（`ExtendedClipboard`）、macOS `Cmd → Ctrl` 映射、触控板平滑滚动、直连与 SSH 转发隧道、锁定清理，以及黑屏诊断与 TigerVNC 配置命令校验。
 
 ## 产物与提交边界
 

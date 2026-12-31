@@ -81,7 +81,7 @@ func listPackageGraphs(tags string, env map[string]string, patterns ...string) (
 func verifyDependencyGraphs(out *tee, tags string) error {
 	frontendErrs := make([]error, len(frontendTargets))
 	layerErrs := make([]error, len(frontendTargets))
-	var protocolErr error
+	var protocolErr, rfbErr error
 
 	var wg sync.WaitGroup
 	for i, t := range frontendTargets {
@@ -102,7 +102,7 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 			layerErrs[i] = validateLayerGraphs(t, graphs)
 		}()
 	}
-	wg.Add(1)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		graphs, err := listPackageGraphs(tags, nil, "./internal/shared/protocol")
@@ -111,6 +111,15 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 			return
 		}
 		protocolErr = validateProtocolGraph(graphs)
+	}()
+	go func() {
+		defer wg.Done()
+		graphs, err := listPackageGraphs(tags, nil, "./pkg/rfb/...", "./pkg/rfbui")
+		if err != nil {
+			rfbErr = fmt.Errorf("pkg/rfb 与 pkg/rfbui 独立依赖图检查: %w", err)
+			return
+		}
+		rfbErr = validateStandaloneVNCGraphs(graphs)
 	}()
 	wg.Wait()
 
@@ -124,6 +133,10 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 		return protocolErr
 	}
 	fmt.Fprintln(out, "== internal/shared/protocol 依赖图通过：无保险库引擎、界面、测试夹具、argon2 或连接后端")
+	if rfbErr != nil {
+		return rfbErr
+	}
+	fmt.Fprintln(out, "== pkg/rfb/...（纯标准库）与 pkg/rfbui（仅 pkg/rfb + mygo/ui，零 internal）独立依赖图通过")
 	for i, t := range frontendTargets {
 		if layerErrs[i] != nil {
 			return layerErrs[i]
@@ -194,12 +207,6 @@ func verifyFrontendDependencies(out *tee, tags string) error {
 }
 
 func forbiddenFrontendDependency(path string) bool {
-	// This standalone WebSocket codec bridges noVNC to a fixed loopback
-	// tunnel; it has no SSH or proxy core dependency. All other sagernet
-	// packages remain backend-only.
-	if path == "github.com/sagernet/ws" || path == "github.com/sagernet/ws/wsutil" {
-		return false
-	}
 	for _, p := range forbiddenFrontendPackages {
 		if path == p || strings.HasPrefix(path, p+"/") {
 			return true
@@ -283,6 +290,43 @@ func layerViolation(path string, forbidden ...string) bool {
 
 func matchesLayerPrefix(pkg string, prefixes ...string) bool {
 	return layerViolation(pkg, prefixes...)
+}
+
+func validateStandaloneVNCGraphs(graphs map[string][]string) error {
+	for _, stdlibPkg := range []string{"sshclient/pkg/rfb", "sshclient/pkg/rfb/linuxassist"} {
+		deps, ok := graphs[stdlibPkg]
+		if !ok {
+			return fmt.Errorf("独立 RFB 依赖图缺少入口包 %s", stdlibPkg)
+		}
+		for _, path := range deps {
+			if path == stdlibPkg || strings.HasPrefix(path, "sshclient/pkg/rfb/") && path == stdlibPkg {
+				continue
+			}
+			if strings.HasPrefix(path, "sshclient/") {
+				return fmt.Errorf("%s 必须保持独立可复用，不得依赖本仓包: %s", stdlibPkg, path)
+			}
+			first, _, _ := strings.Cut(path, "/")
+			if strings.Contains(first, ".") {
+				return fmt.Errorf("%s 必须保持零外部依赖，不得依赖第三方包: %s", stdlibPkg, path)
+			}
+		}
+	}
+	uiDeps, ok := graphs["sshclient/pkg/rfbui"]
+	if !ok {
+		return fmt.Errorf("独立 VNC UI 依赖图缺少入口包 sshclient/pkg/rfbui")
+	}
+	for _, path := range uiDeps {
+		if path == "sshclient/pkg/rfbui" || path == "sshclient/pkg/rfb" {
+			continue
+		}
+		if strings.HasPrefix(path, "sshclient/") {
+			return fmt.Errorf("pkg/rfbui 必须与 SmallSSH 业务解耦，不得依赖本仓内部包: %s", path)
+		}
+		if forbiddenFrontendDependency(path) {
+			return fmt.Errorf("pkg/rfbui 不得依赖后端或代理运行时: %s", path)
+		}
+	}
+	return nil
 }
 
 func validateLayerGraphs(t target, graphs map[string][]string) error {

@@ -238,13 +238,8 @@ func stageNotices(check bool) error {
 		return err
 	}
 	fmt.Fprintf(&notices, "\n===== Lucide icons (ISC and Feather-derived MIT) =====\n\n%s\n", license)
-	const (
-		noVNCRoot = "internal/ui/vncview/web/novnc/"
-		fontRoot  = "docs/design/font-notices/"
-	)
+	const fontRoot = "docs/design/font-notices/"
 	for _, p := range []string{
-		noVNCRoot + "LICENSE.txt", noVNCRoot + "docs/LICENSE.MPL-2.0", noVNCRoot + "docs/LICENSE.BSD-2-Clause",
-		noVNCRoot + "docs/LICENSE.BSD-3-Clause", noVNCRoot + "docs/LICENSE.OFL-1.1", noVNCRoot + "vendor/pako/LICENSE",
 		fontRoot + "NotoSansSC-OFL.txt", fontRoot + "JetBrainsMono-OFL.txt", fontRoot + "Lucide-LICENSE.txt",
 	} {
 		b, err := os.ReadFile(p)
@@ -260,9 +255,12 @@ func stageNotices(check bool) error {
 	return generate(noticesPath, []byte(notices.String()), check)
 }
 
-// signingIdentity is macos.signingIdentity from mygo.json, or "-" (ad hoc)
-// when it is empty, as MyGo itself defaults.
+// signingIdentity is SMALLSSH_SIGNING_IDENTITY if set, else
+// macos.signingIdentity from mygo.json, or "-" (ad hoc) when empty.
 func signingIdentity() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("SMALLSSH_SIGNING_IDENTITY")); env != "" {
+		return env, nil
+	}
 	var configuration struct {
 		MacOS struct {
 			SigningIdentity string `json:"signingIdentity"`
@@ -279,6 +277,49 @@ func signingIdentity() (string, error) {
 		return identity, nil
 	}
 	return "-", nil
+}
+
+func bundleIdentifier() (string, error) {
+	var configuration struct {
+		Identifier string `json:"identifier"`
+	}
+	content, err := os.ReadFile("mygo.json")
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(content, &configuration); err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(configuration.Identifier)
+	if id == "" {
+		return "", errors.New("mygo.json 缺少 identifier")
+	}
+	return id, nil
+}
+
+func launchAgentPlist(bundleID string) []byte {
+	label := bundleID + ".smallsshd"
+	return []byte(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>%s</string>
+	<key>BundleProgram</key>
+	<string>Contents/Resources/smallsshd</string>
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>%s</string>
+	</array>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<false/>
+</dict>
+</plist>
+`, label, bundleID))
 }
 
 // releaseSigned reports whether identity is a certificate rather than ad hoc.
@@ -460,7 +501,11 @@ func stageCLI(t target, identity string) error {
 	if e := cmd.Run(); e != nil {
 		return e
 	}
-	if e := hardenDarwinExecutable(t, out, identity); e != nil {
+	bundleID, e := bundleIdentifier()
+	if e != nil {
+		return e
+	}
+	if e := hardenDarwinExecutable(t, out, identity, bundleID+".smallssh"); e != nil {
 		return e
 	}
 	return stageCLIAlias(t, out, filepath.Join(t.resources(), legacy))
@@ -514,7 +559,11 @@ func stageSignedDaemon(t target, identity string) error {
 	if e := cmd.Run(); e != nil {
 		return e
 	}
-	return hardenDarwinExecutable(t, out, identity)
+	bundleID, e := bundleIdentifier()
+	if e != nil {
+		return e
+	}
+	return hardenDarwinExecutable(t, out, identity, bundleID+".smallsshd")
 }
 
 // hardenDarwinExecutable re-signs a pure-Go macOS executable with the
@@ -523,11 +572,16 @@ func stageSignedDaemon(t target, identity string) error {
 // holds the unlocked vault and the quick-unlock envelope; the CLI holds the
 // root session while approving. Cross builds from other hosts keep the
 // linker signature, as codesign is not available there.
-func hardenDarwinExecutable(t target, path, identity string) error {
+func hardenDarwinExecutable(t target, path, identity, identifier string) error {
 	if t.goos != "darwin" || runtime.GOOS != "darwin" {
 		return nil
 	}
-	return run("/usr/bin/codesign", append(signArgs(identity), path)...)
+	args := signArgs(identity)
+	if identifier != "" {
+		args = append(args, "--identifier", identifier)
+	}
+	args = append(args, path)
+	return run("/usr/bin/codesign", args...)
 }
 
 // packageApp runs the pinned MyGo CLI, which matches the vendored library read
@@ -560,6 +614,10 @@ func compactDarwinCLI(platforms, identity string) error {
 	if err != nil {
 		return err
 	}
+	bundleID, err := bundleIdentifier()
+	if err != nil {
+		return err
+	}
 	sealEntitlements, removeEntitlements, err := bundleEntitlements(identity)
 	if err != nil {
 		return err
@@ -588,8 +646,32 @@ func compactDarwinCLI(platforms, identity string) error {
 			_ = os.Remove(temporary)
 			return err
 		}
+		// Embed the SMAppService LaunchAgent plist so macOS attributes the
+		// independent smallsshd daemon's Local Network access to SmallSSH.app.
+		agentDir := filepath.Join(bundle, "Contents", "Library", "LaunchAgents")
+		if err := os.MkdirAll(agentDir, 0o755); err != nil {
+			return err
+		}
+		agentPlistPath := filepath.Join(agentDir, bundleID+".smallsshd.plist")
+		if err := os.WriteFile(agentPlistPath, launchAgentPlist(bundleID), 0o644); err != nil {
+			return err
+		}
 		if releaseSigned(identity) {
 			if err := signNatives(resources, identity); err != nil {
+				return err
+			}
+			// Re-sign bundled runtime libraries and Go helpers with the same
+			// Team ID so hardened library validation accepts them at launch.
+			if ghostty := filepath.Join(resources, "libghostty-vt.dylib"); fileExists(ghostty) {
+				args := append(signArgs(identity), "--preserve-metadata=identifier", ghostty)
+				if err := run("/usr/bin/codesign", args...); err != nil {
+					return err
+				}
+			}
+			if err := hardenDarwinExecutable(target, filepath.Join(resources, "smallsshd"), identity, bundleID+".smallsshd"); err != nil {
+				return err
+			}
+			if err := hardenDarwinExecutable(target, source, identity, bundleID+".smallssh"); err != nil {
 				return err
 			}
 		}
@@ -635,6 +717,11 @@ func run(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	return cmd.Run()
+}
+
+func fileExists(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 // Replace the alias through a temporary file instead of truncating the old executable.

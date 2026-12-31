@@ -13,6 +13,7 @@ import (
 var repositoryRoot = filepath.Join("..", "..", "..")
 
 func TestSigningIdentityComesFromMyGoConfigurationAndDefaultsToAdHoc(t *testing.T) {
+	t.Setenv("SMALLSSH_SIGNING_IDENTITY", "")
 	for configuration, want := range map[string]string{
 		`{"macos":{}}`:                       "-",
 		`{"macos":{"signingIdentity":"  "}}`: "-",
@@ -31,6 +32,37 @@ func TestSigningIdentityComesFromMyGoConfigurationAndDefaultsToAdHoc(t *testing.
 	t.Chdir(t.TempDir())
 	if _, err := signingIdentity(); err == nil {
 		t.Fatal("missing mygo.json accepted")
+	}
+	t.Setenv("SMALLSSH_SIGNING_IDENTITY", "Apple Development: Example (TEAM123456)")
+	got, err := signingIdentity()
+	if err != nil || got != "Apple Development: Example (TEAM123456)" {
+		t.Fatalf("env override: got %q, %v", got, err)
+	}
+}
+
+func TestLaunchAgentPlistLinksDaemonToAppBundle(t *testing.T) {
+	raw := launchAgentPlist("dev.quincy.sshworkbench.preview")
+	text := string(raw)
+	for _, want := range []string{
+		"<string>dev.quincy.sshworkbench.preview.smallsshd</string>",
+		"<string>Contents/Resources/smallsshd</string>",
+		"<key>AssociatedBundleIdentifiers</key>",
+		"<string>dev.quincy.sshworkbench.preview</string>",
+		"<key>RunAtLoad</key>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("LaunchAgent plist missing %s:\n%s", want, text)
+		}
+	}
+	decoder := xml.NewDecoder(strings.NewReader(text))
+	decoder.Strict = true
+	for {
+		if _, err := decoder.Token(); err != nil {
+			if err == io.EOF {
+				break
+			}
+			t.Fatalf("LaunchAgent plist invalid XML: %v", err)
+		}
 	}
 }
 

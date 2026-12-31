@@ -980,3 +980,68 @@ SSHyard 使用系统代理签名，也提供 Go 软件密钥生成功能。Small
 - 收紧标签横向宽度与内边距（[workspace_tab_width.go](../internal/ui/desktop/workspace_tab_width.go)）：最大宽度 `210px → 168px`、最小宽度 `72px → 68px`、左侧内边距 `12px → 8px`、标题与关闭键间距 `2px`、关闭键宽度 `24px`。
 - macOS 左上角三色窗口控制按钮坐标由 `(16, 17)` 调整为 `(12, 15)`（[window_chrome.go](../internal/ui/desktop/window_chrome.go)）：左缘 `X = 12` 与悬浮侧栏内搜索框及列表项左缘对齐（距悬浮卡片左缘 `6px`），垂直中心 `Y = 21` 与 `42px` 顶栏及 `30px` 标签完全居中对齐。
 - 同步更新对应测试（[window_chrome_test.go](../internal/ui/desktop/window_chrome_test.go)、[chrome_test.go](../internal/ui/desktop/chrome_test.go)、[workspace_chrome_tabs_test.go](../internal/ui/desktop/workspace_chrome_tabs_test.go)、[workspace_menu_test.go](../internal/ui/desktop/workspace_menu_test.go)、[workspace_shortcuts_test.go](../internal/ui/desktop/workspace_shortcuts_test.go)）。`preview_qa` 离屏截图通过（[日志](../build/logs/test-20261230-144057-4195566060.log)），`go run ./tools check -serial` 全量通过（[日志](../build/logs/check-20261230-144215-2291935943.log)）；随后打包 `with_proxy_core` 的 `darwin/arm64` 版本、校验签名并安装重启 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261230-144313-2855633397.log)）。
+
+## 2026-12-30 · 纯 Go 原生 GPU VNC 引擎与 SSH 桌面伴侣（替代 WKWebView + noVNC）
+
+- **独立纯 Go RFB 协议引擎（[pkg/rfb](../pkg/rfb/)）**：零外部与内部依赖（由 [frontend_dependencies.go](../tools/internal/tasks/frontend_dependencies.go) 门禁强制约束仅依赖 Go 标准库，可供其他 Go 软件直接复用），实现 RFB 3.3/3.7/3.8、`None`/`VNCAuth` DES/`VeNCrypt` 0.2（TLS/X509/Plain 含证书 SHA-256 指纹核验）、`Raw`/`CopyRect`/`RRE`/`Hextile`/`Zlib`/`ZRLE`/`Tight`（Fill/JPEG/PNG/Basic Copy+Palette+Gradient）、`Cursor` 光标精灵、`ContinuousUpdates`、`Fence`、`ExtendedDesktopSize`（动态分辨率）、`ExtendedClipboard`（UTF-8 双向同步与 Latin-1 回退）、`QEMUExtendedKeyEvent` 及纯黑帧检测（`IsBlankBlack`）。包内 `-race` 单测通过（[日志](../build/logs/test-20261230-152953-race-846547713.log)）。
+- **MyGo GPU 原生 VNC 查看器与 SSH 桌面伴侣（[vnc_native.go](../internal/ui/desktop/vnc_native.go)、[vnc_keymap.go](../internal/ui/desktop/vnc_keymap.go)、[vnc_ssh_assist.go](../internal/ui/desktop/vnc_ssh_assist.go)、[vnc.go](../internal/ui/desktop/vnc.go)、[vnc_workspace.go](../internal/ui/desktop/vnc_workspace.go)）**：
+  - 使用 `ui.Bitmap.Update` GPU 纹理直出画布与 `0px` 无缝拼接的 `40px` 右侧原生工具栏，支持 `TextCaret` 原生中文输入法与编辑命令、macOS 默认开启 `Cmd → Ctrl` 智能快捷键映射（工具栏一键切换回原生 Super/Win）、高精度触控板平滑滚轮累加器（`vncScrollAccumulator`）、动态分辨率跟随窗口缩放与 UTF-8 双向剪贴板自动同步。
+  - 持续全黑屏检测后在底部显示无打扰「诊断与唤醒」条，经 `smallsshd` 审批执行远端诊断（识别 LightDM `vt8/:1` 锁屏切屏、DPMS `Monitor is Off` 与已运行 `Xtigervnc`）、一键切回 `vt7` 唤醒显示器、永久关闭自动熄屏/锁屏切屏，以及「一键配置远端 TigerVNC」（自动选空闲显示号 `:2..:9`、仅绑定 `127.0.0.1` 回环端口并预填 SSH 隧道连接）。
+  - 补齐 `zh-Hans.json` 与 `en.json` 共 78 条翻译（[本地化日志](../build/logs/test-20261230-152038-989558469.log)）。
+- **移除旧版 `WKWebView + noVNC`**：删除 `internal/ui/vncview/`，收紧前端依赖图门禁（不再放行 `github.com/sagernet/ws`，[frontend_dependencies.go](../tools/internal/tasks/frontend_dependencies.go)），重新生成 [THIRD_PARTY_NOTICES.txt](../resources/THIRD_PARTY_NOTICES.txt) 并更新 [ARCHITECTURE.md](ARCHITECTURE.md)、[DEVELOPMENT.md](DEVELOPMENT.md)、[REQUIREMENTS.md](REQUIREMENTS.md)。
+- **验证与安装**：
+  - 桌面端原生 VNC 竞态单测 11 项全通过，覆盖合成 RFB 3.8 直连与真实 SSH 转发隧道、GPU 位图渲染、UTF-8 剪贴板、密码目标绑定、标签拆分/画布/全屏/锁定清理、`Cmd → Ctrl` 键位、触控板滚轮与黑屏诊断解析（[日志](../build/logs/test-20261230-151759-race-2180509380.log)）。
+  - `preview_qa` 离屏截图通过（[日志](../build/logs/test-20261230-152241-834711977.log)），已目视核对 [build/snapshots/native-vnc/](../build/snapshots/native-vnc/) 下明暗原生 VNC 画布与工具栏、键盘弹层、黑屏唤醒条、VNC 连接弹窗与诊断/TigerVNC 配置弹窗。
+  - 全库串行门禁 `go run ./tools check -serial` 全部通过（含 `pkg/rfb` 仅依赖 Go 标准库校验，[日志](../build/logs/check-20261230-153026-3436796560.log)），`build -check -platform darwin/arm64` 通过，已构建 `with_proxy_core` 的 `darwin/arm64` 应用（57.3 MB）、严格深度校验签名并安装至 `/Applications/SmallSSH.app` 后台启动（[安装日志](../build/logs/install-20261230-152657-3544136697.log)）。
+  - **边界说明**：端到端测试在本机 macOS arm64 与合成 RFB / 测试 SSH 服务上完成；远端实机 `Proxy-Linux-Desktop`（`10.10.1.21`）已预装并启动独立 `TigerVNC`（`127.0.0.1:5901`，保留原 `x11vnc :5900`），真实窗口交互、触控板手感与 Windows/Linux 实机表现待人工实测确认。
+
+## 2026-12-30 · VNC 三层独立包解耦与依赖门禁
+
+- 将原桌面端内耦合的 VNC 代码彻底按三层梳理拆分为独立公共包与薄适配层：
+  - [pkg/rfb](../pkg/rfb/)：纯 Go 标准库 RFB 协议引擎（零本仓与第三方依赖）。
+  - [pkg/rfb/linuxassist](../pkg/rfb/linuxassist/)：纯 Go 标准库 Linux 桌面黑屏诊断/唤醒脚本与 TigerVNC 部署模板及解析器（零本仓与第三方依赖）。
+  - [pkg/rfbui](../pkg/rfbui/)：独立 MyGo GPU VNC 查看器控件（仅依赖 `pkg/rfb` 与 `github.com/egoist/mygo/ui`，零 `sshclient/internal/` 耦合，剪贴板/凭据/全屏/翻译/图标/样式全部通过 `Options` 回调注入）。
+  - [internal/ui/desktop/vnc_adapter.go](../internal/ui/desktop/vnc_adapter.go)、[vnc.go](../internal/ui/desktop/vnc.go)、[vnc_workspace.go](../internal/ui/desktop/vnc_workspace.go)、[vnc_ssh_assist.go](../internal/ui/desktop/vnc_ssh_assist.go)：薄适配层，负责 SmallSSH 标签页、保险库凭据、SSH 隧道与审批弹窗；删除原耦合文件 `vnc_native.go` 与 `vnc_keymap.go`。
+- 在 [frontend_dependencies.go](../tools/internal/tasks/frontend_dependencies.go) 与 [frontend_dependencies_test.go](../tools/internal/tasks/frontend_dependencies_test.go) 中新增 `validateStandaloneVNCGraphs` 自动门禁，每次 `check` 强校验 `pkg/rfb`、`pkg/rfb/linuxassist` 仅含 Go 标准库依赖，以及 `pkg/rfbui` 零 `internal/` 与后端依赖。
+- **验证证据**：`pkg/rfb/...` `-race` 单测通过（[日志](../build/logs/test-20261230-160451-race-1532687356.log)），`pkg/rfbui` `-race` 单测通过（[日志](../build/logs/test-20261230-160550-race-3253031436.log)），`preview_qa` 离屏截图（[日志](../build/logs/test-20261230-160554-605421844.log)）经 `ui-review -fail-on-diff` 对比重构前基线 12/12 张全部 **0 像素差异**（[报告](../build/review/vnc-decoupled/diff.json)）；全库 `go run ./tools check -serial`（[日志](../build/logs/check-20261230-160614-1676635796.log)）与 `build -check -platform darwin/arm64` 均通过；随后按用户要求重新打包 `with_proxy_core` 的 `darwin/arm64` 版本、严格深度校验签名并安装启动 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261230-161557-3103328621.log)）。
+
+## 2026-12-30 · macOS `SMAppService` LaunchAgent 托管与固定 Team ID 签名（根治 `no route to host`）
+
+- **打包与签名改进（[build.go](../tools/internal/tasks/build.go)、[build_signing_test.go](../tools/internal/tasks/build_signing_test.go)）**：
+  - `signingIdentity()` 支持通过环境变量 `SMALLSSH_SIGNING_IDENTITY` 覆盖（不修改已提交的 `mygo.json`，CI 仍保持可复现 ad-hoc 签名）。
+  - 为 `smallsshd`、`smallssh` 固定 `--identifier`（`<bundleID>.smallsshd` / `<bundleID>.smallssh`），正式签名时同步用同一 Team ID 重签 `libghostty-vt.dylib` 与全部内置组件，开启完整库校验（移除 `disable-library-validation`）。
+  - 在应用包内嵌入 `Contents/Library/LaunchAgents/<bundleID>.smallsshd.plist`（含 `BundleProgram = Contents/Resources/smallsshd` 与 `AssociatedBundleIdentifiers = [<bundleID>]`），并在外层 `codesign` 封签前写入。
+- **纯 Go `SMAppService` 启动与优雅回退（[launch_agent_darwin.go](../internal/platform/localipc/launch_agent_darwin.go)、[launch_agent_other.go](../internal/platform/localipc/launch_agent_other.go)、[local_service.go](../internal/shared/client/local_service.go)）**：
+  - 使用已有 `purego/objc` 直接调用 `ServiceManagement.framework` 的 `SMAppService`，仅在携带 Apple Team ID、默认生产数据目录且存在包内 LaunchAgent plist 时注册/唤醒 `launchd` 托管的 `smallsshd`（保持 ADR-0001 的独立核心架构，同时由 macOS 通过 `AssociatedBundleIdentifiers` 持久归属本地网络权限）；开发/测试目录、ad-hoc 包或未授权场景自动回退到直接拉起，不影响单测与开发模式。
+- **macOS 本地网络诊断提示（[localnet_darwin.go](../internal/daemon/netroute/localnet_darwin.go)、[proxy.go](../internal/daemon/netroute/proxy.go)）**：
+  - 仅在 macOS 拨号私网/链路本地 IP 收到 `EHOSTUNREACH` 时保留原始错误并附带「系统设置 → 隐私与安全性 → 本地网络」与「登录项与扩展」核对提示。
+- **验证与实机托管确认**：
+  - `internal/platform/localipc` `-race`（[日志](../build/logs/test-20261230-223729-race-2392702575.log)）、`internal/daemon/netroute` `-race`（[日志](../build/logs/test-20261230-223735-race-3627521182.log)）、全库 `go run ./tools check -serial`（[日志](../build/logs/check-20261230-224922-365644019.log)）与 `build -check -platform darwin/arm64` 均通过。
+  - 使用本机证书 `Apple Development: RONGQIANG WANG (X2D78F4GT6)`（Team ID `CJ8J3KFJBK`）签名打包并安装到 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261230-224904-2036431020.log)），包内全部 7 个 Mach-O/dylib 均为 `TeamIdentifier=CJ8J3KFJBK` 且严格深度验签通过。
+  - 后台启动 `SmallSSH.app` 后实测确认 `launchctl print gui/501/dev.quincy.sshworkbench.preview.smallsshd` 状态为 `running`（`managed_by = com.apple.xpc.ServiceManagement`、`team-identifier = CJ8J3KFJBK`），`sfltool dumpbtm` 确认 `Assoc. Bundle IDs: [ dev.quincy.sshworkbench.preview ]` 且 `Disposition: [enabled, allowed]`，`go run ./tools service` 握手通过（[日志](../build/logs/service-20261230-224922-3264312735.log)）。真实解锁并连接局域网主机 `10.10.1.21:22` 待用户操作验证。
+
+## 2026-12-30 · VNC 浮层点击、双重光标、Retina 清晰度与远端唤醒修复
+
+- **浮层点击穿透修复（[viewer.go](../pkg/rfbui/viewer.go)、[app.go](../internal/ui/desktop/app.go)、[vnc_ssh_assist.go](../internal/ui/desktop/vnc_ssh_assist.go)）**：将黑屏提示条、键盘/更多弹层、登录与证书指纹浮层从 `canvas.Children` 拆出为 `canvas` 同级覆盖层，避免 `canvas.HandleInput` 拦截按钮点击；全屏模式下补齐 `vncDialog`/`vncAssistDialog` 渲染，新增真实连接画布上的按钮点击回归单测 `TestVNCBlankBannerButtonsAreClickableOverCanvas`（[日志](../build/logs/test-20261230-230327-race-3704801192.log)）。
+- **消除双重光标（[viewer.go](../pkg/rfbui/viewer.go)、[vnc_cursor_darwin.go](../internal/ui/desktop/vnc_cursor_darwin.go)、[vnc_adapter.go](../internal/ui/desktop/vnc_adapter.go)、[app.go](../internal/ui/desktop/app.go)）**：仅在悬停交互式 VNC 画布且远端下发光标精灵时按需隐藏 macOS 系统光标（`[NSCursor hide]`），离开画布、悬停工具栏/浮层、切标签、失焦/隐藏或退出时每帧自动恢复，避免重影且永不卡死隐藏。
+- **画面锐利度提升（[viewer.go](../pkg/rfbui/viewer.go)、[client.go](../pkg/rfb/client.go)）**：帧缓冲位图开启 `Pixelated()` 整数像素锐利采样（缩小仍自动平滑）、绘制矩形四舍五入对齐像素边界，并将 `Tight` 画质提升至 9/9。
+- **远端唤醒修复（[assist.go](../pkg/rfb/linuxassist/assist.go)）**：自动探测 LightDM/用户 `XAUTHORITY` 并在唤醒命令中调用 `loginctl unlock-sessions` / `activate` / `unlock-session` 真正解锁并切回 `:0`。
+- **验证与安装**：全库 `go run ./tools check -serial` 通过（[日志](../build/logs/check-20261230-230643-3306763552.log)），使用 `CJ8J3KFJBK` 证书重新打包安装并验证 `launchd` 托管 `smallsshd` 处于 `running`（[安装日志](../build/logs/install-20261230-230753-3687790858.log)）。
+
+## 2026-12-31 · VNC 黑屏修复弹窗改为递进式「方案一 / 方案二 / 方案三」
+
+- 将 [vnc_ssh_assist.go](../internal/ui/desktop/vnc_ssh_assist.go) 中的「VNC 黑屏诊断与唤醒」弹窗改为按温和到彻底排列的三步卡片，并在顶部增加明确指引（按顺序从方案一开始挨个尝试、每点一次后等待 2–3 秒观察远端画面是否恢复）：
+  - **方案一 · 立即唤醒并解锁桌面**：不改系统设置，解锁锁屏会话、切回桌面终端并唤醒显示器（执行后自动刷新帧缓冲并提示等待 2–3 秒）；
+  - **方案二 · 关闭自动熄屏与锁屏切屏**：停止 `light-locker`、关闭 DPMS 与自动锁屏并唤醒桌面（执行后同样自动刷新帧缓冲并提示等待 2–3 秒）；
+  - **方案三 · 切换/配置独立虚拟桌面 TigerVNC**：若已检测到远端 TigerVNC 端口则一键改连 `127.0.0.1:<port>`（SSH 隧道），否则进入一键配置向导。
+- 同步补齐 `zh-Hans.json` / `en.json` 15 条翻译（[日志](../build/logs/test-20261231-112336-2248549640.log)），目视核对明暗离线快照（[日志](../build/logs/test-20261231-112337-4112218621.log)，[build/snapshots/native-vnc-plans/](../build/snapshots/native-vnc-plans/)），全库 `go run ./tools check -serial` 通过（[日志](../build/logs/check-20261231-112409-2571978882.log)），并以 `CJ8J3KFJBK` 证书重新打包安装启动 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261231-112525-2782089769.log)）。
+- 随后按用户要求精简三套方案文案为简短白话并移除技术术语（保留「方案一 / 方案二 / 方案三」与等待 2–3 秒提示），补齐翻译（[日志](../build/logs/test-20261231-112705-730548705.log)）、目视复核明暗快照（[日志](../build/logs/test-20261231-112707-3529871006.log)，[build/snapshots/native-vnc-plans-v2/](../build/snapshots/native-vnc-plans-v2/)），全库 `go run ./tools check -serial` 通过（[日志](../build/logs/check-20261231-112740-4192972701.log)），重新签名打包并安装启动 `/Applications/SmallSSH.app`（[安装日志](../build/logs/install-20261231-112900-1231619659.log)）。
+
+## 2026-12-31 · VNC 本机/远端双端系统自动识别与对称快捷键映射
+
+- **远端系统自动识别（[pkg/rfb/types.go](../pkg/rfb/types.go)、[auth.go](../pkg/rfb/auth.go)、[client.go](../pkg/rfb/client.go)）**：在纯 Go 标准库 RFB 握手中记录服务端原始协议号（如 macOS 屏幕共享 `RFB 003.889`）、安全类型列表（含 Apple ARD `30/33/35/36`）与桌面标题（X11 `:0/:1`、Windows/Linux 关键字），暴露 `Client.RemoteOS()` 与 `DetectRemoteOS` / `ParseRemoteOS`；并在 [vnc_adapter.go](../internal/ui/desktop/vnc_adapter.go) 中补充复用已缓存 SSH `Inventory.OS` 作为回退提示。
+- **对称双端快捷键自动适配与显式开关（[pkg/rfbui/keymap.go](../pkg/rfbui/keymap.go)、[viewer.go](../pkg/rfbui/viewer.go)）**：
+  - 按 `(本机系统, 远端系统)` 自动决定映射策略：同体系（`Mac → Mac`、`Linux → Linux`、`Windows → Windows`、`Linux ↔ Windows`）自动原生透传不转换；跨体系自动双向转换（`Mac → Linux/Windows` 自动开启 `⌘ → Ctrl`，`Windows/Linux → Mac` 自动开启 `Ctrl → ⌘`）。
+  - 完善 `InputCommand`（`copy/paste/cut/selectAll/undo/redo`）在原生透传模式（含 `Mac → Mac`）与跨体系映射模式下的完整发送（`Mac → Mac` 下不再被本机编辑菜单吞掉，Windows `redo` 自动发 `Ctrl+Y`）。
+  - 全平台保留右侧工具栏 `⌘` 快捷开关并在右下角 `...` 菜单内新增带文字的勾选开关与「`本机 → 远端 · 状态`」提示；补齐中英文 13 条翻译。
+- **验证与安装**：`pkg/rfb` `-race` 单测通过（[日志](../build/logs/test-20261231-114515-race-2496596728.log)），全库 `go run ./tools check -serial` 通过（含 `pkg/rfb` 零外部依赖及 `pkg/rfbui` 零 `internal/` 依赖图门禁，[日志](../build/logs/check-20261231-114517-664618730.log)）；使用 `CJ8J3KFJBK` 证书重新打包安装并验证 `launchd` 托管 `smallsshd` 处于 `running`（[安装日志](../build/logs/install-20261231-114629-3707504449.log)）。跨平台实机（Windows/Linux 客户端及 macOS Screen Sharing 远端）为单测与协议模拟验证，待实机复核。

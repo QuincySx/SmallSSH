@@ -121,6 +121,17 @@ func (s *LocalService) Ensure(ctx context.Context) error {
 	if _, err := s.client.Status(ctx); err == nil {
 		return nil
 	}
+	if started, err := localipc.StartManagedDaemon(ctx, s.client.Executable, s.client.Dir); started {
+		managedCtx, cancelManaged := context.WithTimeout(ctx, 4*time.Second)
+		readyErr := s.pollReady(managedCtx, nil, "托管本地服务启动超时")
+		cancelManaged()
+		if readyErr == nil {
+			return nil
+		}
+		fmt.Fprintf(os.Stderr, "smallssh: LaunchAgent 就绪等待失败，回退直接启动: %v\n", readyErr)
+	} else if err != nil {
+		fmt.Fprintf(os.Stderr, "smallssh: LaunchAgent 未启用，回退直接启动: %v\n", err)
+	}
 	command := exec.Command(s.client.Executable, "--data-dir", s.client.Dir)
 	configureServiceProcess(command)
 	if err := command.Start(); err != nil {
