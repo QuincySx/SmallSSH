@@ -21,6 +21,16 @@ func (a *app) promptPaneUpload(p *filePane) {
 	a.selectPaneUpload(p, func() ([]string, error) { return chooseUpload(parent) })
 }
 
+func (a *app) promptPaneUploadFolder(p *filePane) {
+	parent := a.win
+	if a.toolsWindowFocused() {
+		if window, ok := a.toolsWin.handle.(*mygo.Window); ok {
+			parent = window
+		}
+	}
+	a.selectPaneUpload(p, func() ([]string, error) { return chooseUploadFolder(parent) })
+}
+
 func (a *app) selectPaneUpload(p *filePane, pick func() ([]string, error)) {
 	if !a.canUploadTo(p) || a.uploadPickerOpen {
 		return

@@ -13,6 +13,7 @@ const (
 	settingsIdentities = "identities"
 	settingsPresence   = "presence"
 	settingsApprovals  = "approvals"
+	settingsData       = "data"
 )
 
 type settingsCategory struct {
@@ -29,6 +30,7 @@ var settingsCategories = []settingsCategory{
 	{settingsRoutes, "加速与代理", components.TransfersIcon, (*app).routesSettings},
 	{settingsPresence, "运行与后台", components.WorkspaceIcon, (*app).presenceSettings},
 	{settingsApprovals, "授权中心", components.ShieldIcon, (*app).approvalSettingsView},
+	{settingsData, "数据与备份", components.WorkspaceIcon, (*app).dataBackupSettings},
 }
 
 func settingsCategoryFor(id string) settingsCategory {
@@ -46,6 +48,9 @@ func (a *app) selectSettingsSection(id string) {
 	if previous.id != next.id {
 		if previous.id == settingsIdentities {
 			a.cancelIdentitySettings()
+		}
+		if previous.id == settingsData {
+			a.dataBackup.clearSensitive()
 		}
 		a.ownerPass = ""
 		a.clearInlineApproval()
@@ -128,6 +133,7 @@ func settingsParameter(c *ui.Context, label string, control func()) {
 
 func (a *app) workspaceSettings(c *ui.Context) {
 	a.languageSettings(c)
+	a.terminalSettingsGroup(c)
 	settingsGroup(c).Label(tr(c, "工作区布局设置")).Children(func() {
 		settingsParameter(c, tr(c, "连接侧栏"), func() {
 			shown := !a.sidebarHidden

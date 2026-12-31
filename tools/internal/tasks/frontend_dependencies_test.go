@@ -154,7 +154,10 @@ func TestStandaloneVNCGraphsEnforceBoundaries(t *testing.T) {
 		"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "bufio", "compress/zlib", "crypto/des", "crypto/tls", "image/jpeg", "net"},
 		"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt", "strings"},
 		"sshclient/pkg/ftp":             {"sshclient/pkg/ftp", "bufio", "crypto/tls", "net", "net/textproto"},
+		"sshclient/pkg/serial":          {"sshclient/pkg/serial", "os", "syscall"},
+		"sshclient/pkg/rdp":             {"sshclient/pkg/rdp", "bufio", "crypto/tls", "encoding/asn1", "image", "net"},
 		"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui", "net", "sync"},
+		"sshclient/pkg/rdpui":           {"sshclient/pkg/rdpui", "sshclient/pkg/rdp", "github.com/egoist/mygo/ui", "net", "sync"},
 	}
 	if err := validateStandaloneVNCGraphs(okGraph); err != nil {
 		t.Fatalf("valid standalone VNC/FTP graph rejected: %v", err)
@@ -164,7 +167,10 @@ func TestStandaloneVNCGraphsEnforceBoundaries(t *testing.T) {
 			"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "net", bad},
 			"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt"},
 			"sshclient/pkg/ftp":             {"sshclient/pkg/ftp", "net"},
+			"sshclient/pkg/serial":          {"sshclient/pkg/serial", "os"},
+			"sshclient/pkg/rdp":             {"sshclient/pkg/rdp", "net"},
 			"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui"},
+			"sshclient/pkg/rdpui":           {"sshclient/pkg/rdpui", "sshclient/pkg/rdp", "github.com/egoist/mygo/ui"},
 		}
 		if err := validateStandaloneVNCGraphs(badGraph); err == nil {
 			t.Errorf("pkg/rfb accepted disallowed dependency %s", bad)
@@ -173,7 +179,10 @@ func TestStandaloneVNCGraphsEnforceBoundaries(t *testing.T) {
 			"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "net"},
 			"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt"},
 			"sshclient/pkg/ftp":             {"sshclient/pkg/ftp", "net", bad},
+			"sshclient/pkg/serial":          {"sshclient/pkg/serial", "os"},
+			"sshclient/pkg/rdp":             {"sshclient/pkg/rdp", "net"},
 			"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui"},
+			"sshclient/pkg/rdpui":           {"sshclient/pkg/rdpui", "sshclient/pkg/rdp", "github.com/egoist/mygo/ui"},
 		}
 		if err := validateStandaloneVNCGraphs(badFTP); err == nil {
 			t.Errorf("pkg/ftp accepted disallowed dependency %s", bad)
@@ -184,7 +193,10 @@ func TestStandaloneVNCGraphsEnforceBoundaries(t *testing.T) {
 			"sshclient/pkg/rfb":             {"sshclient/pkg/rfb", "net"},
 			"sshclient/pkg/rfb/linuxassist": {"sshclient/pkg/rfb/linuxassist", "fmt"},
 			"sshclient/pkg/ftp":             {"sshclient/pkg/ftp", "net"},
+			"sshclient/pkg/serial":          {"sshclient/pkg/serial", "os"},
+			"sshclient/pkg/rdp":             {"sshclient/pkg/rdp", "net"},
 			"sshclient/pkg/rfbui":           {"sshclient/pkg/rfbui", "sshclient/pkg/rfb", "github.com/egoist/mygo/ui", bad},
+			"sshclient/pkg/rdpui":           {"sshclient/pkg/rdpui", "sshclient/pkg/rdp", "github.com/egoist/mygo/ui"},
 		}
 		if err := validateStandaloneVNCGraphs(badGraph); err == nil {
 			t.Errorf("pkg/rfbui accepted disallowed dependency %s", bad)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -50,14 +52,17 @@ func (a *app) readEditor(target fileTarget, name string) {
 	a.editorSequence++
 	seq, gen := a.editorSequence, a.epoch.Load()
 	a.installEditor(target.host, name, "", "")
+	a.editImage = nil
+	a.editReadOnly = false
 	a.editRoute, a.editTarget = target.route, target
+	isImage := isPreviewableImageName(name)
 	ctx, cancel := context.WithTimeout(client.WithRoute(a.operationContext(), target.host, target.route), 30*time.Second)
 	load := &fileReadState{target: target, name: name, loading: true, cancel: cancel, editor: a.edit}
 	a.editorRead = load
 	current := func() bool {
 		return a.editorRead == load && a.editorSequence == seq && a.epoch.Load() == gen && a.edit == load.editor
 	}
-	finish := func(data []byte, observed fileTarget, err error) {
+	finish := func(data []byte, observed fileTarget, img *editorImagePreview, err error) {
 		if !current() || !load.loading {
 			return
 		}
@@ -67,8 +72,16 @@ func (a *app) readEditor(target fileTarget, name string) {
 			load.error = err.Error()
 			return
 		}
+		if img != nil {
+			a.editImage = img
+			a.editReadOnly = true
+			a.editHash = textHash(data)
+			a.editTarget = observed
+			a.editorRead = nil
+			return
+		}
 		buffer := editor.NewBuffer(string(data))
-		buffer.SetLanguage(editor.LanguageFor(name))
+		buffer.SetLanguage(detectEditorLanguage(name, data))
 		buffer.MarkSaved()
 		load.editor.Buffer = buffer
 		a.editHash = textHash(data)
@@ -90,28 +103,80 @@ func (a *app) readEditor(target fileTarget, name string) {
 	}()
 	if target.host == localEndpoint {
 		go func() {
+			if isImage {
+				st, err := os.Lstat(name)
+				if err != nil {
+					a.postUI(func() { finish(nil, target, nil, err) })
+					return
+				}
+				if !st.Mode().IsRegular() {
+					a.postUI(func() { finish(nil, target, nil, errors.New(tr(nil, "只能预览普通图片文件"))) })
+					return
+				}
+				if st.Size() > maxImagePreviewBytes {
+					a.postUI(func() {
+						finish(nil, target, nil, errors.New(tr(nil, "图片超过 16 MiB，请使用系统查看器打开")))
+					})
+					return
+				}
+				f, err := os.Open(name)
+				if err != nil {
+					a.postUI(func() { finish(nil, target, nil, err) })
+					return
+				}
+				data, err := io.ReadAll(io.LimitReader(f, maxImagePreviewBytes+1))
+				_ = f.Close()
+				if err != nil {
+					a.postUI(func() { finish(nil, target, nil, err) })
+					return
+				}
+				if len(data) > maxImagePreviewBytes {
+					a.postUI(func() {
+						finish(nil, target, nil, errors.New(tr(nil, "图片超过 16 MiB，请使用系统查看器打开")))
+					})
+					return
+				}
+				img, err := decodeEditorImage(data)
+				a.postUI(func() { finish(data, target, img, err) })
+				return
+			}
 			data, err := readLocalText(name)
 			err = validateLocalEditorRead(data, err)
-			a.postUI(func() { finish(data, target, err) })
+			a.postUI(func() { finish(data, target, nil, err) })
 		}()
 		return
 	}
 	a.beginContext(ctx, target.bind(approval.Operation{Kind: "get", Path: name}), func(stream *client.Stream) (func(), error) {
 		defer stream.Close()
-		data := &limitBuffer{limit: 4 << 20}
+		limit := 4 << 20
+		if isImage {
+			limit = maxImagePreviewBytes
+		}
+		data := &limitBuffer{limit: limit}
 		_, _, err := stream.Copy(data, io.Discard)
 		if err != nil {
-			if data.Len() >= 4<<20 {
-				err = errors.New(tr(nil, "文件超过 4 MiB，请下载后打开"))
+			if data.Len() >= limit {
+				if isImage {
+					err = errors.New(tr(nil, "图片超过 16 MiB，请下载后查看"))
+				} else {
+					err = errors.New(tr(nil, "文件超过 4 MiB，请下载后打开"))
+				}
 			}
 			return nil, err
+		}
+		observed := fileTargetFromOperation(stream.Operation)
+		if isImage {
+			img, imgErr := decodeEditorImage(data.Bytes())
+			if imgErr != nil {
+				return nil, imgErr
+			}
+			return func() { finish(data.Bytes(), observed, img, nil) }, nil
 		}
 		if err := validText(data.Bytes()); err != nil {
 			return nil, err
 		}
-		observed := fileTargetFromOperation(stream.Operation)
-		return func() { finish(data.Bytes(), observed, nil) }, nil
-	}, func(err error) { finish(nil, target, err) })
+		return func() { finish(data.Bytes(), observed, nil, nil) }, nil
+	}, func(err error) { finish(nil, target, nil, err) })
 }
 
 func (a *app) editorReadView(c *ui.Context, load *fileReadState) {
@@ -132,6 +197,11 @@ func (a *app) editorReadView(c *ui.Context, load *fileReadState) {
 				}
 			} else if components.Button(c, tr(c, "重试读取")).Clicked() {
 				a.readEditor(load.target, load.name)
+			}
+			if load.target.host != localEndpoint && !a.isFTPHost(load.target.host) && !load.loading && strings.Contains(load.error, "4 MiB") {
+				if components.Button(c, tr(c, "预览末尾 200 行"), components.ButtonOptions{Variant: components.Primary}).Clicked() {
+					a.previewRemoteTail(load.target, load.name)
+				}
 			}
 			if load.target.host != localEndpoint && components.Button(c, tr(c, "下载此文件…")).Clicked() {
 				a.promptDownload(load.target, path.Dir(load.name), []sshdata.File{{Name: path.Base(load.name)}})

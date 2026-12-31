@@ -84,6 +84,9 @@ func (a *app) fileToolbar(c *ui.Context, p *filePane, width float32) {
 				if m.Item(tr(c, "上传文件")).Disabled(a.uploadPickerOpen).Chosen() {
 					a.promptPaneUpload(p)
 				}
+				if m.Item(tr(c, "上传文件夹")).Disabled(a.uploadPickerOpen).Chosen() {
+					a.promptPaneUploadFolder(p)
+				}
 			}
 			m.Separator()
 			if b.tableWidth > 0 && b.tableWidth < components.FileListModifiedMinWidth {

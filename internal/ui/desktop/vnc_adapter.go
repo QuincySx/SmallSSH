@@ -57,11 +57,19 @@ func (a *app) newDesktopVNCViewer(run *vncRun, host, dialAddr, target, mode stri
 			return reviewLiteral(c, text)
 		},
 		OnInvalidate: func() {
-			a.postUI(func() { a.invalidateWindows() })
+			run.invalidateHost(a)
 		},
 		OnCursorHidden: func(hidden bool) {
 			if hidden {
 				a.vnc.hideNativeCursor = true
+			}
+			// Detached VNC windows render outside a.view, so apply cursor
+			// visibility directly when this run is hosted in its own window.
+			run.winMu.Lock()
+			detached := run.window != nil
+			run.winMu.Unlock()
+			if detached {
+				setNativeCursorHidden(hidden)
 			}
 		},
 		OnWriteClipboard: func(text string) {

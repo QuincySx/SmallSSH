@@ -71,6 +71,38 @@ var (
 	keepaliveUnit           = time.Second
 )
 
+type keyboardInteractiveKey struct{}
+
+// KeyboardInteractiveHandler answers transient SSH keyboard-interactive (MFA/OTP)
+// challenges for a live owner connection. Answers are never persisted.
+type KeyboardInteractiveHandler func(ctx context.Context, challenge sshdata.AuthChallenge) ([]string, error)
+
+// WithKeyboardInteractive attaches an interactive challenge handler to ctx.
+func WithKeyboardInteractive(ctx context.Context, fn KeyboardInteractiveHandler) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, keyboardInteractiveKey{}, fn)
+}
+
+func keyboardInteractiveFromContext(ctx context.Context) KeyboardInteractiveHandler {
+	fn, _ := ctx.Value(keyboardInteractiveKey{}).(KeyboardInteractiveHandler)
+	return fn
+}
+
+func looksLikePasswordPrompt(question string) bool {
+	q := strings.ToLower(strings.TrimSpace(question))
+	if q == "" {
+		return false
+	}
+	for _, mfaToken := range []string{"code", "otp", "token", "verification", "authenticator", "passcode", "mfa", "2fa", "二步", "验证", "动态"} {
+		if strings.Contains(q, mfaToken) {
+			return false
+		}
+	}
+	return strings.Contains(q, "password") || strings.Contains(q, "密码")
+}
+
 func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, error) {
 	if err := vault.Validate(p); err != nil {
 		return nil, err
@@ -79,22 +111,23 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 		return dialFTP(ctx, p, upstream)
 	}
 	handshakeTimeout := defaultHandshakeTimeout
-	if p.Auth == "managed" {
+	kbdHandler := keyboardInteractiveFromContext(ctx)
+	if p.Auth == "managed" || kbdHandler != nil {
 		handshakeTimeout = 2 * time.Minute
 	}
 	handshake, cancelHandshake := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancelHandshake()
-	var auth ssh.AuthMethod
+	var authMethods []ssh.AuthMethod
 	var authResource io.Closer
 	switch p.Auth {
 	case "password":
-		auth = ssh.Password(p.Password)
+		authMethods = append(authMethods, ssh.Password(p.Password))
 	case "key":
 		signer, err := privateSigner(p.PrivateKey, p.KeyPassphrase)
 		if err != nil {
 			return nil, err
 		}
-		auth = ssh.PublicKeys(signer)
+		authMethods = append(authMethods, ssh.PublicKeys(signer))
 	case "agent", "managed":
 		var agentConn io.ReadWriteCloser
 		var err error
@@ -130,21 +163,68 @@ func dial(ctx context.Context, p vault.Profile, upstream *Client) (*Client, erro
 			agentConn.Close()
 			return nil, errors.New("SSH代理中未找到指定的唯一身份")
 		}
-		auth = ssh.PublicKeys(selected...)
+		authMethods = append(authMethods, ssh.PublicKeys(selected...))
 	case "pkcs11":
 		signer, resource, err := hardware.Open(handshake, p.Hardware)
 		if err != nil {
 			return nil, err
 		}
 		authResource = resource
-		auth = ssh.PublicKeys(signer)
+		authMethods = append(authMethods, ssh.PublicKeys(signer))
+	}
+	// Support PAM password-over-keyboard-interactive and interactive MFA/OTP challenges.
+	if p.Auth == "password" || kbdHandler != nil {
+		triedStoredPassword := false
+		authMethods = append(authMethods, ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
+			if len(questions) == 0 {
+				return nil, nil
+			}
+			if len(questions) > 16 {
+				return nil, errors.New("服务器发送了过多的交互式验证问题，已拒绝")
+			}
+			clamp := func(s string, limit int) string {
+				if len(s) > limit {
+					return s[:limit]
+				}
+				return s
+			}
+			if p.Auth == "password" && !triedStoredPassword && len(questions) == 1 && len(echos) == 1 && !echos[0] && looksLikePasswordPrompt(questions[0]) {
+				triedStoredPassword = true
+				return []string{p.Password}, nil
+			}
+			if kbdHandler == nil {
+				return nil, errors.New("服务器要求交互式验证（MFA / 动态验证码），请在桌面端交互连接")
+			}
+			hopLabel := p.Name
+			if hopLabel == "" {
+				hopLabel = p.Host
+			}
+			safeQs := make([]string, len(questions))
+			for i, q := range questions {
+				safeQs[i] = clamp(q, 512)
+			}
+			answers, err := kbdHandler(handshake, sshdata.AuthChallenge{
+				Host:        clamp(hopLabel, 256),
+				Name:        clamp(name, 256),
+				Instruction: clamp(instruction, 1024),
+				Questions:   safeQs,
+				Echos:       append([]bool(nil), echos...),
+			})
+			if err != nil {
+				return nil, err
+			}
+			if len(answers) != len(questions) {
+				return nil, errors.New("交互式验证回答数量不匹配")
+			}
+			return answers, nil
+		}))
 	}
 	closeAuth := func() {}
 	if authResource != nil {
 		closeAuth = sync.OnceFunc(func() { authResource.Close() })
 	}
 	addr := net.JoinHostPort(p.Host, fmt.Sprint(p.Port))
-	cfg := &ssh.ClientConfig{User: p.User, Auth: []ssh.AuthMethod{auth}, Timeout: handshakeTimeout, HostKeyAlgorithms: preferHostKeyAlgorithm(p.HostKeyAlgorithm),
+	cfg := &ssh.ClientConfig{User: p.User, Auth: authMethods, Timeout: handshakeTimeout, HostKeyAlgorithms: preferHostKeyAlgorithm(p.HostKeyAlgorithm),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			if ssh.FingerprintSHA256(key) != p.Fingerprint {
 				return sshdata.ErrHostKeyMismatch

@@ -124,11 +124,34 @@ func (a *app) snippetRunDialog(c *ui.Context) {
 						}
 					})
 				}
-				body, renderErr = snippet.Render(state.command, state.system, state.values)
-				preview := body
-				if renderErr != nil {
-					preview, _ = snippet.BodyFor(state.command, state.system)
+				var resolvedVars []snippet.ResolvedVariable
+				resolvedVars, body, renderErr = a.renderSnippetWithVars(state.target, state.command, state.system, state.values, state.varOverrides)
+				if len(resolvedVars) > 0 {
+					ui.Text(c, tr(c, "模板变量（本次可临时覆盖）")).FontSize(12).Bold()
+					for _, rv := range resolvedVars {
+						rv := rv
+						c.Key("runvar:" + rv.Name)
+						val := rv.Value
+						ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, "{{"+rv.Name+"}}").Font("monospace").FontSize(12).Width(120).Shrink(0)
+							if ui.TextInput(c, &val).Grow(1).MinWidth(0).Height(components.FormHeight).Label(tr(c, "模板变量输入：") + rv.Name).Changed() {
+								if state.varOverrides == nil {
+									state.varOverrides = map[string]string{}
+								}
+								state.varOverrides[rv.Name] = val
+								state.error = ""
+							}
+							color := c.Theme().TextMuted
+							if rv.Scope == snippet.ScopeUnresolved {
+								color = c.Theme().Danger
+							} else if rv.Scope == snippet.ScopeOverride {
+								color = c.Theme().Accent
+							}
+							ui.Text(c, varScopeLabel(c, rv.Scope)).FontSize(11).TextColor(color).Shrink(0)
+						})
+					}
 				}
+				preview := body
 				ui.Text(c, tr(c, "实际发送")).FontSize(12).Bold()
 				ui.Scroll(c).FillWidth().MaxHeight(72).Radius(5).Background(c.Theme().Background).Label(tr(c, "命令预览")).Children(func() {
 					ui.Text(c, reviewText(preview)).Padding(8, 10).FillWidth().Selectable().FontSize(13).Font("monospace")

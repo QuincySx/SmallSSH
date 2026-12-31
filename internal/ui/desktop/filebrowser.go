@@ -493,13 +493,13 @@ func validText(data []byte) error {
 }
 func textHash(data []byte) string { h := sha256.Sum256(data); return hex.EncodeToString(h[:]) }
 func (a *app) saveEditor() {
-	if a.editorRead != nil || a.edit == nil || a.editPath == "" || !a.editorModified() || a.saveTarget != "" || a.busy {
+	if a.editReadOnly || a.editImage != nil || a.editorRead != nil || a.edit == nil || a.editPath == "" || !a.editorModified() || a.saveTarget != "" || a.busy {
 		return
 	}
 	a.saveEditorFile(a.editPath, false)
 }
 func (a *app) saveEditorAs() {
-	if a.edit == nil || a.editorRead != nil || a.busy || a.saveTarget != "" {
+	if a.editReadOnly || a.editImage != nil || a.edit == nil || a.editorRead != nil || a.busy || a.saveTarget != "" {
 		return
 	}
 	document := a.edit
@@ -851,10 +851,10 @@ func (a *app) transferEntries(fromEndpoint, sourceDir string, entries []sshdata.
 	if fromEndpoint == "" || toEndpoint == "" || (fromEndpoint == localEndpoint) == (toEndpoint == localEndpoint) || len(entries) == 0 {
 		return
 	}
+	hasDir := false
 	for _, f := range entries {
-		if fromEndpoint == localEndpoint && f.Directory {
-			a.status = tr(nil, "目录上传尚不支持，请选择普通文件")
-			return
+		if f.Directory {
+			hasDir = true
 		}
 		if f.Name == "" || f.Name == "." || f.Name == ".." || strings.ContainsAny(f.Name, "/\\\x00") {
 			a.status = tr(nil, "文件名称无效")
@@ -869,6 +869,9 @@ func (a *app) transferEntries(fromEndpoint, sourceDir string, entries []sshdata.
 	message := strings.Join(names, "\n") + tr(nil, "\n\n已有目标不会覆盖；下载文件夹会保留层级，符号链接和特殊文件会报错。")
 	if fromEndpoint == localEndpoint {
 		message = strings.Join(names, "\n")
+		if hasDir {
+			message += tr(nil, "\n\n文件夹将递归上传，保留层级和空目录。已有同名文件不会覆盖；符号链接和特殊文件会报错。")
+		}
 	}
 	a.ask(tr(nil, "传输文件"), a.endpointName(fromEndpoint)+" · "+sourceDir+"\n→ "+a.endpointName(toEndpoint)+" · "+destinationDir, message, "", "", tr(nil, "加入队列"), func(string) {
 		a.queueFileEntries(fromEndpoint, sourceDir, entries, destinationDir, target)

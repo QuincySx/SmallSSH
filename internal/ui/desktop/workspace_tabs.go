@@ -14,6 +14,7 @@ import (
 // changing focus or dragging it must not silently retarget an operation.
 type workspaceToolTab struct {
 	vnc           *vncRun
+	rdp           *rdpRun
 	kind          int
 	group         *terminalGroup
 	source        *session
@@ -77,6 +78,9 @@ func (a *app) workspaceTabTitle(c *ui.Context, tab workspaceTab) string {
 		if tab.tool.vnc != nil {
 			return tab.tool.vnc.name
 		}
+		if tab.tool.rdp != nil {
+			return tab.tool.rdp.name
+		}
 		return workspaceToolTitle(c, tab.tool.kind)
 	}
 	name := a.editPath
@@ -109,7 +113,7 @@ func (a *app) workspaceTabDisplayTitle(c *ui.Context, tab workspaceTab) string {
 			label += " · " + route
 		}
 	}
-	if tab.tool != nil && tab.tool.vnc == nil && tab.tool.kind != toolFiles && tab.tool.kind != toolTransfers && tab.tool.source != nil {
+	if tab.tool != nil && tab.tool.vnc == nil && tab.tool.rdp == nil && tab.tool.kind != toolFiles && tab.tool.kind != toolTransfers && tab.tool.source != nil {
 		label += " · " + sessionDisplayName(c, tab.tool.source)
 	}
 	return label
@@ -294,6 +298,11 @@ func (a *app) closeWorkspaceTab(tab workspaceTab) {
 		tool.vnc.tab = nil
 		a.stopVNC(tool.vnc)
 	}
+	if tool.rdp != nil {
+		r := tool.rdp
+		r.tool = nil
+		a.closeRDPRun(r)
+	}
 	if tool.kind == toolFiles {
 		a.filesTabOpen, a.filesTabSelected = false, false
 	}
@@ -305,7 +314,7 @@ func (a *app) closeWorkspaceTab(tab workspaceTab) {
 }
 
 func (a *app) dockWorkspaceTool(tool *workspaceToolTab) {
-	if tool == nil || tool.vnc != nil {
+	if tool == nil || tool.vnc != nil || tool.rdp != nil {
 		return
 	}
 	if a.deferTerminalMutation(func() { a.dockWorkspaceTool(tool) }) {
@@ -322,7 +331,7 @@ func (a *app) workspaceTabMenu(m *ui.Menu, tab workspaceTab) {
 	}
 	if tab.session != nil {
 		a.terminalTabMenu(m, tab.session)
-	} else if tab.tool != nil && tab.tool.vnc == nil {
+	} else if tab.tool != nil && tab.tool.vnc == nil && tab.tool.rdp == nil {
 		if m.Item(tr(nil, "返回停靠面板")).Chosen() {
 			a.dockWorkspaceTool(tab.tool)
 		}
@@ -346,6 +355,12 @@ func (a *app) renderWorkspaceTool(c *ui.Context, tool *workspaceToolTab) {
 	if tool.vnc != nil {
 		if tool.vnc.native != nil {
 			tool.vnc.native.View(c)
+		}
+		return
+	}
+	if tool.rdp != nil {
+		if tool.rdp.viewer != nil {
+			tool.rdp.viewer.View(c)
 		}
 		return
 	}

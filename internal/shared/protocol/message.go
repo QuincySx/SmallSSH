@@ -88,4 +88,6 @@ type Message struct {
 	Workspace        *WorkspaceQuery           `json:"workspace,omitempty"`
 	WorkspaceResult  *WorkspaceResult          `json:"workspaceResult,omitempty"`
 	WorkspaceChange  *WorkspaceChange          `json:"workspaceChange,omitempty"`
+	AuthChallenge    *sshdata.AuthChallenge    `json:"authChallenge,omitempty"`
+	AuthAnswers      []string                  `json:"authAnswers,omitempty"`
 }

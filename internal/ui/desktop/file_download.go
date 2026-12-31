@@ -129,8 +129,11 @@ func queueUploadFile(ctx context.Context, manager *transfer.Manager, target file
 	if err != nil {
 		return transfer.Job{}, err
 	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return transfer.Job{}, errors.New(tr(nil, "请选择普通文件"))
+	}
 	if item.directory || info.IsDir() {
-		return transfer.Job{}, errors.New(tr(nil, "目录上传尚不支持，请选择普通文件"))
+		return manager.AddUploadDirectoryContext(ctx, target.host, item.source, path.Join(destination, item.name), target.endpoint, target.fingerprint, target.route)
 	}
 	if !info.Mode().IsRegular() {
 		return transfer.Job{}, errors.New(tr(nil, "请选择普通文件"))

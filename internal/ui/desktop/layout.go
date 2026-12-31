@@ -54,6 +54,10 @@ type promptState struct {
 	host                                         dialogHost
 	docker                                       *dockerDialogState
 	properties                                   *filePropertiesState
+	serial                                       *serialDialogState
+	tmux                                         *tmuxDialogState
+	vars                                         *snippetVarsDialogState
+	rdp                                          *rdpDialogState
 	open                                         bool
 	detached                                     bool
 	title, target, message, value, field, accept string
@@ -91,6 +95,22 @@ func (a *app) promptView(c *ui.Context) {
 	}
 	if a.prompt.properties != nil {
 		a.filePropertiesView(c)
+		return
+	}
+	if a.prompt.serial != nil {
+		a.serialDialogView(c)
+		return
+	}
+	if a.prompt.tmux != nil {
+		a.tmuxDialogView(c)
+		return
+	}
+	if a.prompt.vars != nil {
+		a.templateVarsDialogView(c)
+		return
+	}
+	if a.prompt.rdp != nil {
+		a.rdpDialogView(c)
 		return
 	}
 	submit := false
@@ -504,13 +524,10 @@ func (a *app) sessionTerminal(c *ui.Context, s *session) {
 	}
 	if s.term != nil {
 		if s.closed {
-			ui.Row(c).FillWidth().Padding(5, 10).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr(c, "连接已断开")).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1)
-				if components.Button(c, tr(c, "重新连接")).Disabled(a.connecting[s.host] != nil).Clicked() {
-					a.reconnectTerminal(s)
-				}
-			})
+			a.disconnectedTerminalBanner(c, s)
 		}
+		a.broadcastBanner(c, s)
+		a.terminalSearchBar(c, s)
 		a.nativeTerminal(c, s)
 	} else {
 		ui.Spacer(c).FillWidth().Grow(1).MinHeight(0)
@@ -531,6 +548,8 @@ func (a *app) closeSessionAt(index int) {
 		a.snippetRun = nil
 	}
 	a.cancelTerminalPaste(s)
+	a.cancelAutoReconnect(s, true)
+	a.removeBroadcastSession(s)
 	a.detachServerStatus(s)
 	if s.connectionCancel != nil {
 		s.connectionCancel()
@@ -597,20 +616,26 @@ func (a *app) editorStage(c *ui.Context) {
 			label = tr(c, "本机")
 		}
 		ui.Text(c, label+" · "+a.editPath).SingleLine().Grow(1).FontSize(12)
-		components.ButtonGroup(c, func() {
-			saving := a.saveTarget != ""
-			label := tr(c, "保存")
-			if saving {
-				label = tr(c, "正在保存…")
-			}
-			if components.Button(c, label, components.ButtonOptions{Variant: components.Primary, Disabled: a.busy || !a.editorModified(), Busy: saving}).Clicked() {
-				a.saveEditor()
-			}
-			if components.Button(c, tr(c, "另存为")).Disabled(saving || a.busy).Clicked() {
-				a.saveEditorAs()
-			}
-		}).Label(tr(c, "编辑操作"))
+		if a.editImage == nil && !a.editReadOnly {
+			components.ButtonGroup(c, func() {
+				saving := a.saveTarget != ""
+				label := tr(c, "保存")
+				if saving {
+					label = tr(c, "正在保存…")
+				}
+				if components.Button(c, label, components.ButtonOptions{Variant: components.Primary, Disabled: a.busy || !a.editorModified(), Busy: saving}).Clicked() {
+					a.saveEditor()
+				}
+				if components.Button(c, tr(c, "另存为")).Disabled(saving || a.busy).Clicked() {
+					a.saveEditorAs()
+				}
+			}).Label(tr(c, "编辑操作"))
+		}
 	})
+	if a.editImage != nil {
+		a.renderEditorImagePreview(c, a.editImage)
+		return
+	}
 	view := editor.View(c, a.edit).FillWidth().Grow(1).MinHeight(0).Label(tr(c, "文件编辑器"))
 	if a.contentFocus && a.contentLayoutReady() && (a.renderingTerminalGroup == nil || a.renderingTerminalGroup == a.activeTerminalGroup) {
 		view.Focus()

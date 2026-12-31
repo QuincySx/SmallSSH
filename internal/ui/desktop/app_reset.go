@@ -18,6 +18,9 @@ import (
 func (s *appShell) resetOnLock() {
 	s.departure = nil
 	s.idleUnlockedAt = time.Time{}
+	s.dataBackup.clearSensitive()
+	s.dataBackup = dataBackupState{}
+	s.templateVars = templateVariablesStore{}
 }
 
 func (s *appConnections) resetOnLock() {
@@ -41,6 +44,7 @@ func (s *appDiagnostics) resetOnLock() {
 	s.diagnosticTab = 0
 	s.statusMetric, s.statusNetwork, s.processSearch = "", "", ""
 	s.serviceSearch = ""
+	s.rdpPinnedCerts = nil
 }
 
 func (s *appLayout) resetOnLock() {
@@ -142,6 +146,7 @@ func (s *appTerminals) resetOnLock() {
 	s.renderingTerminalGroup = nil
 	s.pendingTerminalMutation = nil
 	s.terminalGroupSequence = 0
+	s.broadcastSessions = nil
 }
 
 // resetGroupsOnLock clears the state groups that only need assignment.

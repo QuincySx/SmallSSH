@@ -115,9 +115,9 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 	}()
 	go func() {
 		defer wg.Done()
-		graphs, err := listPackageGraphs(tags, nil, "./pkg/rfb/...", "./pkg/rfbui", "./pkg/ftp/...")
+		graphs, err := listPackageGraphs(tags, nil, "./pkg/rfb/...", "./pkg/rfbui", "./pkg/ftp/...", "./pkg/serial/...", "./pkg/rdp/...", "./pkg/rdpui")
 		if err != nil {
-			rfbErr = fmt.Errorf("pkg/rfb、pkg/rfbui 与 pkg/ftp 独立依赖图检查: %w", err)
+			rfbErr = fmt.Errorf("pkg/rfb、pkg/rfbui、pkg/ftp、pkg/serial、pkg/rdp 与 pkg/rdpui 独立依赖图检查: %w", err)
 			return
 		}
 		rfbErr = validateStandaloneVNCGraphs(graphs)
@@ -137,7 +137,7 @@ func verifyDependencyGraphs(out *tee, tags string) error {
 	if rfbErr != nil {
 		return rfbErr
 	}
-	fmt.Fprintln(out, "== pkg/rfb/...、pkg/ftp/...（纯标准库）与 pkg/rfbui（仅 pkg/rfb + mygo/ui，零 internal）独立依赖图通过")
+	fmt.Fprintln(out, "== pkg/rfb/...、pkg/ftp/...、pkg/serial/...、pkg/rdp/...（纯标准库）与 pkg/rfbui、pkg/rdpui（零 internal）独立依赖图通过")
 	for i, t := range frontendTargets {
 		if layerErrs[i] != nil {
 			return layerErrs[i]
@@ -294,7 +294,7 @@ func matchesLayerPrefix(pkg string, prefixes ...string) bool {
 }
 
 func validateStandaloneVNCGraphs(graphs map[string][]string) error {
-	for _, stdlibPkg := range []string{"sshclient/pkg/rfb", "sshclient/pkg/rfb/linuxassist", "sshclient/pkg/ftp"} {
+	for _, stdlibPkg := range []string{"sshclient/pkg/rfb", "sshclient/pkg/rfb/linuxassist", "sshclient/pkg/ftp", "sshclient/pkg/serial", "sshclient/pkg/rdp"} {
 		deps, ok := graphs[stdlibPkg]
 		if !ok {
 			return fmt.Errorf("独立协议包依赖图缺少入口包 %s", stdlibPkg)
@@ -312,19 +312,27 @@ func validateStandaloneVNCGraphs(graphs map[string][]string) error {
 			}
 		}
 	}
-	uiDeps, ok := graphs["sshclient/pkg/rfbui"]
-	if !ok {
-		return fmt.Errorf("独立 VNC UI 依赖图缺少入口包 sshclient/pkg/rfbui")
-	}
-	for _, path := range uiDeps {
-		if path == "sshclient/pkg/rfbui" || path == "sshclient/pkg/rfb" {
-			continue
+	for _, uiSpec := range []struct {
+		pkg      string
+		protocol string
+	}{
+		{"sshclient/pkg/rfbui", "sshclient/pkg/rfb"},
+		{"sshclient/pkg/rdpui", "sshclient/pkg/rdp"},
+	} {
+		uiDeps, ok := graphs[uiSpec.pkg]
+		if !ok {
+			return fmt.Errorf("独立 UI 依赖图缺少入口包 %s", uiSpec.pkg)
 		}
-		if strings.HasPrefix(path, "sshclient/") {
-			return fmt.Errorf("pkg/rfbui 必须与 SmallSSH 业务解耦，不得依赖本仓内部包: %s", path)
-		}
-		if forbiddenFrontendDependency(path) {
-			return fmt.Errorf("pkg/rfbui 不得依赖后端或代理运行时: %s", path)
+		for _, path := range uiDeps {
+			if path == uiSpec.pkg || path == uiSpec.protocol {
+				continue
+			}
+			if strings.HasPrefix(path, "sshclient/") {
+				return fmt.Errorf("%s 必须与 SmallSSH 业务解耦，不得依赖本仓内部包: %s", uiSpec.pkg, path)
+			}
+			if forbiddenFrontendDependency(path) {
+				return fmt.Errorf("%s 不得依赖后端或代理运行时: %s", uiSpec.pkg, path)
+			}
 		}
 	}
 	return nil

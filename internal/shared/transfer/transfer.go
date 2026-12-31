@@ -123,7 +123,7 @@ func readJob(r io.Reader, id string) (Job, error) {
 	if err := j.Route.Validate(); err != nil {
 		return j, err
 	}
-	if j.ID != id || (j.Direction != "upload" && j.Direction != "download") || !filepath.IsAbs(j.Local) || j.Size < 0 || j.Directory && (j.Direction != "download" || j.ParentID != "") || j.ParentID != "" && !validID.MatchString(j.ParentID) {
+	if j.ID != id || (j.Direction != "upload" && j.Direction != "download") || !filepath.IsAbs(j.Local) || j.Size < 0 || j.Directory && j.ParentID != "" || j.ParentID != "" && !validID.MatchString(j.ParentID) {
 		return j, errors.New("传输记录无效")
 	}
 	return j, nil
@@ -173,24 +173,34 @@ func (m *Manager) add(ctx context.Context, j Job, route []connectcfg.RouteSelect
 		return Job{}, err
 	}
 	if j.Direction == "upload" {
-		f, e := os.Open(abs)
-		if e != nil {
-			return j, e
+		if j.Directory {
+			st, e := os.Lstat(abs)
+			if e != nil {
+				return j, e
+			}
+			if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
+				return j, errors.New("本地源不是普通目录；不会跟随符号链接")
+			}
+		} else {
+			f, e := os.Open(abs)
+			if e != nil {
+				return j, e
+			}
+			defer f.Close()
+			st, e := f.Stat()
+			if e != nil {
+				return j, e
+			}
+			if !st.Mode().IsRegular() {
+				return j, errors.New("只能上传普通文件")
+			}
+			j.Size = st.Size()
+			h := sha256.New()
+			if _, e = io.Copy(uploadHashWriter{ctx, h}, f); e != nil {
+				return j, e
+			}
+			j.Hash = hex.EncodeToString(h.Sum(nil))
 		}
-		defer f.Close()
-		st, e := f.Stat()
-		if e != nil {
-			return j, e
-		}
-		if !st.Mode().IsRegular() {
-			return j, errors.New("只能上传普通文件")
-		}
-		j.Size = st.Size()
-		h := sha256.New()
-		if _, e = io.Copy(uploadHashWriter{ctx, h}, f); e != nil {
-			return j, e
-		}
-		j.Hash = hex.EncodeToString(h.Sum(nil))
 	} else {
 		if _, e = os.Lstat(abs); e == nil {
 			return j, errors.New("本地目标已存在，不会覆盖")
@@ -451,6 +461,9 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 		}
 	}()
 	if j.Directory {
+		if j.Direction == "upload" {
+			return m.uploadDirectory(ctx, &j, label, owner, update)
+		}
 		return m.downloadDirectory(ctx, &j, label, owner, update)
 	}
 	var local *os.File
@@ -459,7 +472,21 @@ func (m *Manager) run(parent context.Context, id, label string, owner client.Own
 	var part, localName string
 	var root *os.Root
 	if j.Direction == "upload" {
-		local, e = os.Open(j.Local)
+		if option.root != nil {
+			if localName, e = filepath.Rel(option.base, j.Local); e != nil || !filepath.IsLocal(localName) {
+				return errors.New("目录上传路径越界")
+			}
+			st, statErr := option.root.Lstat(localName)
+			if statErr != nil {
+				return statErr
+			}
+			if !st.Mode().IsRegular() {
+				return errors.New("只能上传普通文件")
+			}
+			local, e = option.root.Open(localName)
+		} else {
+			local, e = os.Open(j.Local)
+		}
 		if e != nil {
 			return e
 		}

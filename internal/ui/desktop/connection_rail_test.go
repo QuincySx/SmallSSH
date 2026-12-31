@@ -102,7 +102,7 @@ func TestConnectionRailKeepsConnectionContextActions(t *testing.T) {
 	if err := tt.RightClick("连接 B"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"取消连接", "新建终端标签", "终端连接", "新建端口转发…", "VNC 远程桌面…", "编辑连接", "AI 访问…", "备注…", "删除连接"}
+	want := []string{"取消连接", "新建终端标签", "终端连接", "新建端口转发…", "VNC 远程桌面…", "RDP 远程桌面…", "编辑连接", "AI 访问…", "备注…", "删除连接"}
 	if !reflect.DeepEqual(tt.Menu(), want) {
 		t.Fatal("compact menu differs from expanded connection actions", tt.Menu())
 	}

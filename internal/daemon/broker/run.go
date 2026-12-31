@@ -14,6 +14,7 @@ import (
 	"sshclient/internal/core/vault"
 	"sshclient/internal/daemon/sshconn"
 	"sshclient/internal/model/fileattrs"
+	"sshclient/internal/model/sshdata"
 	"sshclient/internal/platform/localipc"
 	"sshclient/internal/shared/protocol"
 )
@@ -67,10 +68,12 @@ type execution struct {
 	failed       bool
 	unlockWrites func()
 
-	input      chan Message
-	inputReady atomic.Bool
-	pumpStop   chan struct{}
-	pumpDone   chan struct{}
+	input       chan Message
+	inputReady  atomic.Bool
+	authWaiting atomic.Bool
+	authResp    chan []string
+	pumpStop    chan struct{}
+	pumpDone    chan struct{}
 
 	forward *sshconn.Forward
 	shell   *sshconn.Shell
@@ -170,7 +173,26 @@ func (x *execution) serve() {
 	defer stop()
 	x.startInput()
 	x.leaseConnection()
-	c, e := x.s.connect(x.ctx, x.route, x.reused, x.idle)
+	connectCtx := x.ctx
+	if x.r.OwnerIssued {
+		connectCtx = sshconn.WithKeyboardInteractive(connectCtx, func(ctx context.Context, ch sshdata.AuthChallenge) ([]string, error) {
+			x.authWaiting.Store(true)
+			defer x.authWaiting.Store(false)
+			if err := x.w.Send(Message{Action: "auth-challenge", AuthChallenge: &ch}); err != nil {
+				return nil, err
+			}
+			select {
+			case answers, ok := <-x.authResp:
+				if !ok {
+					return nil, context.Canceled
+				}
+				return answers, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		})
+	}
+	c, e := x.s.connect(connectCtx, x.route, x.reused, x.idle)
 	if e != nil {
 		x.fail(e)
 		return
@@ -274,6 +296,7 @@ func (x *execution) auditUnfinished() {
 // send frames, and only after the ready frame; anything else cancels.
 func (x *execution) startInput() {
 	x.input = make(chan Message, 1)
+	x.authResp = make(chan []string, 1)
 	x.pumpStop = make(chan struct{})
 	x.pumpDone = make(chan struct{})
 	kind := x.op.Kind
@@ -281,11 +304,22 @@ func (x *execution) startInput() {
 	go func() {
 		defer close(x.pumpDone)
 		defer close(x.input)
+		defer close(x.authResp)
 		for {
 			var message Message
 			if err := x.w.Receive(&message); err != nil {
 				x.cancel()
 				return
+			}
+			if message.Action == "auth-response" && x.authWaiting.Load() {
+				select {
+				case x.authResp <- message.AuthAnswers:
+				case <-x.ctx.Done():
+					return
+				case <-x.pumpStop:
+					return
+				}
+				continue
 			}
 			endTunnel := kind == "tunnel" && message.Action == "end"
 			if (!streamInput && !endTunnel) || !x.inputReady.Load() {

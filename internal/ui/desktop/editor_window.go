@@ -146,6 +146,9 @@ func (a *app) editorWindowView(c *ui.Context) {
 		Close:  a.closeEditor,
 
 		Actions: func() {
+			if a.editImage != nil || a.editReadOnly {
+				return
+			}
 			saving := a.saveTarget != ""
 			disabled := a.editorRead != nil || a.busy || !a.editorModified()
 			if saving {
@@ -168,7 +171,7 @@ func (a *app) editorWindowView(c *ui.Context) {
 			} else if a.editorSaveMessage != "" && a.saveTarget == "" {
 				ui.Text(c, reviewText(a.editorSaveMessage)).FillWidth().Padding(3, 10).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted)
 			}
-			if a.editorRead != nil {
+			if a.editorRead != nil || a.editImage != nil {
 				return
 			}
 			pos := a.edit.CursorPos()
@@ -185,6 +188,8 @@ func (a *app) editorWindowView(c *ui.Context) {
 	}, func() {
 		if a.editorRead != nil {
 			a.editorReadView(c, a.editorRead)
+		} else if a.editImage != nil {
+			a.renderEditorImagePreview(c, a.editImage)
 		} else {
 			view := editor.View(c, a.edit).FillWidth().Grow(1).MinHeight(0).Label(tr(c, "文件编辑器"))
 			if a.editorWin.focusRequested {

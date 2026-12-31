@@ -100,7 +100,7 @@ func (a *app) runFileTransfer(id string, confirmed *uploadConflict) {
 		}
 		job, lookupErr := manager.Lookup(ctx, id)
 		var conflict uploadConflict
-		if errors.Is(runErr, sshdata.ErrUploadTargetExists) && lookupErr == nil && job.State == "error" {
+		if !job.Directory && errors.Is(runErr, sshdata.ErrUploadTargetExists) && lookupErr == nil && job.State == "error" {
 			conflict, runErr = inspectUploadConflict(ctx, cli, owner, job, dialog)
 		}
 		a.postUI(func() {

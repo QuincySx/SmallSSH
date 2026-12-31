@@ -220,6 +220,10 @@ func chooseUpload(w *mygo.Window) ([]string, error) {
 	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: tr(nil, "选择上传文件"), Multiple: true})
 }
 
+func chooseUploadFolder(w *mygo.Window) ([]string, error) {
+	return mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: w, Title: tr(nil, "选择上传文件夹"), Directory: true, Multiple: true})
+}
+
 func (a *app) authContext() (context.Context, func()) {
 	if a.authCancel != nil {
 		a.authCancel()

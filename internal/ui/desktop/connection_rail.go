@@ -434,6 +434,9 @@ func (a *app) connectionContextMenu(m *ui.Menu, d vault.Summary, previous string
 		if m.Item(tr(nil, "VNC 远程桌面…")).Chosen() {
 			a.openVNC(d.ID)
 		}
+		if m.Item(tr(nil, "RDP 远程桌面…")).Chosen() {
+			a.openRDPDialog(d.ID)
+		}
 	}
 	if m.Item(tr(nil, "编辑连接")).Chosen() {
 		a.selected = previous

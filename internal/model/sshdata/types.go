@@ -59,3 +59,14 @@ type RouteMeasurement struct {
 	HandshakeMillis int64  `json:"handshakeMillis"`
 	Error           string `json:"error,omitempty"`
 }
+
+// AuthChallenge carries an SSH keyboard-interactive (RFC 4256) challenge such
+// as a TOTP/MFA verification code prompt from the server to the owner desktop.
+// Answers are transient and must never be stored in the vault or audit logs.
+type AuthChallenge struct {
+	Host        string   `json:"host,omitempty"`
+	Name        string   `json:"name,omitempty"`
+	Instruction string   `json:"instruction,omitempty"`
+	Questions   []string `json:"questions,omitempty"`
+	Echos       []bool   `json:"echos,omitempty"`
+}

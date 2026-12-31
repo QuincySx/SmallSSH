@@ -45,6 +45,7 @@ type snippetRunState struct {
 	manualSystem   bool
 	error          string
 	skip           bool
+	varOverrides   map[string]string
 }
 
 type snippetVariantDraft struct {
@@ -201,6 +202,9 @@ func (a *app) commandsView(c *ui.Context) {
 				Label(tr(c, "搜索常用命令")).Placeholder(tr(c, "搜索命令"))
 			if search.Changed() {
 				a.snippetSelected = -1
+			}
+			if components.Button(c, tr(c, "变量"), components.ButtonOptions{Variant: components.Quiet}).Height(30).Label(tr(c, "命令模板变量设置")).Clicked() {
+				a.openTemplateVarsDialog()
 			}
 			if components.IconButton(c, "＋", tr(c, "新建常用命令")).Clicked() {
 				a.newSnippet()
@@ -519,8 +523,10 @@ func (a *app) runSnippetFor(command snippet.Command, target *session) {
 	}
 	detected := a.snippetDetectedSystem(target)
 	system := snippet.ChooseSystem(command, detected)
-	if !snippetRunNeedsDialog(command, system, detected, command.SkipConfirm) {
-		body, err := snippet.Render(command, system, snippet.PresetValues(command, system))
+	rawBody, _ := snippet.BodyFor(command, system)
+	_, _, missingVars := a.resolveSnippetVariables(target, rawBody, nil)
+	if !missingVars && !snippetRunNeedsDialog(command, system, detected, command.SkipConfirm) {
+		_, body, err := a.renderSnippetWithVars(target, command, system, snippet.PresetValues(command, system), nil)
 		if err != nil {
 			a.status = err.Error()
 			return
@@ -575,7 +581,7 @@ func (a *app) executeSnippetRun(state *snippetRunState) {
 }
 
 func (a *app) submitSnippetRun(state *snippetRunState, execute bool) {
-	body, err := snippet.Render(state.command, state.system, state.values)
+	_, body, err := a.renderSnippetWithVars(state.target, state.command, state.system, state.values, state.varOverrides)
 	a.sendSnippetPreview(state, body, err, execute)
 }
 

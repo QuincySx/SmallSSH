@@ -80,6 +80,8 @@ func TestMessageJSONFieldContract(t *testing.T) {
 		{"Workspace", "*protocol.WorkspaceQuery", `json:"workspace,omitempty"`},
 		{"WorkspaceResult", "*protocol.WorkspaceResult", `json:"workspaceResult,omitempty"`},
 		{"WorkspaceChange", "*protocol.WorkspaceChange", `json:"workspaceChange,omitempty"`},
+		{"AuthChallenge", "*sshdata.AuthChallenge", `json:"authChallenge,omitempty"`},
+		{"AuthAnswers", "[]string", `json:"authAnswers,omitempty"`},
 	}
 
 	typ := reflect.TypeOf(protocol.Message{})

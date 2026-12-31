@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -87,12 +88,21 @@ type Options struct {
 	OnSetupRemote      func(v *Viewer)
 }
 
+const vncTileSize = 512
+
+type vncTile struct {
+	rect image.Rectangle
+	buf  *image.RGBA
+	bmp  *ui.Bitmap
+}
+
 // Viewer owns a native Go RFB session and renders it directly onto MyGo's GPU
 // texture pipeline without WKWebView or a local HTTP/WebSocket bridge.
 type Viewer struct {
 	opts Options
 
 	mu             sync.Mutex
+	connectGen     uint64
 	client         *rfb.Client
 	connectCancel  context.CancelFunc
 	closed         bool
@@ -109,14 +119,15 @@ type Viewer struct {
 	pendingPass          string
 	pendingRemember      bool
 
-	authOpen     bool
-	authNeedUser bool
-	authNeedPass bool
-	authUser     string
-	authPass     string
-	authRemember bool
-	authCh       chan rfb.Credentials
-	authCancel   func()
+	authOpen         bool
+	authNeedUser     bool
+	authNeedPass     bool
+	authUser         string
+	authPass         string
+	authRemember     bool
+	authCh           chan rfb.Credentials
+	authCancel       func()
+	authOrVerifyOpen atomic.Bool
 
 	verifyOpen        bool
 	verifyFingerprint string
@@ -124,6 +135,8 @@ type Viewer struct {
 
 	// GPU framebuffer & cursor state (UI thread).
 	bitmap             *ui.Bitmap
+	tiles              []vncTile
+	tileCols, tileRows int
 	frameBuf           *image.RGBA
 	renderedVer        uint64
 	fbW, fbH           int
@@ -134,34 +147,41 @@ type Viewer struct {
 	pointerInside      bool
 	pointerX           float32
 	pointerY           float32
+	caretX             float32
+	caretY             float32
 	buttonMask         uint8
 	scrollAcc          ScrollAccumulator
 
-	viewOnly         bool
-	autoResize       bool
-	scaleFit         bool
-	localOS          string
-	remoteOS         rfb.RemoteOS
-	keymapMode       KeymapMode
-	keymapManual     bool
-	autoClipboard    bool
-	lastSyncedClip   string
-	lastCanvasW      int
-	lastCanvasH      int
-	resizeTimer      *time.Timer
-	wantFocus        bool
-	wasFocused       bool
-	heldKeys         map[uint32]uint32
-	keyboardOpen     bool
-	moreOpen         bool
-	holdCtrl         bool
-	holdAlt          bool
-	holdShift        bool
-	holdSuper        bool
-	noticeText       string
-	noticeUntil      time.Time
-	lastImageRect    ui.Rect
-	lastCanvasBounds ui.Rect
+	viewOnly          bool
+	autoResize        bool
+	scaleFit          bool
+	qualityLevel      int
+	localOS           string
+	remoteOS          rfb.RemoteOS
+	keymapMode        KeymapMode
+	keymapManual      bool
+	keymapSummaryMemo string
+	keymapSummaryKey  uint64
+	autoClipboard     bool
+	lastSyncedClip    string
+	lastScheduledW    int
+	lastScheduledH    int
+	lastCanvasW       int
+	lastCanvasH       int
+	resizeTimer       *time.Timer
+	wantFocus         bool
+	wasFocused        bool
+	heldKeys          map[uint32]uint32
+	keyboardOpen      bool
+	moreOpen          bool
+	holdCtrl          bool
+	holdAlt           bool
+	holdShift         bool
+	holdSuper         bool
+	noticeText        string
+	noticeUntil       time.Time
+	lastImageRect     ui.Rect
+	lastCanvasBounds  ui.Rect
 }
 
 // New creates a native MyGo GPU VNC viewer. Call Start() to connect.
@@ -178,6 +198,7 @@ func New(opts Options) *Viewer {
 		viewOnly:      opts.ViewOnly,
 		autoResize:    true,
 		scaleFit:      true,
+		qualityLevel:  7,
 		localOS:       runtime.GOOS,
 		remoteOS:      opts.RemoteOSHint,
 		keymapMode:    AutoKeymapMode(runtime.GOOS, opts.RemoteOSHint),
@@ -241,19 +262,23 @@ func (v *Viewer) Start() {
 	if v.connectCancel != nil {
 		v.connectCancel()
 	}
-	if v.client != nil {
-		_ = v.client.Close()
-		v.client = nil
-	}
+	v.connectGen++
+	gen := v.connectGen
+	oldClient := v.client
+	v.client = nil
 	ctx, cancel := context.WithCancel(v.opts.Context)
 	v.connectCancel = cancel
 	v.state = "connecting"
 	v.statusText = v.tr(nil, "正在连接…")
 	v.authOpen, v.verifyOpen = false, false
+	v.authOrVerifyOpen.Store(false)
 	v.usedSaved = false
 	v.blankSince = time.Time{}
 	v.blankDismissed = false
 	v.mu.Unlock()
+	if oldClient != nil {
+		_ = oldClient.Close()
+	}
 	v.invalidate()
 
 	go func() {
@@ -285,7 +310,7 @@ func (v *Viewer) Start() {
 				v.handleRemoteClipboard(text)
 			},
 			OnDisconnect: func(err error) {
-				v.handleDisconnect(err)
+				v.handleDisconnect(gen, err)
 			},
 		}
 
@@ -305,17 +330,18 @@ func (v *Viewer) Start() {
 		}
 		if err != nil {
 			v.mu.Lock()
-			if !v.closed && ctx.Err() == nil {
+			if !v.closed && v.connectGen == gen && ctx.Err() == nil {
 				v.state = "failed"
 				v.statusText = err.Error()
 				v.authOpen, v.verifyOpen = false, false
+				v.authOrVerifyOpen.Store(false)
 			}
 			v.mu.Unlock()
 			v.invalidate()
 			return
 		}
 		v.mu.Lock()
-		if v.closed || ctx.Err() != nil {
+		if v.closed || v.connectGen != gen || ctx.Err() != nil {
 			v.mu.Unlock()
 			_ = client.Close()
 			return
@@ -415,7 +441,7 @@ func (v *Viewer) FrameSize() (int, int) {
 
 // HasBitmap reports whether a GPU bitmap has been uploaded.
 func (v *Viewer) HasBitmap() bool {
-	return v.bitmap != nil
+	return len(v.tiles) > 0 || v.bitmap != nil
 }
 
 // RemoteOS returns the detected (or hinted) remote desktop OS family.
@@ -509,6 +535,7 @@ func (v *Viewer) requestCredentials(ctx context.Context, req rfb.CredentialReque
 	v.state = "authenticating"
 	v.statusText = v.tr(nil, "等待 VNC 登录")
 	v.authOpen = true
+	v.authOrVerifyOpen.Store(true)
 	v.authNeedUser = req.NeedUsername
 	v.authNeedPass = req.NeedPassword
 	v.authUser = v.savedUser
@@ -522,6 +549,7 @@ func (v *Viewer) requestCredentials(ctx context.Context, req rfb.CredentialReque
 	defer func() {
 		v.mu.Lock()
 		v.authOpen = false
+		v.authOrVerifyOpen.Store(v.verifyOpen)
 		v.authCh = nil
 		v.authCancel = nil
 		v.mu.Unlock()
@@ -576,6 +604,7 @@ func (v *Viewer) requestCertificateApproval(ctx context.Context, fp string) erro
 	v.state = "verify"
 	v.statusText = v.tr(nil, "等待核对 VNC 证书指纹")
 	v.verifyOpen = true
+	v.authOrVerifyOpen.Store(true)
 	v.verifyFingerprint = fp
 	v.verifyCh = ch
 	v.mu.Unlock()
@@ -584,6 +613,7 @@ func (v *Viewer) requestCertificateApproval(ctx context.Context, fp string) erro
 	defer func() {
 		v.mu.Lock()
 		v.verifyOpen = false
+		v.authOrVerifyOpen.Store(v.authOpen)
 		v.verifyCh = nil
 		v.mu.Unlock()
 		v.invalidate()
@@ -630,9 +660,9 @@ func (v *Viewer) handleRemoteClipboard(text string) {
 	v.opts.OnWriteClipboard(text)
 }
 
-func (v *Viewer) handleDisconnect(err error) {
+func (v *Viewer) handleDisconnect(gen uint64, err error) {
 	v.mu.Lock()
-	if v.closed {
+	if v.closed || v.connectGen != gen {
 		v.mu.Unlock()
 		return
 	}
@@ -654,29 +684,108 @@ func (v *Viewer) currentClient() *rfb.Client {
 	return v.client
 }
 
+func (v *Viewer) ensureTiles(w, h int) {
+	cols := (w + vncTileSize - 1) / vncTileSize
+	rows := (h + vncTileSize - 1) / vncTileSize
+	if v.fbW == w && v.fbH == h && len(v.tiles) == cols*rows && v.tileCols == cols && v.tileRows == rows {
+		return
+	}
+	v.fbW, v.fbH = w, h
+	v.tileCols, v.tileRows = cols, rows
+	v.bitmap = nil
+	v.tiles = make([]vncTile, 0, cols*rows)
+	for ty := 0; ty < h; ty += vncTileSize {
+		th := min(vncTileSize, h-ty)
+		for tx := 0; tx < w; tx += vncTileSize {
+			tw := min(vncTileSize, w-tx)
+			tb := image.NewRGBA(image.Rect(0, 0, tw, th))
+			v.tiles = append(v.tiles, vncTile{
+				rect: image.Rect(tx, ty, tx+tw, ty+th),
+				buf:  tb,
+			})
+		}
+	}
+}
+
+func (v *Viewer) uploadDirtyTiles(frame *image.RGBA, dirty image.Rectangle) {
+	if frame == nil || dirty.Empty() {
+		return
+	}
+	b := frame.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= 0 || h <= 0 {
+		return
+	}
+	v.ensureTiles(w, h)
+	for i := range v.tiles {
+		t := &v.tiles[i]
+		inter := t.rect.Intersect(dirty)
+		if inter.Empty() {
+			continue
+		}
+		// Copy only the dirty sub-rows inside this tile (or whole tile on first init).
+		copyRect := inter
+		if t.bmp == nil {
+			copyRect = t.rect
+		}
+		rowBytes := copyRect.Dx() * 4
+		for y := copyRect.Min.Y; y < copyRect.Max.Y; y++ {
+			srcOff := y*frame.Stride + copyRect.Min.X*4
+			dstOff := (y-t.rect.Min.Y)*t.buf.Stride + (copyRect.Min.X-t.rect.Min.X)*4
+			copy(t.buf.Pix[dstOff:dstOff+rowBytes], frame.Pix[srcOff:srcOff+rowBytes])
+		}
+		if t.bmp == nil {
+			t.bmp = ui.NewBitmap(t.buf).Pixelated()
+		} else {
+			t.bmp.Update(t.buf)
+		}
+	}
+}
+
+func isFrameBlankBlack(frame *image.RGBA) bool {
+	if frame == nil {
+		return false
+	}
+	b := frame.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w == 0 || h == 0 {
+		return false
+	}
+	stepX := max(1, w/32)
+	stepY := max(1, h/24)
+	for y := stepY / 2; y < h; y += stepY {
+		row := y * frame.Stride
+		for x := stepX / 2; x < w; x += stepX {
+			off := row + x*4
+			if frame.Pix[off] > 4 || frame.Pix[off+1] > 4 || frame.Pix[off+2] > 4 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (v *Viewer) syncFramebuffer() {
 	client := v.currentClient()
 	if client == nil {
 		return
 	}
 	ver := client.FrameVersion()
-	if ver != v.renderedVer || v.bitmap == nil {
-		buf, w, h := client.CopyFramebuffer(v.frameBuf)
-		if w > 0 && h > 0 {
+	newFrame := false
+	if ver != v.renderedVer || (len(v.tiles) == 0 && v.bitmap == nil) {
+		buf, dirty, latestVer := client.CopyDirtyFramebuffer(v.frameBuf, v.renderedVer)
+		if buf != nil && !dirty.Empty() {
 			v.frameBuf = buf
-			v.fbW, v.fbH = w, h
-			if v.bitmap == nil {
-				v.bitmap = ui.NewBitmap(buf).Pixelated()
-			} else {
-				bw, bh := v.bitmap.Size()
-				if bw != w || bh != h {
-					v.bitmap = ui.NewBitmap(buf).Pixelated()
-				} else {
-					v.bitmap.Update(buf)
-				}
-			}
-			v.renderedVer = ver
+			v.uploadDirtyTiles(buf, dirty)
+			v.renderedVer = latestVer
+			newFrame = true
 		}
+	}
+	// Only inspect blank-screen status when a new frame actually arrived,
+	// directly on UI-owned v.frameBuf with zero RFB client lock contention.
+	blankNow := false
+	if newFrame && v.opts.EnableAssist {
+		blankNow = isFrameBlankBlack(v.frameBuf)
 	}
 	v.mu.Lock()
 	if v.cursorDirty {
@@ -687,8 +796,8 @@ func (v *Viewer) syncFramebuffer() {
 		}
 		v.cursorDirty = false
 	}
-	if v.state == "connected" && v.opts.EnableAssist && !v.blankDismissed {
-		if client.IsBlankBlack() {
+	if newFrame && v.state == "connected" && v.opts.EnableAssist && !v.blankDismissed {
+		if blankNow {
 			if v.blankSince.IsZero() {
 				v.blankSince = time.Now()
 			}
@@ -703,6 +812,10 @@ func (v *Viewer) scheduleDynamicResize(canvasW, canvasH int) {
 	if canvasW < 320 || canvasH < 200 {
 		return
 	}
+	if canvasW == v.lastScheduledW && canvasH == v.lastScheduledH && absInt(canvasW-v.fbW) <= 2 && absInt(canvasH-v.fbH) <= 2 {
+		return
+	}
+	v.lastScheduledW, v.lastScheduledH = canvasW, canvasH
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if !v.autoResize || !v.canResize || v.state != "connected" || v.client == nil {
@@ -811,9 +924,11 @@ func (v *Viewer) pushLocalClipboard(c *ui.Context, silent bool) {
 	if silent && same {
 		return
 	}
-	if err := client.SendClipboard(text); err == nil && !silent {
-		v.Notify(v.tr(c, "已发送剪贴板到远端"))
-	}
+	go func() {
+		if err := client.SendClipboard(text); err == nil && !silent {
+			v.Notify(v.tr(nil, "已发送剪贴板到远端"))
+		}
+	}()
 }
 
 func (v *Viewer) mapPointer(localX, localY float32) (uint16, uint16, bool) {
@@ -837,7 +952,7 @@ func (v *Viewer) mapPointer(localX, localY float32) (uint16, uint16, bool) {
 
 func (v *Viewer) handleCanvasInput(c *ui.Context, ev ui.InputEvent) bool {
 	client := v.currentClient()
-	if client == nil || v.authOpen || v.verifyOpen {
+	if client == nil || v.authOrVerifyOpen.Load() {
 		return false
 	}
 	switch ev.Kind {
@@ -855,10 +970,8 @@ func (v *Viewer) handleCanvasInput(c *ui.Context, ev ui.InputEvent) bool {
 	case ui.InputPointerDown:
 		v.pointerInside = true
 		v.pointerX, v.pointerY = ev.X, ev.Y
+		v.caretX, v.caretY = ev.X, ev.Y
 		v.wantFocus = true
-		if v.autoClipboard && !v.viewOnly {
-			v.pushLocalClipboard(c, true)
-		}
 		if v.viewOnly {
 			return true
 		}
@@ -1160,7 +1273,7 @@ func (v *Viewer) View(c *ui.Context) {
 		ui.Box(c).Grow(1).FillHeight().MinWidth(0).MinHeight(0).Background(screenBg).Clip().Children(func() {
 			canvas := ui.Box(c).Fill().Focusable().Label(v.tr(c, "远程桌面"))
 			if !v.viewOnly && state == "connected" && !authOpen && !verifyOpen {
-				canvas.TextCaret(ui.Rect{X: v.pointerX, Y: v.pointerY, W: 1, H: 18})
+				canvas.TextCaret(ui.Rect{X: v.caretX, Y: v.caretY, W: 1, H: 18})
 			}
 			if v.wantFocus && state == "connected" && !authOpen && !verifyOpen {
 				canvas.Focus()
@@ -1196,14 +1309,30 @@ func (v *Viewer) View(c *ui.Context) {
 			})
 
 			canvas.Draw(func(p *ui.Painter, r ui.Rect) {
-				if v.bitmap == nil || v.fbW <= 0 || v.fbH <= 0 {
+				if (len(v.tiles) == 0 && v.bitmap == nil) || v.fbW <= 0 || v.fbH <= 0 {
 					v.lastImageRect = ui.Rect{}
 					return
 				}
 				dst := v.computeImageRect(r.W, r.H)
 				v.lastImageRect = dst
-				absDst := ui.Rect{X: r.X + dst.X, Y: r.Y + dst.Y, W: dst.W, H: dst.H}
-				p.Image(v.bitmap, absDst, ui.FillBox)
+				if len(v.tiles) > 0 {
+					scaleX := dst.W / float32(v.fbW)
+					scaleY := dst.H / float32(v.fbH)
+					for i := range v.tiles {
+						t := &v.tiles[i]
+						if t.bmp == nil {
+							continue
+						}
+						x0 := float32(math.Round(float64(r.X + dst.X + float32(t.rect.Min.X)*scaleX)))
+						y0 := float32(math.Round(float64(r.Y + dst.Y + float32(t.rect.Min.Y)*scaleY)))
+						x1 := float32(math.Round(float64(r.X + dst.X + float32(t.rect.Max.X)*scaleX)))
+						y1 := float32(math.Round(float64(r.Y + dst.Y + float32(t.rect.Max.Y)*scaleY)))
+						p.Image(t.bmp, ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}, ui.FillBox)
+					}
+				} else {
+					absDst := ui.Rect{X: r.X + dst.X, Y: r.Y + dst.Y, W: dst.W, H: dst.H}
+					p.Image(v.bitmap, absDst, ui.FillBox)
+				}
 				if v.pointerInside && v.cursorBitmap != nil {
 					cw, ch := v.cursorBitmap.Size()
 					scaleX := dst.W / float32(v.fbW)
@@ -1216,7 +1345,7 @@ func (v *Viewer) View(c *ui.Context) {
 
 			// Overlays are siblings of canvas (not children) so canvas.HandleInput
 			// never intercepts pointer clicks or focus on popovers, banners, or prompts.
-			if v.bitmap == nil && !authOpen && !verifyOpen {
+			if len(v.tiles) == 0 && v.bitmap == nil && !authOpen && !verifyOpen {
 				ui.Column(c).Absolute().Top(0).Bottom(0).Start(0).End(0).Center().Gap(8).Children(func() {
 					if state == "connecting" || state == "authenticating" {
 						ui.Spinner(c).Size(18, 18)
@@ -1520,6 +1649,28 @@ func (v *Viewer) morePopoverView(c *ui.Context, statusText string, canResize boo
 					v.autoResize = false
 				}
 			}
+			ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, v.tr(c, "画质")).FontSize(12).TextColor(t.TextMuted).Shrink(0)
+				for _, q := range []struct {
+					label string
+					level int
+				}{
+					{v.tr(c, "流畅"), 4},
+					{v.tr(c, "均衡"), 7},
+					{v.tr(c, "高清"), 9},
+				} {
+					style := ButtonSecondary
+					if v.qualityLevel == q.level {
+						style = ButtonPrimary
+					}
+					if v.button(c, q.label, style).Height(24).Grow(1).Clicked() {
+						v.qualityLevel = q.level
+						if client := v.currentClient(); client != nil {
+							_ = client.SetQuality(q.level)
+						}
+					}
+				}
+			})
 			if v.opts.EnableAssist && v.opts.OnSetupRemote != nil {
 				ui.Row(c).FillWidth().Children(func() {
 					if v.button(c, v.tr(c, "配置远端 TigerVNC…"), ButtonQuiet).Clicked() {

@@ -344,6 +344,20 @@ func (a *app) terminalTabMenu(m *ui.Menu, s *session) {
 	if m.Item(tr(nil, "新建终端标签")).Disabled(s.closed).Chosen() {
 		a.runMenu(func() { a.newTerminalTab(s) })
 	}
+	if s.host != "" && s.target.Kind != "local-shell" && s.target.Kind != "serial" {
+		if m.Item(tr(nil, "tmux 会话…")).Disabled(s.closed).Chosen() {
+			a.openTmuxPicker(s)
+		}
+	}
+	if !s.closed {
+		broadcastLabel := tr(nil, "加入同步广播")
+		if a.isBroadcastMember(s) {
+			broadcastLabel = tr(nil, "退出同步广播")
+		}
+		if m.Item(broadcastLabel).Chosen() {
+			a.toggleBroadcastSession(s)
+		}
+	}
 	if m.Item(tr(nil, "关闭此标签")).Chosen() {
 		a.closeSessionAt(a.sessionIndex(s))
 	}
@@ -364,6 +378,14 @@ func (a *app) newTerminalTab(source *session) {
 		return
 	}
 	a.activateTerminal(source, false)
+	if source.target.Kind == "local-shell" {
+		a.openLocalTerminal()
+		return
+	}
+	if source.target.Kind == "serial" {
+		a.openSerialDialog()
+		return
+	}
 	if source.target.Kind == "docker-terminal" {
 		name := source.containerName
 		if name == "" {
@@ -405,6 +427,7 @@ func (a *app) replaceClosedTerminal(old, added *session) {
 			tool.source = added
 		}
 	}
+	a.cancelAutoReconnect(old, true)
 	a.detachServerStatus(old)
 	old.closed = true
 	if old.term != nil {
@@ -433,6 +456,14 @@ func (a *app) reconnectTerminal(source *session) {
 	}
 	if source.term == nil && source.connectionState != "" {
 		a.retryPendingTerminal(source)
+		return
+	}
+	if source.target.Kind == "local-shell" {
+		a.reconnectLocalTerminal(source)
+		return
+	}
+	if source.target.Kind == "serial" {
+		a.openSerialDialog()
 		return
 	}
 	if source.target.Kind == "docker-terminal" {

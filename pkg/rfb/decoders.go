@@ -1,6 +1,7 @@
 package rfb
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
@@ -62,17 +63,11 @@ func (c *Client) decodeRaw(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 	if w == 0 || h == 0 {
 		return nil
 	}
-	rowBytes := w * 4
-	if cap(c.scratch) < rowBytes {
-		c.scratch = make([]byte, rowBytes)
-	}
-	row := c.scratch[:rowBytes]
 	for dy := 0; dy < h; dy++ {
-		if _, err := io.ReadFull(r, row); err != nil {
+		dst := fb.Pix[(y+dy)*fb.Stride+x*4 : (y+dy)*fb.Stride+(x+w)*4]
+		if _, err := io.ReadFull(r, dst); err != nil {
 			return err
 		}
-		dst := fb.Pix[(y+dy)*fb.Stride+x*4 : (y+dy)*fb.Stride+(x+w)*4]
-		copy(dst, row)
 		for i := 3; i < len(dst); i += 4 {
 			dst[i] = 0xff
 		}
@@ -206,55 +201,104 @@ func (c *Client) decodeHextile(r io.Reader, fb *image.RGBA, x, y, w, h int) erro
 	return nil
 }
 
+const (
+	maxRFBDesktopDim        = 8192
+	maxPersistentZlibBuffer = 32 << 20
+	maxTightImagePixels     = 32_000_000
+)
+
 // persistentZlib feeds discrete RFB compressed chunks into a single persistent
 // zlib stream (used by Zlib, ZRLE, and Tight streams 0..3).
 type persistentZlib struct {
-	buf bytes.Buffer
-	zr  io.ReadCloser
+	buf       bytes.Buffer
+	zr        io.ReadCloser
+	br        *bufio.Reader
+	needReset bool
+}
+
+func (z *persistentZlib) appendChunk(chunk []byte) error {
+	if z.buf.Len()+len(chunk) > maxPersistentZlibBuffer {
+		return fmt.Errorf("zlib 缓冲区溢出 (%d 字节)", z.buf.Len()+len(chunk))
+	}
+	z.buf.Write(chunk)
+	return nil
 }
 
 func (z *persistentZlib) reset() {
-	if z.zr != nil {
-		_ = z.zr.Close()
-		z.zr = nil
-	}
 	z.buf.Reset()
+	if z.zr != nil {
+		z.needReset = true
+	}
+	if z.br != nil {
+		z.br.Reset(nil)
+	}
 }
 
-func (z *persistentZlib) decompress(chunk []byte, want int) ([]byte, error) {
-	z.buf.Write(chunk)
+func (z *persistentZlib) ensureReader() error {
 	if z.zr == nil {
 		r, err := zlib.NewReader(&z.buf)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		z.zr = r
+		z.needReset = false
+		if z.br != nil {
+			z.br.Reset(z.zr)
+		}
+		return nil
 	}
-	if want >= 0 {
-		out := make([]byte, want)
-		if _, err := io.ReadFull(z.zr, out); err != nil {
-			return nil, err
+	if z.needReset {
+		if res, ok := z.zr.(zlib.Resetter); ok {
+			if err := res.Reset(&z.buf, nil); err != nil {
+				return err
+			}
+			z.needReset = false
+			if z.br != nil {
+				z.br.Reset(z.zr)
+			}
+			return nil
 		}
-		return out, nil
-	}
-	var out bytes.Buffer
-	var tmp [8192]byte
-	for {
-		n, err := z.zr.Read(tmp[:])
-		if n > 0 {
-			out.Write(tmp[:n])
-		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			break
-		}
+		_ = z.zr.Close()
+		r, err := zlib.NewReader(&z.buf)
 		if err != nil {
-			return nil, err
+			z.zr = nil
+			return err
 		}
-		if z.buf.Len() == 0 && n == 0 {
-			break
+		z.zr = r
+		z.needReset = false
+		if z.br != nil {
+			z.br.Reset(z.zr)
 		}
 	}
-	return out.Bytes(), nil
+	return nil
+}
+
+func (z *persistentZlib) bufferedReader() (*bufio.Reader, error) {
+	if err := z.ensureReader(); err != nil {
+		return nil, err
+	}
+	if z.br == nil {
+		z.br = bufio.NewReaderSize(z.zr, 16*1024)
+	}
+	return z.br, nil
+}
+
+func (z *persistentZlib) decompressInto(chunk []byte, dst []byte) error {
+	if err := z.appendChunk(chunk); err != nil {
+		return err
+	}
+	if err := z.ensureReader(); err != nil {
+		return err
+	}
+	_, err := io.ReadFull(z.zr, dst)
+	return err
+}
+
+func ensureSlice(s []byte, n int) []byte {
+	if cap(s) < n {
+		return make([]byte, n)
+	}
+	return s[:n]
 }
 
 func (c *Client) decodeZlib(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
@@ -265,18 +309,32 @@ func (c *Client) decodeZlib(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 	if err := binary.Read(r, binary.BigEndian, &length); err != nil {
 		return err
 	}
-	if length > 64<<20 {
+	maxAllowed := uint64(w)*uint64(h)*4 + (64 << 10)
+	if maxAllowed > maxPersistentZlibBuffer {
+		maxAllowed = maxPersistentZlibBuffer
+	}
+	if uint64(length) > maxAllowed {
 		return fmt.Errorf("Zlib 矩形过大: %d", length)
 	}
-	compressed := make([]byte, length)
-	if _, err := io.ReadFull(r, compressed); err != nil {
+	c.compScratch = ensureSlice(c.compScratch, int(length))
+	if _, err := io.ReadFull(r, c.compScratch); err != nil {
 		return err
 	}
-	raw, err := c.zlibStream.decompress(compressed, w*h*4)
-	if err != nil {
+	want := w * h * 4
+	c.decompScratch = ensureSlice(c.decompScratch, want)
+	if err := c.zlibStream.decompressInto(c.compScratch, c.decompScratch); err != nil {
 		return fmt.Errorf("Zlib 解压失败: %w", err)
 	}
-	return c.decodeRaw(bytes.NewReader(raw), fb, x, y, w, h)
+	rowBytes := w * 4
+	for dy := 0; dy < h; dy++ {
+		src := c.decompScratch[dy*rowBytes : (dy+1)*rowBytes]
+		dst := fb.Pix[(y+dy)*fb.Stride+x*4 : (y+dy)*fb.Stride+(x+w)*4]
+		copy(dst, src)
+		for i := 3; i < len(dst); i += 4 {
+			dst[i] = 0xff
+		}
+	}
+	return nil
 }
 
 func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
@@ -287,42 +345,36 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 	if err := binary.Read(r, binary.BigEndian, &length); err != nil {
 		return err
 	}
-	if length > 64<<20 {
+	maxAllowed := uint64(w)*uint64(h)*4 + (64 << 10)
+	if maxAllowed > maxPersistentZlibBuffer {
+		maxAllowed = maxPersistentZlibBuffer
+	}
+	if uint64(length) > maxAllowed {
 		return fmt.Errorf("ZRLE 矩形过大: %d", length)
 	}
-	compressed := make([]byte, length)
-	if _, err := io.ReadFull(r, compressed); err != nil {
+	c.compScratch = ensureSlice(c.compScratch, int(length))
+	if _, err := io.ReadFull(r, c.compScratch); err != nil {
 		return err
 	}
-	c.zrleStream.buf.Write(compressed)
-	if c.zrleStream.zr == nil {
-		zr, err := zlib.NewReader(&c.zrleStream.buf)
-		if err != nil {
-			return fmt.Errorf("ZRLE 初始化 zlib 失败: %w", err)
-		}
-		c.zrleStream.zr = zr
+	if err := c.zrleStream.appendChunk(c.compScratch); err != nil {
+		return fmt.Errorf("ZRLE 缓冲溢出: %w", err)
 	}
-	zr := c.zrleStream.zr
+	br, err := c.zrleStream.bufferedReader()
+	if err != nil {
+		return fmt.Errorf("ZRLE 初始化 zlib 失败: %w", err)
+	}
 
-	// Canonical pixel format has 32bpp, depth 24, RGB shifts 0,8,16 => CPIXEL is 3 bytes (R,G,B).
 	readCPixel := func() (byte, byte, byte, error) {
 		var p [3]byte
-		if _, err := io.ReadFull(zr, p[:]); err != nil {
+		if _, err := io.ReadFull(br, p[:]); err != nil {
 			return 0, 0, 0, err
 		}
 		return p[0], p[1], p[2], nil
 	}
-	readByte := func() (byte, error) {
-		var b [1]byte
-		if _, err := io.ReadFull(zr, b[:]); err != nil {
-			return 0, err
-		}
-		return b[0], nil
-	}
 	readRunLen := func() (int, error) {
 		total := 1
 		for {
-			b, err := readByte()
+			b, err := br.ReadByte()
 			if err != nil {
 				return 0, err
 			}
@@ -334,25 +386,32 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 	}
 
 	var palette [128][3]byte
+	var rawTile [64 * 64 * 3]byte
+	var rawPal [128 * 3]byte
 	for ty := y; ty < y+h; ty += 64 {
 		th := min(64, y+h-ty)
 		for tx := x; tx < x+w; tx += 64 {
 			tw := min(64, x+w-tx)
-			sub, err := readByte()
+			sub, err := br.ReadByte()
 			if err != nil {
 				return fmt.Errorf("ZRLE 读取子编码失败: %w", err)
 			}
 			switch {
-			case sub == 0: // Raw
+			case sub == 0: // Raw (single bulk read per tile)
+				need := tw * th * 3
+				if _, err := io.ReadFull(br, rawTile[:need]); err != nil {
+					return err
+				}
+				srcIdx := 0
 				for dy := 0; dy < th; dy++ {
-					rowOff := (ty+dy)*fb.Stride + tx*4
+					off := (ty+dy)*fb.Stride + tx*4
 					for dx := 0; dx < tw; dx++ {
-						rr, gg, bb, err := readCPixel()
-						if err != nil {
-							return err
-						}
-						off := rowOff + dx*4
-						fb.Pix[off], fb.Pix[off+1], fb.Pix[off+2], fb.Pix[off+3] = rr, gg, bb, 0xff
+						fb.Pix[off] = rawTile[srcIdx]
+						fb.Pix[off+1] = rawTile[srcIdx+1]
+						fb.Pix[off+2] = rawTile[srcIdx+2]
+						fb.Pix[off+3] = 0xff
+						off += 4
+						srcIdx += 3
 					}
 				}
 			case sub == 1: // Solid
@@ -363,12 +422,11 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 				fillRGBARect(fb, tx, ty, tw, th, rr, gg, bb)
 			case sub >= 2 && sub <= 16: // Packed palette
 				palSize := int(sub)
+				if _, err := io.ReadFull(br, rawPal[:palSize*3]); err != nil {
+					return err
+				}
 				for i := 0; i < palSize; i++ {
-					rr, gg, bb, err := readCPixel()
-					if err != nil {
-						return err
-					}
-					palette[i] = [3]byte{rr, gg, bb}
+					palette[i] = [3]byte{rawPal[i*3], rawPal[i*3+1], rawPal[i*3+2]}
 				}
 				bitsPerIdx := 4
 				if palSize == 2 {
@@ -384,7 +442,7 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 					for dx := 0; dx < tw; dx++ {
 						if bitsLeft == 0 {
 							var err error
-							cur, err = readByte()
+							cur, err = br.ReadByte()
 							if err != nil {
 								return err
 							}
@@ -400,9 +458,10 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 						fb.Pix[off], fb.Pix[off+1], fb.Pix[off+2], fb.Pix[off+3] = col[0], col[1], col[2], 0xff
 					}
 				}
-			case sub == 128: // Plain RLE
+			case sub == 128: // Plain RLE (no per-pixel div/mod)
 				total := tw * th
-				pos := 0
+				pos, dx, dy := 0, 0, 0
+				rowOff := ty*fb.Stride + tx*4
 				for pos < total {
 					rr, gg, bb, err := readCPixel()
 					if err != nil {
@@ -415,27 +474,32 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 					if pos+run > total {
 						return errors.New("ZRLE RLE 长度越界")
 					}
-					for k := 0; k < run; k++ {
-						dy := pos / tw
-						dx := pos % tw
-						off := (ty+dy)*fb.Stride + (tx+dx)*4
+					pos += run
+					for run > 0 {
+						off := rowOff + dx*4
 						fb.Pix[off], fb.Pix[off+1], fb.Pix[off+2], fb.Pix[off+3] = rr, gg, bb, 0xff
-						pos++
+						dx++
+						if dx == tw {
+							dx = 0
+							dy++
+							rowOff = (ty+dy)*fb.Stride + tx*4
+						}
+						run--
 					}
 				}
-			case sub >= 130: // Palette RLE
+			case sub >= 130: // Palette RLE (bulk palette read, no per-pixel div/mod)
 				palSize := int(sub - 128)
+				if _, err := io.ReadFull(br, rawPal[:palSize*3]); err != nil {
+					return err
+				}
 				for i := 0; i < palSize; i++ {
-					rr, gg, bb, err := readCPixel()
-					if err != nil {
-						return err
-					}
-					palette[i] = [3]byte{rr, gg, bb}
+					palette[i] = [3]byte{rawPal[i*3], rawPal[i*3+1], rawPal[i*3+2]}
 				}
 				total := tw * th
-				pos := 0
+				pos, dx, dy := 0, 0, 0
+				rowOff := ty*fb.Stride + tx*4
 				for pos < total {
-					b, err := readByte()
+					b, err := br.ReadByte()
 					if err != nil {
 						return err
 					}
@@ -453,13 +517,18 @@ func (c *Client) decodeZRLE(r io.Reader, fb *image.RGBA, x, y, w, h int) error {
 					if pos+run > total {
 						return errors.New("ZRLE 调色板 RLE 长度越界")
 					}
+					pos += run
 					col := palette[idx]
-					for k := 0; k < run; k++ {
-						dy := pos / tw
-						dx := pos % tw
-						off := (ty+dy)*fb.Stride + (tx+dx)*4
+					for run > 0 {
+						off := rowOff + dx*4
 						fb.Pix[off], fb.Pix[off+1], fb.Pix[off+2], fb.Pix[off+3] = col[0], col[1], col[2], 0xff
-						pos++
+						dx++
+						if dx == tw {
+							dx = 0
+							dy++
+							rowOff = (ty+dy)*fb.Stride + tx*4
+						}
+						run--
 					}
 				}
 			default:
@@ -521,11 +590,18 @@ func (c *Client) decodeTight(r io.Reader, fb *image.RGBA, x, y, w, h int, allowP
 		if err != nil {
 			return err
 		}
-		data := make([]byte, length)
-		if _, err := io.ReadFull(r, data); err != nil {
+		c.compScratch = ensureSlice(c.compScratch, length)
+		if _, err := io.ReadFull(r, c.compScratch); err != nil {
 			return err
 		}
-		img, err := jpeg.Decode(bytes.NewReader(data))
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(c.compScratch))
+		if err != nil {
+			return fmt.Errorf("Tight JPEG 头无效: %w", err)
+		}
+		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > w || cfg.Height > h || int64(cfg.Width)*int64(cfg.Height) > maxTightImagePixels {
+			return fmt.Errorf("Tight JPEG 尺寸越界: %dx%d (矩形 %dx%d)", cfg.Width, cfg.Height, w, h)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(c.compScratch))
 		if err != nil {
 			return fmt.Errorf("Tight JPEG 解码失败: %w", err)
 		}
@@ -539,11 +615,18 @@ func (c *Client) decodeTight(r io.Reader, fb *image.RGBA, x, y, w, h int, allowP
 		if err != nil {
 			return err
 		}
-		data := make([]byte, length)
-		if _, err := io.ReadFull(r, data); err != nil {
+		c.compScratch = ensureSlice(c.compScratch, length)
+		if _, err := io.ReadFull(r, c.compScratch); err != nil {
 			return err
 		}
-		img, err := png.Decode(bytes.NewReader(data))
+		cfg, err := png.DecodeConfig(bytes.NewReader(c.compScratch))
+		if err != nil {
+			return fmt.Errorf("Tight PNG 头无效: %w", err)
+		}
+		if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > w || cfg.Height > h || int64(cfg.Width)*int64(cfg.Height) > maxTightImagePixels {
+			return fmt.Errorf("Tight PNG 尺寸越界: %dx%d (矩形 %dx%d)", cfg.Width, cfg.Height, w, h)
+		}
+		img, err := png.Decode(bytes.NewReader(c.compScratch))
 		if err != nil {
 			return fmt.Errorf("Tight PNG 解码失败: %w", err)
 		}
@@ -566,6 +649,7 @@ func (c *Client) decodeTight(r io.Reader, fb *image.RGBA, x, y, w, h int, allowP
 	}
 
 	var palette [256][3]byte
+	var rawPal [256 * 3]byte
 	palSize := 0
 	rowBytes := w * 3
 	switch filterID {
@@ -577,8 +661,7 @@ func (c *Client) decodeTight(r io.Reader, fb *image.RGBA, x, y, w, h int, allowP
 			return err
 		}
 		palSize = int(pBuf[0]) + 1
-		rawPal := make([]byte, palSize*3)
-		if _, err := io.ReadFull(r, rawPal); err != nil {
+		if _, err := io.ReadFull(r, rawPal[:palSize*3]); err != nil {
 			return err
 		}
 		for i := 0; i < palSize; i++ {
@@ -596,9 +679,9 @@ func (c *Client) decodeTight(r io.Reader, fb *image.RGBA, x, y, w, h int, allowP
 	}
 
 	uncompressedLen := rowBytes * h
-	var payload []byte
+	c.decompScratch = ensureSlice(c.decompScratch, uncompressedLen)
+	payload := c.decompScratch
 	if uncompressedLen < 12 {
-		payload = make([]byte, uncompressedLen)
 		if _, err := io.ReadFull(r, payload); err != nil {
 			return err
 		}
@@ -607,98 +690,129 @@ func (c *Client) decodeTight(r io.Reader, fb *image.RGBA, x, y, w, h int, allowP
 		if err != nil {
 			return err
 		}
-		compData := make([]byte, compLen)
-		if _, err := io.ReadFull(r, compData); err != nil {
+		c.compScratch = ensureSlice(c.compScratch, compLen)
+		if _, err := io.ReadFull(r, c.compScratch); err != nil {
 			return err
 		}
-		payload, err = c.tightStreams[streamID].decompress(compData, uncompressedLen)
-		if err != nil {
+		if err := c.tightStreams[streamID].decompressInto(c.compScratch, payload); err != nil {
 			return fmt.Errorf("Tight zlib 解压失败: %w", err)
 		}
 	}
 
+	pix := fb.Pix
+	stride := fb.Stride
 	switch filterID {
 	case 0: // CopyFilter
 		for dy := 0; dy < h; dy++ {
 			srcRow := payload[dy*rowBytes:]
-			dstOff := (y+dy)*fb.Stride + x*4
+			dstOff := (y+dy)*stride + x*4
 			for dx := 0; dx < w; dx++ {
-				fb.Pix[dstOff+dx*4] = srcRow[dx*3]
-				fb.Pix[dstOff+dx*4+1] = srcRow[dx*3+1]
-				fb.Pix[dstOff+dx*4+2] = srcRow[dx*3+2]
-				fb.Pix[dstOff+dx*4+3] = 0xff
+				s := dx * 3
+				pix[dstOff] = srcRow[s]
+				pix[dstOff+1] = srcRow[s+1]
+				pix[dstOff+2] = srcRow[s+2]
+				pix[dstOff+3] = 0xff
+				dstOff += 4
 			}
 		}
 	case 1: // PaletteFilter
-		for dy := 0; dy < h; dy++ {
-			srcRow := payload[dy*rowBytes:]
-			dstOff := (y+dy)*fb.Stride + x*4
-			if palSize <= 2 {
-				for dx := 0; dx < w; dx++ {
-					idx := (srcRow[dx/8] >> uint(7-(dx%8))) & 1
-					col := palette[idx]
-					fb.Pix[dstOff+dx*4], fb.Pix[dstOff+dx*4+1], fb.Pix[dstOff+dx*4+2], fb.Pix[dstOff+dx*4+3] = col[0], col[1], col[2], 0xff
+		if palSize <= 2 {
+			c0, c1 := palette[0], palette[1]
+			for dy := 0; dy < h; dy++ {
+				srcRow := payload[dy*rowBytes:]
+				dstOff := (y+dy)*stride + x*4
+				dx := 0
+				for bIdx := 0; dx < w; bIdx++ {
+					b := srcRow[bIdx]
+					limit := min(8, w-dx)
+					for bit := 0; bit < limit; bit++ {
+						if (b & (0x80 >> uint(bit))) != 0 {
+							pix[dstOff], pix[dstOff+1], pix[dstOff+2], pix[dstOff+3] = c1[0], c1[1], c1[2], 0xff
+						} else {
+							pix[dstOff], pix[dstOff+1], pix[dstOff+2], pix[dstOff+3] = c0[0], c0[1], c0[2], 0xff
+						}
+						dstOff += 4
+					}
+					dx += limit
 				}
-			} else {
+			}
+		} else {
+			for dy := 0; dy < h; dy++ {
+				srcRow := payload[dy*rowBytes:]
+				dstOff := (y+dy)*stride + x*4
 				for dx := 0; dx < w; dx++ {
 					idx := int(srcRow[dx])
 					if idx >= palSize {
 						idx = 0
 					}
 					col := palette[idx]
-					fb.Pix[dstOff+dx*4], fb.Pix[dstOff+dx*4+1], fb.Pix[dstOff+dx*4+2], fb.Pix[dstOff+dx*4+3] = col[0], col[1], col[2], 0xff
+					pix[dstOff], pix[dstOff+1], pix[dstOff+2], pix[dstOff+3] = col[0], col[1], col[2], 0xff
+					dstOff += 4
 				}
 			}
 		}
-	case 2: // GradientFilter
-		prevRow := make([]int, w*3)
-		curRow := make([]int, w*3)
-		for dy := 0; dy < h; dy++ {
-			srcRow := payload[dy*rowBytes:]
-			dstOff := (y+dy)*fb.Stride + x*4
-			for dx := 0; dx < w; dx++ {
-				for ch := 0; ch < 3; ch++ {
-					est := 0
-					if dy == 0 && dx == 0 {
-						est = 0
-					} else if dy == 0 {
-						est = curRow[(dx-1)*3+ch]
-					} else if dx == 0 {
-						est = prevRow[dx*3+ch]
-					} else {
-						est = curRow[(dx-1)*3+ch] + prevRow[dx*3+ch] - prevRow[(dx-1)*3+ch]
+	case 2: // GradientFilter (zero-alloc: reads neighbors directly from fb.Pix)
+		if w > 0 && h > 0 {
+			// First row (dy == 0)
+			srcRow := payload[:rowBytes]
+			dstOff := y*stride + x*4
+			pix[dstOff] = srcRow[0]
+			pix[dstOff+1] = srcRow[1]
+			pix[dstOff+2] = srcRow[2]
+			pix[dstOff+3] = 0xff
+			for dx := 1; dx < w; dx++ {
+				s := dx * 3
+				d := dstOff + dx*4
+				pix[d] = byte(int(pix[d-4]) + int(srcRow[s]))
+				pix[d+1] = byte(int(pix[d-3]) + int(srcRow[s+1]))
+				pix[d+2] = byte(int(pix[d-2]) + int(srcRow[s+2]))
+				pix[d+3] = 0xff
+			}
+			// Subsequent rows (dy >= 1)
+			for dy := 1; dy < h; dy++ {
+				srcRow = payload[dy*rowBytes:]
+				dstOff = (y+dy)*stride + x*4
+				upOff := (y+dy-1)*stride + x*4
+				// First column (dx == 0): predict from pixel above
+				pix[dstOff] = byte(int(pix[upOff]) + int(srcRow[0]))
+				pix[dstOff+1] = byte(int(pix[upOff+1]) + int(srcRow[1]))
+				pix[dstOff+2] = byte(int(pix[upOff+2]) + int(srcRow[2]))
+				pix[dstOff+3] = 0xff
+				// Interior pixels (dx >= 1): branchless clamp(left + up - upLeft)
+				for dx := 1; dx < w; dx++ {
+					s := dx * 3
+					d := dstOff + dx*4
+					u := upOff + dx*4
+					for ch := 0; ch < 3; ch++ {
+						est := int(pix[d-4+ch]) + int(pix[u+ch]) - int(pix[u-4+ch])
 						if est < 0 {
 							est = 0
 						} else if est > 255 {
 							est = 255
 						}
+						pix[d+ch] = byte(est + int(srcRow[s+ch]))
 					}
-					val := (est + int(srcRow[dx*3+ch])) & 0xff
-					curRow[dx*3+ch] = val
+					pix[d+3] = 0xff
 				}
-				fb.Pix[dstOff+dx*4] = byte(curRow[dx*3])
-				fb.Pix[dstOff+dx*4+1] = byte(curRow[dx*3+1])
-				fb.Pix[dstOff+dx*4+2] = byte(curRow[dx*3+2])
-				fb.Pix[dstOff+dx*4+3] = 0xff
 			}
-			prevRow, curRow = curRow, prevRow
 		}
 	}
 	return nil
 }
 
-func decodeCursor(r io.Reader, hotX, hotY, w, h int) (CursorShape, error) {
+func (c *Client) decodeCursor(r io.Reader, hotX, hotY, w, h int) (CursorShape, error) {
 	if w < 0 || h < 0 || w > 512 || h > 512 {
 		return CursorShape{}, fmt.Errorf("光标尺寸异常: %dx%d", w, h)
 	}
 	pixelBytes := w * h * 4
 	maskRow := (w + 7) / 8
 	maskBytes := maskRow * h
-	pixels := make([]byte, pixelBytes)
+	c.cursorScratch = ensureSlice(c.cursorScratch, pixelBytes+maskBytes)
+	pixels := c.cursorScratch[:pixelBytes]
 	if _, err := io.ReadFull(r, pixels); err != nil {
 		return CursorShape{}, err
 	}
-	mask := make([]byte, maskBytes)
+	mask := c.cursorScratch[pixelBytes : pixelBytes+maskBytes]
 	if _, err := io.ReadFull(r, mask); err != nil {
 		return CursorShape{}, err
 	}

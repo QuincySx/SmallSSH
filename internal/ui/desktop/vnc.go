@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -28,9 +29,42 @@ type vncRun struct {
 	tab           *workspaceToolTab
 	ctx           context.Context
 	cancel        context.CancelFunc
+	winMu         sync.Mutex
 	window        toolsWindow
 	fullscreenOff func()
 	wasFullscreen bool
+}
+
+func (r *vncRun) setWindow(w toolsWindow) toolsWindow {
+	r.winMu.Lock()
+	prev := r.window
+	r.window = w
+	r.winMu.Unlock()
+	return prev
+}
+
+func (r *vncRun) invalidateHost(a *app) {
+	if a.win == nil {
+		if a.dispatch != nil {
+			a.postUI(func() {
+				r.winMu.Lock()
+				w := r.window
+				r.winMu.Unlock()
+				if w != nil {
+					w.Invalidate()
+				}
+			})
+		}
+		return
+	}
+	r.winMu.Lock()
+	w := r.window
+	r.winMu.Unlock()
+	if w != nil {
+		w.Invalidate()
+		return
+	}
+	a.win.Invalidate()
 }
 
 type vncManager struct {
@@ -215,7 +249,7 @@ func (a *app) startVNC() {
 			return
 		}
 	}
-	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), state.host, connectcfg.RouteSelection{}))
+	ctx, cancel := context.WithCancel(client.WithAuthChallenge(client.WithRoute(a.operationContext(), state.host, connectcfg.RouteSelection{}), a.promptSSHAuthChallenge(state.host)))
 	run := &vncRun{ctx: ctx, cancel: cancel, host: state.host}
 	state.pending, state.message = run, ""
 	gen, cli, host, viewOnly, mode := a.epoch.Load(), a.client, state.host, state.viewOnly, state.mode
@@ -269,10 +303,10 @@ func (a *app) startVNC() {
 					return
 				}
 			} else if factory != nil {
-				run.window = factory(mygo.WindowOptions{
+				run.setWindow(factory(mygo.WindowOptions{
 					Title: name, Parent: a.win, Content: ui.View(viewer.View),
 					Width: 1100, Height: 760, MinWidth: 640, MinHeight: 360, Hidden: true,
-				}, func() { a.stopVNC(run) })
+				}, func() { a.stopVNC(run) }))
 			}
 			a.vnc.pending = nil
 			if run.window == nil && run.tab == nil {
@@ -376,8 +410,7 @@ func (a *app) stopVNC(run *vncRun) {
 		a.closeWorkspaceTab(workspaceTab{tool: tab})
 	}
 	a.vnc.runs = slices.DeleteFunc(a.vnc.runs, func(other *vncRun) bool { return other == run })
-	window := run.window
-	run.window = nil
+	window := run.setWindow(nil)
 	if window != nil {
 		window.Hide()
 		window.Update(window.Close)

@@ -185,6 +185,25 @@ type Stream struct {
 	once          sync.Once
 }
 
+type authChallengeContextKey struct{}
+
+// AuthChallengeHandler prompts the live owner for transient SSH keyboard-interactive
+// (MFA / OTP) responses during handshake. Answers must never be persisted.
+type AuthChallengeHandler func(ctx context.Context, challenge sshdata.AuthChallenge) ([]string, error)
+
+// WithAuthChallenge attaches an interactive MFA/OTP challenge callback to ctx.
+func WithAuthChallenge(ctx context.Context, fn AuthChallengeHandler) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, authChallengeContextKey{}, fn)
+}
+
+func authChallengeFromContext(ctx context.Context) AuthChallengeHandler {
+	fn, _ := ctx.Value(authChallengeContextKey{}).(AuthChallengeHandler)
+	return fn
+}
+
 func (c Client) Start(ctx context.Context, id, ticket string, cols, rows int) (*Stream, error) {
 	h := c.channel(id, ticket)
 	if h == nil {
@@ -219,16 +238,43 @@ func (c Client) Start(ctx context.Context, id, ticket string, cols, rows int) (*
 		return nil, e
 	}
 	var r protocol.Message
-	if e = w.Receive(&r); e != nil || r.Action != "ready" {
-		stop()
-		h.close()
-		if e == nil {
+	for {
+		r = protocol.Message{}
+		if e = w.Receive(&r); e != nil {
+			stop()
+			h.close()
+			return nil, e
+		}
+		if r.Action == "auth-challenge" && r.AuthChallenge != nil {
+			handler := authChallengeFromContext(ctx)
+			if handler == nil {
+				stop()
+				h.close()
+				return nil, errors.New("服务器要求交互式验证（MFA / 动态验证码），请在桌面端交互连接")
+			}
+			answers, err := handler(ctx, *r.AuthChallenge)
+			if err != nil {
+				stop()
+				h.close()
+				return nil, err
+			}
+			if e = w.Send(protocol.Message{Action: "auth-response", AuthAnswers: answers}); e != nil {
+				stop()
+				h.close()
+				return nil, e
+			}
+			continue
+		}
+		if r.Action != "ready" {
+			stop()
+			h.close()
 			e = responseError(r)
 			if e == nil {
 				e = errors.New("代理未准备好执行操作")
 			}
+			return nil, e
 		}
-		return nil, e
+		break
 	}
 	return &Stream{wire: w, stop: func() bool { stopped := stop(); h.close(); return stopped }, Meta: r.Transfer, RequestID: id, ListenAddress: r.ListenAddress}, nil
 }

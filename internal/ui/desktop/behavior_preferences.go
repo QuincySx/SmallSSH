@@ -22,7 +22,11 @@ type behaviorPreferences struct {
 	SessionIdleMinutes int    `json:"sessionIdleMinutes"`
 	// QuickUnlock keeps a system-verification envelope in the local service's
 	// memory after a password unlock; missing means on.
-	QuickUnlock *bool `json:"quickUnlock,omitempty"`
+	QuickUnlock           *bool  `json:"quickUnlock,omitempty"`
+	TerminalAutoReconnect bool   `json:"terminalAutoReconnect,omitempty"`
+	TerminalCopyOnSelect  bool   `json:"terminalCopyOnSelect,omitempty"`
+	TerminalOSC52Write    bool   `json:"terminalOSC52Write,omitempty"`
+	TerminalOSC52Read     string `json:"terminalOSC52Read,omitempty"`
 }
 
 func behaviorEnabled(value *bool) bool { return value == nil || *value }
@@ -83,6 +87,9 @@ func (a *app) loadBehavior() {
 	if p.BackgroundMode != "application" {
 		p.BackgroundMode = "off"
 	}
+	if p.TerminalOSC52Read != "ask" {
+		p.TerminalOSC52Read = "deny"
+	}
 	p.IdleLockMinutes = behaviorMinutes(p.IdleLockMinutes, false)
 	p.SessionIdleMinutes = behaviorMinutes(p.SessionIdleMinutes, true)
 	a.behavior = p
@@ -93,6 +100,9 @@ func (a *app) applyBehaviorPreferences(next behaviorPreferences) error {
 		return errors.New("empty preferences directory")
 	}
 	next.Version = 1
+	if next.TerminalOSC52Read != "ask" {
+		next.TerminalOSC52Read = "deny"
+	}
 	next.IdleLockMinutes = behaviorMinutes(next.IdleLockMinutes, false)
 	next.SessionIdleMinutes = behaviorMinutes(next.SessionIdleMinutes, true)
 	if err := localipc.Prepare(a.dir); err != nil {

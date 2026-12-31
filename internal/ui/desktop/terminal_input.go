@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"runtime"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
 	"sshclient/internal/core/approval"
 )
 
@@ -47,17 +49,45 @@ func (a *app) newWorkspaceTerminal(s *session, conn io.ReadWriteCloser) (*termin
 	var direct bool
 	term, err = terminal.New(terminal.Options{
 		Conn: conn, Theme: light, DarkTheme: dark, Padding: workspaceTerminalPadding(),
-		Scrollback: 32 << 20, OptionAsAlt: true,
-		ClipboardRead: terminal.ClipboardDeny, NoClipboardWrite: true,
+		ShellIntegration: conn == nil,
+		Scrollback:       32 << 20, OptionAsAlt: true,
+		CopyOnSelect:     a.terminalCopyOnSelect(),
+		ClipboardRead:    a.terminalClipboardRead(),
+		NoClipboardWrite: !a.behavior.TerminalOSC52Write,
+		OnSearch: func(st terminal.SearchStatus) {
+			if s.term == term {
+				s.searchStatus = st
+				a.invalidateWindows()
+			}
+		},
+		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
+			if !a.online || s.term != term || !a.hasSession(s) {
+				return false
+			}
+			if key == ui.KeyF {
+				if (runtime.GOOS == "darwin" && mods == ui.Super) || (runtime.GOOS != "darwin" && mods == ui.Ctrl|ui.Shift) {
+					a.openTerminalSearch(s)
+					return true
+				}
+			}
+			if key == ui.KeyEscape && mods == 0 && s.searchOpen {
+				a.closeTerminalSearch(s)
+				return true
+			}
+			a.broadcastKey(s, mods, key)
+			return false
+		},
 		OnPaste: func(data transfer.Data) bool {
 			if !a.online || s.closed || s.term != term || !a.hasSession(s) {
 				return true
 			}
+			text, _ := data.Read(transfer.Text)
 			if direct {
+				a.broadcastPaste(s, string(text))
 				return false
 			}
-			text, _ := data.Read(transfer.Text)
 			if !bytes.ContainsAny(text, "\r\n") || handlesMultilinePaste(term.Snapshot()) {
+				a.broadcastPaste(s, string(text))
 				return false
 			}
 			a.reviewTerminalPaste(s, text, func(remember bool) { direct = remember })
@@ -114,6 +144,7 @@ func (a *app) reviewTerminalPaste(s *session, text []byte, remember func(bool)) 
 		remember(review.remember)
 		// Paste the exact reviewed text through the terminal's current encoder.
 		dest.term.Paste(payload)
+		a.broadcastPaste(s, payload)
 	})
 	a.prompt.paste = review
 	a.prompt.host, a.prompt.detached = dialogHostMain, false

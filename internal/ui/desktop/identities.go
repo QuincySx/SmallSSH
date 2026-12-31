@@ -19,6 +19,7 @@ type identitySettingsState struct {
 	lastAttempt                           time.Time
 	sequence                              uint64
 	cancel                                context.CancelFunc
+	deploy                                keyDeployState
 }
 
 type managedConnectionKeys struct {
@@ -259,6 +260,13 @@ func (a *app) identitySettings(c *ui.Context) {
 				if components.Button(c, tr(c, "复制公钥")).Label(tr(c, "复制公钥：") + key.Name).Clicked() {
 					c.WriteClipboard(strings.TrimSpace(key.PublicKey) + " " + key.Name)
 				}
+				if components.Button(c, tr(c, "部署到服务器")).Disabled(s.busy || s.deploy.busy).Label(tr(c, "部署公钥到服务器：") + key.Name).Clicked() {
+					if s.deploy.keyID == key.ID {
+						s.deploy = keyDeployState{}
+					} else {
+						s.deploy = keyDeployState{keyID: key.ID}
+					}
+				}
 				if !usb && key.Authentication != "none" {
 					components.Button(c, tr(c, "限时授权")).Disabled(s.busy).Label(tr(c, "密钥限时授权：") + key.Name).Menu(func(menu *ui.Menu) {
 						for _, duration := range []struct {
@@ -275,6 +283,7 @@ func (a *app) identitySettings(c *ui.Context) {
 					s.deleting = key.ID
 				}
 			})
+			a.renderKeyDeployPanel(c, key)
 			if s.deleting == key.ID {
 				ui.Text(c, tr(c, "删除后无法恢复。已部署的公钥需从服务器移除。")).FillWidth().FontSize(12)
 				components.ActionGroup(c, ui.End, func() {

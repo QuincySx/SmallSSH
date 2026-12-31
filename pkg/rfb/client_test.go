@@ -739,3 +739,140 @@ func TestDetectRemoteOS(t *testing.T) {
 		t.Fatalf("expected ServerProtoMinor 889, got %d", client.ServerProtoMinor())
 	}
 }
+
+func TestPointerCoalescingAndDirtyCopyAndGradientZeroAlloc(t *testing.T) {
+	// 1. Verify GradientFilter zero-alloc decoder matches exact pixel values.
+	c := &Client{}
+	fb := imageRGBA(4, 4)
+	// Build a 4x4 gradient payload where every residual is (10, 20, 30) -> uncompressed 48 bytes >= 12.
+	var raw [4 * 4 * 3]byte
+	for i := 0; i < len(raw); i += 3 {
+		raw[i], raw[i+1], raw[i+2] = 10, 20, 30
+	}
+	var zb bytes.Buffer
+	zw := zlib.NewWriter(&zb)
+	_, _ = zw.Write(raw[:])
+	_ = zw.Close()
+	var msg bytes.Buffer
+	msg.WriteByte(0x40) // basic, stream 0, read-filter-id=1
+	msg.WriteByte(2)    // GradientFilter
+	msg.WriteByte(byte(zb.Len()))
+	msg.Write(zb.Bytes())
+	if err := c.decodeTight(bytes.NewReader(msg.Bytes()), fb, 0, 0, 4, 4, false); err != nil {
+		t.Fatalf("decodeTight GradientFilter: %v", err)
+	}
+	if got := fb.RGBAAt(0, 0); got != (color.RGBA{10, 20, 30, 255}) {
+		t.Fatalf("gradient (0,0) = %+v", got)
+	}
+	if got := fb.RGBAAt(1, 0); got != (color.RGBA{20, 40, 60, 255}) {
+		t.Fatalf("gradient (1,0) = %+v", got)
+	}
+	if got := fb.RGBAAt(0, 1); got != (color.RGBA{20, 40, 60, 255}) {
+		t.Fatalf("gradient (0,1) = %+v", got)
+	}
+	// (1,1): est = left(20) + up(20) - upLeft(10) = 30; +10 = 40
+	if got := fb.RGBAAt(1, 1); got != (color.RGBA{40, 80, 120, 255}) {
+		t.Fatalf("gradient (1,1) = %+v", got)
+	}
+
+	// 2. Verify live pointer deduplication/coalescing and CopyDirtyFramebuffer.
+	srv := &mockRFBServer{t: t, secType: SecNone, width: 32, height: 32}
+	srv.onReady = func(conn net.Conn) {
+		var out bytes.Buffer
+		out.Write([]byte{srvFramebufferUpdate, 0})
+		_ = binary.Write(&out, binary.BigEndian, uint16(1))
+		writeRectHeader(&out, 4, 4, 4, 4, EncRaw)
+		for i := 0; i < 16; i++ {
+			out.Write([]byte{100, 150, 200, 0})
+		}
+		_, _ = conn.Write(out.Bytes())
+	}
+	addr, stop := srv.start(t)
+	defer stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	frameCh := make(chan image.Rectangle, 4)
+	client, err := Dial(ctx, addr, Config{
+		Shared: true,
+		OnFrame: func(dirty image.Rectangle) {
+			select {
+			case frameCh <- dirty:
+			default:
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("Dial: %v", err)
+	}
+	defer client.Close()
+	select {
+	case <-frameCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for frame")
+	}
+	dst, dirty, ver := client.CopyDirtyFramebuffer(nil, 0)
+	if dirty != image.Rect(0, 0, 32, 32) || ver == 0 || dst.RGBAAt(5, 5) != (color.RGBA{100, 150, 200, 255}) {
+		t.Fatalf("initial CopyDirtyFramebuffer = dirty=%v ver=%d px=%+v", dirty, ver, dst.RGBAAt(5, 5))
+	}
+	// Repeat call at same version must be a zero-work no-op.
+	_, dirty2, ver2 := client.CopyDirtyFramebuffer(dst, ver)
+	if !dirty2.Empty() || ver2 != ver {
+		t.Fatalf("expected empty dirty on unchanged ver, got %v %d", dirty2, ver2)
+	}
+
+	// Burst 100 rapid pointer moves: must coalesce dramatically and deliver final position.
+	for i := 0; i < 100; i++ {
+		_ = client.SendPointer(0, uint16(i), uint16(i))
+	}
+	// Button press must flush immediately in order.
+	_ = client.SendPointer(ButtonLeft, 99, 99)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		srv.mu.Lock()
+		n := len(srv.pointers)
+		var last [3]uint16
+		if n > 0 {
+			last = srv.pointers[n-1]
+		}
+		srv.mu.Unlock()
+		if n > 0 && last == [3]uint16{uint16(ButtonLeft), 99, 99} {
+			if n >= 50 {
+				t.Fatalf("expected pointer coalescing (<50 packets for 101 events), got %d", n)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for coalesced pointer click")
+}
+
+func TestTightPNGRejectsOversizedHeaderAndVeNCryptBlocksPlainByDefault(t *testing.T) {
+	// 1. Craft a minimal PNG signature + IHDR claiming 32768x32768 inside a 1x1 TightPNG rect.
+	var fakePNG bytes.Buffer
+	fakePNG.Write([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'})
+	_ = binary.Write(&fakePNG, binary.BigEndian, uint32(13)) // IHDR length
+	fakePNG.WriteString("IHDR")
+	_ = binary.Write(&fakePNG, binary.BigEndian, uint32(32768)) // width
+	_ = binary.Write(&fakePNG, binary.BigEndian, uint32(32768)) // height
+	fakePNG.Write([]byte{8, 2, 0, 0, 0})                        // depth=8, truecolor
+	fakePNG.Write([]byte{0, 0, 0, 0})                           // CRC placeholder
+
+	var msg bytes.Buffer
+	msg.WriteByte(10 << 4) // TightPNG
+	msg.WriteByte(byte(fakePNG.Len()))
+	msg.Write(fakePNG.Bytes())
+
+	c := &Client{}
+	fb := imageRGBA(4, 4)
+	if err := c.decodeTight(bytes.NewReader(msg.Bytes()), fb, 0, 0, 1, 1, true); err == nil {
+		t.Fatal("expected TightPNG 32768x32768 header bomb to be rejected before decoding")
+	}
+
+	// 2. Unencrypted VeNCryptPlain must not be selected unless explicitly opted in.
+	if _, ok := pickVeNCryptSubtype([]uint32{VeNCryptPlain}, false); ok {
+		t.Fatal("expected VeNCryptPlain to be rejected by default")
+	}
+	if chosen, ok := pickVeNCryptSubtype([]uint32{VeNCryptPlain}, true); !ok || chosen != VeNCryptPlain {
+		t.Fatalf("expected VeNCryptPlain when opted in, got %d %v", chosen, ok)
+	}
+}

@@ -67,6 +67,9 @@ func (a *app) menuGroups() []menuGroup {
 					a.openShellMode(true)
 				}
 			}},
+			{label: "新建本机终端", run: a.openLocalTerminal},
+			{label: "串口终端…", run: a.openSerialDialog},
+			{label: "RDP 远程桌面…", run: func() { a.openRDPDialog(a.selected) }},
 			{label: "编辑当前连接", run: a.editConnection},
 			{label: "SSH 隧道", run: func() { a.openTunnels(a.selected) }},
 			{label: "服务器备注", run: func() { a.openServerNotes(a.selected) }},
@@ -89,6 +92,9 @@ func (a *app) menuGroups() []menuGroup {
 			{label: "显示 / 收起连接侧栏", shortcut: sidebarKey, run: a.toggleSidebar},
 			{label: "上一个标签", shortcut: previousTabKey, run: func() { a.cycleWorkspaceTab(-1) }},
 			{label: "下一个标签", shortcut: nextTabKey, run: func() { a.cycleWorkspaceTab(1) }},
+			{label: "查找终端内容", shortcut: terminalFindKey(), run: func() { a.openTerminalSearch(a.currentTerminal()) }},
+			{label: "tmux 会话…", run: func() { a.openTmuxPicker(a.currentTerminal()) }},
+			{label: "多终端同步广播", run: a.toggleBroadcastAll},
 			{label: "新建终端到另一组", run: func() { a.newSplitTerminal(a.currentTerminal()) }},
 			{label: "合并全部终端分组", run: a.mergeTerminalViews},
 			{label: "显示 / 收起工具面板", shortcut: "CmdOrCtrl+Shift+J", run: func() { a.page = 1; a.setToolsHidden(!a.toolsHidden) }},

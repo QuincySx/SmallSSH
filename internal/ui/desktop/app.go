@@ -47,11 +47,22 @@ type session struct {
 	monitorStatus      string
 	// monitorActive mirrors what the broker was last told: whether this
 	// session's server status is on screen.
-	monitorActive bool
-	monitor       *monitorSender
-	closed        bool
-	management    *serverManagementUI
-	target        approval.Operation
+	monitorActive        bool
+	monitor              *monitorSender
+	closed               bool
+	management           *serverManagementUI
+	target               approval.Operation
+	searchOpen           bool
+	searchQuery          string
+	searchLastSent       string
+	searchFocus          bool
+	searchStatus         terminal.SearchStatus
+	autoReconnectCancel  context.CancelFunc
+	autoReconnectNext    time.Time
+	autoReconnectAttempt int
+	autoReconnectBusy    bool
+	autoReconnectStopped bool
+	autoReconnectError   string
 }
 type terminalOpenRequest struct {
 	group   *terminalGroup
@@ -111,6 +122,7 @@ func RunWithOptions(dir string, opts Options) error {
 	a.dock = toolCommands
 	a.loadLayout()
 	a.loadBehavior()
+	a.loadTemplateVariables()
 	a.transfers = transfer.New(dir)
 	a.create = !vault.Exists(dir)
 	a.ctx, a.cancel = context.WithCancel(context.Background())
@@ -221,6 +233,7 @@ func (a *app) refreshLanguage() {
 func (a *app) shutdown() {
 	setNativeCursorHidden(false)
 	a.closeVNCs()
+	a.closeAllRDPRuns()
 	a.closeTunnels()
 	a.destroyPresence()
 	a.approvalTerms, a.approvalAutoAttempted = nil, nil
@@ -299,6 +312,7 @@ func (a *app) lock() {
 		s.revoke()
 	}
 	a.closeVNCs()
+	a.closeAllRDPRuns()
 	a.closeTunnels()
 	a.cancelEditorRead()
 	a.closeEditorWindow()
@@ -314,6 +328,7 @@ func (a *app) lock() {
 	a.cancelDockerWork()
 	a.closeToolsWindow()
 	a.moveToolDialogsToMain()
+	a.cancelAllAutoReconnects()
 	a.cancelConnecting()
 	if a.sessionCancel != nil {
 		a.sessionCancel()
@@ -454,6 +469,7 @@ func (a *app) unlock() {
 			a.server = s
 			a.client.BrokerKey = s.PublicKeyPin()
 			a.online = true
+			a.loadTemplateVariables()
 			a.page = 1
 			a.create = false
 			a.epoch.Add(1)
@@ -758,6 +774,7 @@ func (a *app) beginContext(ctx context.Context, op approval.Operation, execute f
 		report(errors.New(tr(nil, "请先选择连接")))
 		return
 	}
+	ctx = client.WithAuthChallenge(ctx, a.promptSSHAuthChallenge(op.Host))
 	cli, gen := a.client, a.epoch.Load()
 	go func() {
 		stream, err := cli.StartWithOwner(ctx, op, owner)
@@ -862,7 +879,7 @@ func (a *app) openShellInGroup(host string, force bool, targetGroup *terminalGro
 		return
 	}
 	pending.connectionState, pending.connectionError, pending.closed = "connecting", "", false
-	ctx, cancel := context.WithCancel(client.WithRoute(a.operationContext(), host, pending.target.Route))
+	ctx, cancel := context.WithCancel(client.WithAuthChallenge(client.WithRoute(a.operationContext(), host, pending.target.Route), a.promptSSHAuthChallenge(host)))
 	pending.connectionCancel = cancel
 	gen, cli := a.epoch.Load(), a.client
 	if a.connecting == nil {
@@ -1035,6 +1052,9 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 	}
 	previousTerm := sess.term
 	a.cancelTerminalPaste(sess)
+	a.cancelAutoReconnect(sess, false)
+	sess.autoReconnectAttempt, sess.autoReconnectStopped, sess.autoReconnectError = 0, false, ""
+	sess.searchOpen, sess.searchLastSent, sess.searchStatus = false, "", terminal.SearchStatus{}
 	sess.monitor.close()
 	monitor := newMonitorSender(stream.SetMonitorActive)
 	sess.term, sess.closed, sess.monitor = term, false, monitor
@@ -1063,10 +1083,14 @@ func (a *app) attachTerminalInGroup(stream *client.Stream, host string, finish c
 		}
 		a.postUI(func() {
 			if gen == a.epoch.Load() && a.hasSession(sess) && sess.term == term {
+				wasClosed := sess.closed
 				a.cancelTerminalPaste(sess)
 				a.detachServerStatus(sess)
 				sess.closed = true
 				sess.monitorStatus = "已断开，保留最后状态"
+				if !wasClosed && a.online {
+					a.scheduleAutoReconnect(sess)
+				}
 			}
 		})
 	}()

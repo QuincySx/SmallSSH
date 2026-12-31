@@ -177,6 +177,14 @@ func (o RemoteOS) String() string {
 type Config struct {
 	Shared bool
 
+	// ServerName is used for standard TLS certificate verification when
+	// OnVerifyCertificate is nil.
+	ServerName string
+
+	// AllowInsecurePlainAuth opts in to unencrypted VeNCryptPlain authentication.
+	// Disabled by default so saved credentials are never sent in cleartext without TLS.
+	AllowInsecurePlainAuth bool
+
 	// OnCredentials is called during authentication when the server requires
 	// credentials. Returning an error aborts the handshake.
 	OnCredentials func(ctx context.Context, req CredentialRequest) (Credentials, error)

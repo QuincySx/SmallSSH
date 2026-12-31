@@ -59,7 +59,7 @@ func (c *Client) handshake(ctx context.Context) error {
 	}
 	w := int(binary.BigEndian.Uint16(initHdr[0:2]))
 	h := int(binary.BigEndian.Uint16(initHdr[2:4]))
-	if w <= 0 || h <= 0 || w > 16384 || h > 16384 {
+	if w <= 0 || h <= 0 || w > maxRFBDesktopDim || h > maxRFBDesktopDim {
 		return fmt.Errorf("远端桌面尺寸异常: %dx%d", w, h)
 	}
 	nameLen := binary.BigEndian.Uint32(initHdr[20:24])
@@ -75,6 +75,7 @@ func (c *Client) handshake(ctx context.Context) error {
 	c.desktopName = string(nameBytes)
 	c.remoteOS = DetectRemoteOS(c.serverProtoMinor, c.serverSecTypes, c.desktopName)
 	c.fb = imageRGBA(w, h)
+	c.backFB = imageRGBA(w, h)
 	c.pf = canonicalPixelFormat
 	c.mu.Unlock()
 	return nil
@@ -221,7 +222,7 @@ func (c *Client) runVeNCrypt(ctx context.Context) error {
 			return err
 		}
 	}
-	chosen, ok := pickVeNCryptSubtype(subtypes)
+	chosen, ok := pickVeNCryptSubtype(subtypes, c.cfg.AllowInsecurePlainAuth)
 	if !ok {
 		return fmt.Errorf("不支持的 VeNCrypt 子类型: %v", subtypes)
 	}
@@ -265,22 +266,25 @@ func (c *Client) runVeNCrypt(ctx context.Context) error {
 	}
 }
 
-func pickVeNCryptSubtype(offered []uint32) (uint32, bool) {
+func pickVeNCryptSubtype(offered []uint32, allowPlain bool) (uint32, bool) {
 	// Prefer X509-based TLS (supported by Go crypto/tls with standard certs) and
-	// fallback to VNCAuth / Plain / None. Note Go crypto/tls does not support
-	// anonymous DH cipher suites (aNULL) used by legacy TLSVnc without certs,
-	// so prefer X509* or VNCAuth when offered alongside anonymous TLS*.
+	// fallback to VNCAuth / None. Unencrypted VeNCryptPlain (plaintext password
+	// over raw TCP) is disabled unless explicitly allowed via Config.
 	prefs := []uint32{
 		VeNCryptX509Vnc,
 		VeNCryptX509Plain,
 		VeNCryptX509None,
 		uint32(SecVNCAuth),
-		VeNCryptPlain,
+	}
+	if allowPlain {
+		prefs = append(prefs, VeNCryptPlain)
+	}
+	prefs = append(prefs,
 		uint32(SecNone),
 		VeNCryptTLSVnc,
 		VeNCryptTLSPlain,
 		VeNCryptTLSNone,
-	}
+	)
 	for _, pref := range prefs {
 		for _, s := range offered {
 			if s == pref {
@@ -298,15 +302,24 @@ func (c *Client) upgradeTLS(ctx context.Context) error {
 		extra := append([]byte(nil), peeked...)
 		baseConn = &prefixConn{Conn: baseConn, prefix: extra}
 	}
-	tlsConn := tls.Client(baseConn, &tls.Config{
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true, // Verified explicitly via OnVerifyCertificate SHA-256 fingerprint.
-	})
+	tlsCfg := &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		ServerName: c.cfg.ServerName,
+	}
+	if c.cfg.OnVerifyCertificate != nil {
+		// Caller explicitly performs SHA-256 fingerprint / TOFU verification.
+		tlsCfg.InsecureSkipVerify = true
+	}
+	tlsConn := tls.Client(baseConn, tlsCfg)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		return fmt.Errorf("VNC TLS 握手失败: %w", err)
 	}
 	state := tlsConn.ConnectionState()
-	if len(state.PeerCertificates) > 0 && c.cfg.OnVerifyCertificate != nil {
+	if len(state.PeerCertificates) == 0 {
+		_ = tlsConn.Close()
+		return errors.New("VNC 服务器未提供 TLS 证书")
+	}
+	if c.cfg.OnVerifyCertificate != nil {
 		fp := sha256Fingerprint(state.PeerCertificates[0].Raw)
 		if err := c.cfg.OnVerifyCertificate(ctx, fp); err != nil {
 			_ = tlsConn.Close()

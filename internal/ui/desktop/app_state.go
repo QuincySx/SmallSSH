@@ -33,7 +33,9 @@ type appShell struct {
 	newSettingsWindow   toolsWindowFactory
 	settingsOpen        bool
 	settingsWindowReady bool
+	dataBackup          dataBackupState
 	behavior            behaviorPreferences
+	templateVars        templateVariablesStore
 	languageChoice      string
 	menu                *mygo.Menu
 	mainWindowReady     bool
@@ -85,6 +87,9 @@ type appDiagnostics struct {
 	tunnels            tunnelManager
 	vnc                vncManager
 	newVNCWindow       toolsWindowFactory
+	rdpRuns            []*rdpRun
+	rdpSequence        int
+	rdpPinnedCerts     map[string]string
 	diagnosticTab      int
 	statusMetric       string
 	statusRange        string
@@ -166,6 +171,8 @@ type appEditor struct {
 type editorDocument struct {
 	editLocal          bool
 	edit               *editor.State
+	editImage          *editorImagePreview
+	editReadOnly       bool
 	saveTarget         string
 	editorSaveError    string
 	editorSaveMessage  string
@@ -291,5 +298,6 @@ type appTerminals struct {
 	applyingTerminalFocus   bool
 	connecting              map[string]context.CancelFunc
 	pendingShellOpens       map[string][]terminalOpenRequest
+	broadcastSessions       map[*session]bool
 	active                  int
 }

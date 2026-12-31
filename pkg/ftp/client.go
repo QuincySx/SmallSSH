@@ -235,19 +235,25 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Client, error) {
 }
 
 func (c *Client) buildTLSConfig() *tls.Config {
+	customTrust := c.cfg.TLSFingerprint != "" || c.cfg.OnVerifyCertificate != nil
 	return &tls.Config{
 		ServerName:         c.cfg.ServerName,
 		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: true, // Pinning / TOFU verification runs in VerifyConnection.
+		InsecureSkipVerify: customTrust, // System PKI verification when no fingerprint/callback is provided.
 		ClientSessionCache: tls.NewLRUClientSessionCache(16),
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			if len(cs.PeerCertificates) == 0 {
 				return errors.New("ftp: server presented no TLS certificate")
 			}
 			fp := CertificateFingerprint(cs.PeerCertificates[0].Raw)
-			if c.cfg.TLSFingerprint != "" {
-				if fp != c.cfg.TLSFingerprint {
-					return fmt.Errorf("%w: expected %s, got %s", ErrFingerprintMismatch, c.cfg.TLSFingerprint, fp)
+			expected := c.cfg.TLSFingerprint
+			if expected == "" && c.fingerprint != "" {
+				// Pin passive data channels strictly to the already-verified control channel cert.
+				expected = c.fingerprint
+			}
+			if expected != "" {
+				if fp != expected {
+					return fmt.Errorf("%w: expected %s, got %s", ErrFingerprintMismatch, expected, fp)
 				}
 				c.fingerprint = fp
 				return nil
